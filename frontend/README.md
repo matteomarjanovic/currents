@@ -52,18 +52,19 @@ Native reconnect browser tests need the secure-preferences JavaScript bridge
 (real plugin or a registration-only test shim): the tests emulate its native
 methods through Capacitor. A local no-op web stub cannot test token persistence.
 
+## Mobile builds
+
+The native apps live in [mobile](../mobile/README.md). From this directory, use `npm run dev:ios`, `npm run dev:android`, or `npm run build:mobile`. These commands build SwiftUI and Skip directly.
+
 ## Native security updates
 
-Capacitor core, Android, iOS and CLI must stay on a patched release (currently
-8.4.3). After an SDK update, rebuild and redistribute both native apps; updating
-the website alone does not patch installed apps.
+For maintenance on a previously released Capacitor shell, use its release checkout and match its Capacitor core and platform versions.
 
 The native build/sync npm commands require the real secure-preferences plugin
 before changing the native projects. A web-only stub is insufficient. If the
 registry returns 401, configure credentials in `~/.npmrc` on that Mac using the
 [Capawesome registry setup](https://capawesome.io/docs/insiders/getting-started/),
-then install `@capawesome-team/capacitor-secure-preferences` and run
-`npm run build:mobile`. Resolve/build in Xcode and Android Studio afterward.
+then install `@capawesome-team/capacitor-secure-preferences` when working on a historical Capacitor release checkout.
 
 Test login, app-restart session persistence, reconnect, saving and deep-link
 returns on both platforms before publishing the patched binaries.
