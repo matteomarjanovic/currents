@@ -11,10 +11,35 @@ struct ImageRun {
 }
 
 @MainActor @Observable final class MobileNavigation {
-    var path: [String] = []
+    private var paths: [MobileTab: [String]] = [:]
+    var path: [String] {
+        get { paths[mode] ?? [] }
+        set { setPath(newValue, for: mode) }
+    }
+
+    func binding(for tab: MobileTab) -> Binding<[String]> {
+        Binding(get: { self.paths[tab] ?? [] }, set: { self.setPath($0, for: tab) })
+    }
+
+    func setPath(_ next: [String], for tab: MobileTab) {
+        for key in paths[tab] ?? [] where !next.contains(key) {
+            runs.removeValue(forKey: key)
+            collections.removeValue(forKey: key)
+            actors.removeValue(forKey: key)
+            librarySources.removeValue(forKey: key)
+        }
+        paths[tab] = next
+    }
     var runs: [String: ImageRun] = [:]
     var collections: [String: CollectionItem] = [:]
     var actors: [String: Actor] = [:]
+    var librarySources: [String: LibrarySource] = [:]
+
+    func openLibrary(_ source: LibrarySource) {
+        let key = UUID().uuidString
+        librarySources[key] = source
+        path.append(key)
+    }
 
     func openCollection(_ item: CollectionItem) {
         let key = UUID().uuidString
@@ -31,25 +56,69 @@ struct ImageRun {
     var search = ""
     var searchType = "images"
     var color = ""
-    var level = "0"
+    var level = FeedLevel.general
     var hidden: Set<String> = []
-    var exploreDestination: String?
+    var newCollections: [String: CollectionItem] = [:]
 
-    func remember(_ uri: String?, viewer: Actor?) {
-        guard let viewer else { return }
-        UserDefaults.standard.set(uri ?? "", forKey: "lastCollection." + viewer.did)
-        if mode == .explore, let uri, !uri.isEmpty { exploreDestination = uri }
+    func mergeNewCollections(with indexed: [CollectionItem]) -> [CollectionItem] {
+        for item in indexed where newCollections[item.uri] != nil { newCollections.removeValue(forKey: item.uri) }
+        return indexed + Array(newCollections.values)
     }
+
+    private var indexedDestinations: [String: Set<String>] = [:]
+    private var pendingDestinations: [String: Set<String>] = [:]
+
+    func destinations(for save: Save) -> Set<String> {
+        let key = save.content.blobCid ?? save.uri
+        let indexed = indexedDestinations[key] ?? Set((save.viewer?.saves ?? []).map { $0.collectionUri })
+        return indexed.union(pendingDestinations[key] ?? [])
+    }
+
+    func refreshDestinations(_ save: Save) {
+        let key = save.content.blobCid ?? save.uri
+        let indexed = Set((save.viewer?.saves ?? []).map { $0.collectionUri })
+        indexedDestinations[key] = indexed
+        pendingDestinations[key] = (pendingDestinations[key] ?? []).subtracting(indexed)
+    }
+
+    func didSave(_ save: Save, to uri: String, viewer: Actor?) {
+        let key = save.content.blobCid ?? save.uri
+        var pending = pendingDestinations[key] ?? []
+        pending.insert(uri)
+        pendingDestinations[key] = pending
+        if let viewer { UserDefaults.standard.set(uri, forKey: "lastCollection." + viewer.did) }
+        if mode == .explore && !uri.isEmpty { exploreDestination = uri }
+    }
+
+    var exploreDestination: String?
 
     func open(_ save: Save, in images: [Save]) {
         let key = UUID().uuidString
         runs[key] = ImageRun(selected: save, images: images)
         path.append(key)
     }
+}
 
-    func home() {
-        path = []
-        mode = .explore
+struct MobileStack<Content: View>: View {
+    let tab: MobileTab
+    @ViewBuilder let content: () -> Content
+    @Environment(MobileNavigation.self) private var nav
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        NavigationStack(path: nav.binding(for: tab)) {
+            content()
+                #if os(iOS)
+                .toolbarBackground(CurrentsStyle.surface.opacity(0.9), for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+                #endif
+                .navigationDestination(for: String.self) { key in
+                if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
+                else if let collection = nav.collections[key] { CollectionScreen(item: collection) }
+                else if let actor = nav.actors[key] { ActorLibrary(actor: actor) }
+                else if let source = nav.librarySources[key], let viewer = session.viewer { LibraryCanvas(viewer: viewer, source: source) }
+            }
+        }
     }
 }
 
@@ -57,169 +126,124 @@ struct ContentView: View {
     @Bindable var nav: MobileNavigation
     @Environment(Session.self) private var session
     @State private var panel = ""
-    @State private var collections: [CollectionItem] = []
+    @State private var feedControlVisible = true
     @State private var choseFeed = false
-    @State private var notice: String?
+
+    @State private var signOutFailed = false
     @AppStorage("appearance") private var appearance = "System"
 
     var body: some View {
-        NavigationStack(path: $nav.path) {
-            ZStack(alignment: .bottom) {
-                CurrentsStyle.wash.ignoresSafeArea()
-                switch nav.mode {
-                case .explore:
-                    Gallery(endpoint: "getFeed", query: [URLQueryItem(name: "personalized", value: nav.level)],
-                            empty: "No images in this feed yet.", topInset: 68.0).id(nav.level)
-                    VStack { exploreHeader; Spacer() }
-                case .profile:
-                    VStack(spacing: 0) {
-                        profileHeader
-                        if let actor = session.viewer { ActorLibrary(actor: actor) }
-                        else { SignInView() }
-                    }.padding(.bottom, 64)
-                case .organize:
-                    if let viewer = session.viewer { LibraryView(viewer: viewer) }
-                    else { SignInView().padding(.bottom, 64) }
-                case .search:
-                    SearchPage { panel = "Login" }
-                }
-                bottomBar.padding(.bottom, 8)
-            }
-            .mobilePage()
-            .navigationDestination(for: String.self) { key in
-                if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
-                else if let collection = nav.collections[key] { CollectionScreen(item: collection) }
-                else if let actor = nav.actors[key] { ActorLibrary(actor: actor) }
-            }
-        }
+        tabs
         .environment(nav)
         .font(CurrentsStyle.font(16))
         .foregroundStyle(CurrentsStyle.ink)
         .tint(CurrentsStyle.ink)
         .preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
-        .onChange(of: nav.path) { previous, path in
-            for key in previous where !path.contains(key) {
-                nav.runs.removeValue(forKey: key)
-                nav.collections.removeValue(forKey: key)
-                nav.actors.removeValue(forKey: key)
-            }
-        }
         .onChange(of: nav.mode) { _, _ in nav.exploreDestination = nil }
+        .alert("Could not sign out", isPresented: $signOutFailed) { Button("OK") {} }
         .sheet(isPresented: Binding(get: { !panel.isEmpty }, set: { if !$0 { panel = "" } })) {
             NavigationStack {
-                if panel == "Upload" { UploadView(items: collections) }
-                else if panel == "Collection" { NewCollectionView(items: collections) { item in collections.append(item); panel = "" } }
-                else if panel == "Settings" { AccountView() }
+                if panel == "Settings" { AccountView() }
                 else if panel == "Notifications" { NotificationsView() }
                 else { SignInView().navigationTitle("Log in") }
             }.environment(nav)
         }
         .task(id: session.viewer?.did ?? "") {
-            guard let actor = session.viewer else { return }
+            guard session.viewer != nil else { return }
             if let data = try? await session.api.request("/api/feed/preferences"),
                let preference = try? JSONDecoder().decode(DefaultFeed.self, from: data), !choseFeed, !Task.isCancelled {
-                nav.level = preference.defaultFeed == "new-worlds" ? "-1" : preference.defaultFeed == "general" ? "0" : "1"
+                nav.level = preference.defaultFeed == "new-worlds" ? .newWorlds : preference.defaultFeed == "general" ? .general : .personal
             }
-            do { collections = try await session.api.collections(actor.did) }
-            catch { if !Task.isCancelled { notice = session.message(for: error) } }
         }
-        .alert("Currents", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("OK") { notice = nil }
-        } message: { Text(notice ?? "") }
     }
 
     private struct DefaultFeed: Decodable { let defaultFeed: String }
 
-    private var exploreHeader: some View {
-        PageHeader(home: { nav.home() })
-            .overlay(alignment: .trailing) {
-                Menu {
-                    ForEach(["Personal", "General", "New worlds"], id: \.self) { label in
-                        let value = label == "Personal" ? "1" : label == "General" ? "0" : "-1"
-                        Button {
-                            if session.viewer == nil && value != "0" { panel = "Login" }
-                            else { choseFeed = true; nav.level = value }
-                        } label: {
-                            if nav.level == value { Label(label, systemImage: "checkmark") }
-                            else { Text(label) }
-                        }
-                    }
-                } label: {
-                    FlowIcon(level: nav.level).frame(width: 48, height: 48)
-                        .background(CurrentsStyle.surface.opacity(0.92)).clipShape(Circle())
-                }
-                .accessibilityLabel("Adjust personalization")
-                .accessibilityValue(nav.level == "1" ? "Personal" : nav.level == "0" ? "General" : "New worlds")
-                .padding(.trailing, 8)
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18, macOS 15, *) {
+            TabView(selection: $nav.mode) {
+                Tab(value: MobileTab.profile) { profile } label: { ProfileTabLabel(actor: session.viewer) }
+                Tab("Explore", systemImage: "safari", value: MobileTab.explore) { explore }
+                Tab("Organize", systemImage: "folder", value: MobileTab.organize) { organize }
+                Tab(value: MobileTab.search, role: .search) { search }
             }
+        } else {
+            TabView(selection: $nav.mode) {
+                profile.tabItem { ProfileTabLabel(actor: session.viewer) }.tag(MobileTab.profile)
+                explore.tabItem { Label("Explore", systemImage: "safari") }.tag(MobileTab.explore)
+                organize.tabItem { Label("Organize", systemImage: "folder") }.tag(MobileTab.organize)
+                search.tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(MobileTab.search)
+            }
+        }
     }
 
-    private var profileHeader: some View {
-        HStack(spacing: 0) {
-            Text("Profile").font(CurrentsStyle.font(22, relativeTo: .title2)).fontWeight(.semibold)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button { panel = session.viewer == nil ? "Login" : "Notifications" } label: { icon("bell") }
-                .accessibilityLabel("Notifications")
-            Button { panel = "Settings" } label: { icon("gearshape") }.accessibilityLabel("Settings")
-            Menu {
-                if session.viewer != nil {
-                    Link("Import from Pinterest", destination: CurrentsAPI.address("/import/pinterest"))
-                }
-                Link("Blog", destination: CurrentsAPI.address("/blog"))
-                Link("Feedback", destination: CurrentsAPI.address("/feedback"))
-                if session.viewer != nil {
-                    Button("Sign out", role: .destructive) {
-                        Task {
-                            do { try await session.signOut() }
-                            catch { notice = "Could not clear your session. Try again." }
-                        }
+    private var explore: some View {
+        MobileStack(tab: MobileTab.explore) {
+            Gallery(endpoint: "getFeed", query: [URLQueryItem(name: "personalized", value: nav.level.value)],
+                    empty: "No images in this feed yet.", onScrollDirection: { visible in
+                        if feedControlVisible != visible { feedControlVisible = visible }
+                    })
+                .id(nav.level)
+                .onAppear { feedControlVisible = true }
+                .navigationTitle("")
+                .inlineTitle()
+                .toolbar { ToolbarItem(placement: .principal) { feedSelector } }
+                #if os(iOS) || SKIP
+                .toolbar(feedControlVisible ? Visibility.visible : Visibility.hidden, for: .navigationBar)
+                #endif
+        }
+    }
+
+    @ViewBuilder private var organize: some View {
+        if let viewer = session.viewer { LibraryView(viewer: viewer) }
+        else { NavigationStack { SignInView().navigationTitle("Organize") } }
+    }
+
+    private var profile: some View {
+        MobileStack(tab: MobileTab.profile) {
+            Group {
+                if let actor = session.viewer { ActorLibrary(actor: actor) }
+                else { SignInView() }
+            }
+            .navigationTitle("Profile").inlineTitle()
+            .toolbar { ToolbarItemGroup(placement: .primaryAction) { profileActions } }
+        }
+    }
+
+    private var search: some View {
+        MobileStack(tab: MobileTab.search) { SearchPage { panel = "Login" } }
+    }
+
+    private var feedSelector: some View {
+        Picker("Feed", selection: Binding(get: { nav.level }, set: { level in
+            if session.viewer == nil && level != .general { panel = "Login" }
+            else { choseFeed = true; nav.level = level }
+        })) {
+            ForEach(FeedLevel.allCases, id: \.self) { level in Text(level.rawValue).tag(level) }
+        }
+        .pickerStyle(.segmented)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("feedTabs")
+    }
+
+    @ViewBuilder private var profileActions: some View {
+        Button { panel = session.viewer == nil ? "Login" : "Notifications" } label: { Image(systemName: "bell") }
+            .accessibilityLabel("Notifications")
+        Button { panel = "Settings" } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+        Menu {
+            if session.viewer != nil {
+                Link("Import from Pinterest", destination: CurrentsAPI.address("/import/pinterest"))
+            }
+            Link("Blog", destination: CurrentsAPI.address("/blog"))
+            Link("Feedback", destination: CurrentsAPI.address("/feedback"))
+            if session.viewer != nil {
+                Button("Sign out", role: .destructive) {
+                    Task {
+                        do { try await session.signOut() } catch { signOutFailed = true }
                     }
                 }
-            } label: { icon("ellipsis") }.accessibilityLabel("More profile options")
-        }.padding(.leading, 16).padding(.trailing, 8).frame(minHeight: 60)
+            }
+        } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More profile options")
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 2) {
-            tab(.profile, symbol: "person.crop.circle")
-            tab(.explore, symbol: "safari")
-            tab(.organize, symbol: "folder")
-            Menu {
-                Button("Create collection") { panel = session.viewer == nil ? "Login" : "Collection" }
-                Button("Upload images") { panel = session.viewer == nil ? "Login" : "Upload" }
-            } label: { icon("plus") }.accessibilityLabel("Add")
-            tab(.search, symbol: "magnifyingglass")
-        }
-        .buttonStyle(.plain).padding(.horizontal, 6).padding(.vertical, 3)
-        #if SKIP
-        .background(CurrentsStyle.surface.opacity(0.95))
-        #else
-        .background(.thinMaterial).background(CurrentsStyle.surface.opacity(0.7))
-        #endif
-        .clipShape(Capsule()).overlay { Capsule().stroke(CurrentsStyle.subtle.opacity(0.22), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-    }
-
-    private func tab(_ destination: MobileTab, symbol: String) -> some View {
-        Button { nav.mode = destination } label: {
-            ZStack {
-                Circle().fill(nav.mode == destination ? CurrentsStyle.subtle.opacity(0.16) : Color.clear)
-                    .frame(width: 42, height: 42)
-                if destination == .profile, let avatar = session.viewer?.avatar, let url = URL(string: avatar) {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() }
-                        else { Image(systemName: symbol) }
-                    }.frame(width: 34, height: 34).clipShape(Circle())
-                } else { Image(systemName: symbol).font(.system(size: 21)) }
-            }.frame(width: 48, height: 48)
-        }
-        .accessibilityLabel(destination.rawValue)
-        .accessibilityAddTraits(nav.mode == destination ? AccessibilityTraits.isSelected : [])
-        .accessibilityIdentifier("nav-" + destination.rawValue)
-    }
-
-    private func icon(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 21)).frame(width: 48, height: 48)
-    }
 }

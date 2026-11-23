@@ -9,7 +9,6 @@ struct SaveDetail: View {
     @State private var revealed = false
     @State private var focus = false
     @State private var panel = ""
-    @State private var added: [String] = []
     @State private var expanded = false
     @State private var history = false
     @State private var scrollVersion = 0
@@ -29,32 +28,19 @@ struct SaveDetail: View {
                 Gallery(endpoint: "getRelatedSaves", query: [URLQueryItem(name: "uri", value: current)],
                         empty: "", header: AnyView(header(width: geometry.size.width, height: geometry.size.height)))
                     .id(current + String(scrollVersion))
-                PageHeader(home: { nav.home() }, back: { if nav.path.last == key { nav.path.removeLast() } }, historyKey: key)
                 if history { historyOverlay }
                 else { VStack { Spacer(); HStack { Spacer(); historyButton } }
                     .padding(.horizontal, 12).padding(.bottom, 24) }
             }
         }
-        .mobilePage()
+        .navigationTitle("").inlineTitle()
         .onChange(of: current) { _, _ in
             revealed = false
             expanded = false
-            added = []
             if var entry = nav.runs[key] { entry.selected = save; nav.runs[key] = entry }
         }
         .sheet(isPresented: Binding(get: { !panel.isEmpty }, set: { if !$0 { panel = "" } })) {
-            NavigationStack {
-                if panel == "Actions" { ImageActions(save: save, quickSave: false) }
-                else if session.viewer == nil { SignInView().navigationTitle("Log in") }
-                else {
-                    DestinationView(existing: (save.viewer?.saves ?? []).map { $0.collectionUri } + added) { item in
-                        try await session.api.resave(current, destination: item?.uri ?? "")
-                        nav.remember(item?.uri, viewer: session.viewer)
-                        added.append(item?.uri ?? "")
-                        panel = ""
-                    }
-                }
-            }
+            ImageActions(save: save, mode: panel == "Actions" ? SaveSheetMode.actions : SaveSheetMode.destinations)
         }
         #if os(macOS)
         .sheet(isPresented: $focus) { ImageFocus(save: save, reveal: revealed) }
@@ -68,7 +54,6 @@ struct SaveDetail: View {
         let imageHeight = (width - 16) / save.content.aspect
         let stageHeight = save.content.aspect < 1.0 / 3.0 ? max(usableHeight, imageHeight) : usableHeight
         return VStack(alignment: .leading, spacing: 16) {
-            Color.clear.frame(height: 52).accessibilityHidden(true)
             TabView(selection: $current) {
                 ForEach(run.images) { item in
                     let allow = session.prefs.visibility(item) == "show" || (item.uri == current && revealed)
@@ -109,7 +94,7 @@ struct SaveDetail: View {
             HStack {
                 Spacer()
                 Button { panel = "Save" } label: {
-                    SolidPill(title: added.isEmpty && (save.viewer?.saves ?? []).isEmpty ? "Save" : "Saved")
+                    SolidPill(title: nav.destinations(for: save).isEmpty ? "Save" : "Saved")
                 }.buttonStyle(.plain).frame(minHeight: 48)
                 Spacer()
             }.padding(.vertical, 8)
@@ -152,7 +137,7 @@ struct SaveDetail: View {
             MediaTile(save: save, width: 160, ratio: save.content.aspect, reveal: false)
                 .frame(width: 32, height: 42).padding(2).background(CurrentsStyle.paper)
                 .rotationEffect(.degrees(-6)).shadow(radius: 2).frame(width: 48, height: 48)
-        }.buttonStyle(.plain).accessibilityLabel("Image history")
+        }.buttonStyle(.plain).accessibilityLabel("Image history").accessibilityIdentifier("history-" + key)
     }
 }
 

@@ -12,6 +12,14 @@ import SkipKeychain
     var api: CurrentsAPI { CurrentsAPI(token: token) }
 
     func restore() async {
+        #if os(iOS) && DEBUG && targetEnvironment(simulator)
+        if LibraryTestFixture.enabled {
+            URLProtocol.registerClass(LibraryTestFixture.self)
+            viewer = LibraryTestFixture.actor
+            ready = true
+            return
+        }
+        #endif
         ready = false
         problem = nil
         do {
@@ -79,13 +87,20 @@ import SkipKeychain
     }
     #endif
 
-    func forget() throws {
+    private func clearCredential() throws {
+        #if os(iOS) && DEBUG && targetEnvironment(simulator)
+        if LibraryTestFixture.enabled { return }
+        #endif
         #if SKIP
         try clearLegacyAndroidSession()
         #elseif os(iOS)
         try clearLegacyCredential()
         #endif
         try Keychain.shared.removeValue(forKey: Self.key)
+    }
+
+    func forget() throws {
+        try clearCredential()
         token = nil
         viewer = nil
         prefs = .guest

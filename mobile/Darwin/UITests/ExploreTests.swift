@@ -7,15 +7,16 @@ final class ExploreTests: XCTestCase {
         let tile = app.buttons.matching(identifier: "saveTile").firstMatch
         guard tile.waitForExistence(timeout: 30) else { throw XCTSkip("The public Explore feed is unavailable.") }
         XCTAssertTrue(app.buttons["Search"].exists)
-        XCTAssertTrue(app.buttons["Adjust personalization"].exists)
+        XCTAssertTrue(app.segmentedControls["feedTabs"].exists)
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             self.hasLoadedPhoto(tile.screenshot().image)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
         snapshot("Explore")
         tile.tap()
-        XCTAssertTrue(app.buttons["Go back"].waitForExistence(timeout: 10))
-        let firstBack = app.buttons["Go back"].identifier
+        let history = app.buttons["Image history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        let firstHistory = history.identifier
         XCTAssertTrue(app.buttons["Image actions"].exists)
         snapshot("Detail")
         for _ in 0..<4 where !app.staticTexts["Related"].isHittable { app.swipeUp() }
@@ -24,44 +25,96 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(related.waitForExistence(timeout: 15))
         snapshot("Related")
         related.tap()
-        let nestedBack = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Go back", firstBack)).firstMatch
-        XCTAssertTrue(nestedBack.waitForExistence(timeout: 8))
-        nestedBack.tap()
-        let back = app.buttons[firstBack]
-        XCTAssertTrue(back.waitForExistence(timeout: 8))
-        XCTAssertTrue(back.isHittable)
-        back.tap()
-        XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 10))
-        app.buttons["Search"].tap()
-        XCTAssertTrue(app.textFields["Search…"].waitForExistence(timeout: 5))
+        let nestedHistory = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Image history", firstHistory)).firstMatch
+        XCTAssertTrue(nestedHistory.waitForExistence(timeout: 8))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons[firstHistory].waitForExistence(timeout: 8))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.segmentedControls["feedTabs"].waitForExistence(timeout: 8))
+        tab("Search", in: app).tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor func testLongPressOpensQuickActionsAboveTheGrid() throws {
         let app = XCUIApplication()
+        app.launchArguments.append("--test-library")
         app.launch()
         let tile = app.buttons.matching(identifier: "saveTile").firstMatch
-        guard tile.waitForExistence(timeout: 30) else { throw XCTSkip("The public Explore feed is unavailable.") }
-        tile.press(forDuration: 0.8)
-        XCTAssertTrue(app.staticTexts["Quick actions"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Copy link"].exists)
-        XCTAssertTrue(app.buttons["Save somewhere else"].exists)
-        app.swipeDown()
-        XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 8))
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        tile.press(forDuration: 0.7)
+        let title = app.navigationBars["Quick actions"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertGreaterThan(title.frame.minY, app.frame.height * 0.35) }
+        let create = app.buttons["New collection"]
+        XCTAssertTrue(create.exists)
+        let profile = app.buttons.matching(NSPredicate(format: "label == %@ AND value CONTAINS %@", "Profile", "Unsorted")).firstMatch
+        let recommended = app.buttons["Typography"]
+        XCTAssertTrue(recommended.waitForExistence(timeout: 5))
+        XCTAssertLessThan(profile.frame.minY, recommended.frame.minY)
+        snapshot("Save sheet")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let y = create.frame.midY / app.frame.height
+            let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: y))
+            let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: y))
+            right.press(forDuration: 0.1, thenDragTo: left)
+            XCTAssertTrue(app.buttons["Report"].isHittable)
+            left.press(forDuration: 0.1, thenDragTo: right)
+            XCTAssertTrue(create.isHittable)
+        }
+        recommended.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+
+        tile.press(forDuration: 0.7)
+        XCTAssertTrue(recommended.waitForExistence(timeout: 5))
+        XCTAssertFalse(recommended.isEnabled)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            app.swipeUp()
+            XCTAssertLessThan(title.frame.minY, app.frame.height * 0.35)
+        }
+        app.buttons["Architecture"].tap()
+        XCTAssertTrue(app.buttons["Whole collection"].waitForExistence(timeout: 5))
+        app.buttons["Interiors"].tap()
+        XCTAssertTrue(app.buttons["Whole collection"].exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        profile.tap()
+        XCTAssertTrue(title.exists)
+        create.tap()
+        XCTAssertTrue(app.textFields["Collection name"].waitForExistence(timeout: 5))
+        app.buttons["newCollectionParent"].tap()
+        app.buttons["Architecture"].tap()
+        app.textFields["Collection name"].tap()
+        app.textFields["Collection name"].typeText("Study")
+        app.buttons["Create and save"].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let created = app.buttons["Architecture / Study"]
+        XCTAssertTrue(created.waitForExistence(timeout: 5))
+        XCTAssertFalse(created.isEnabled)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
     }
 
     @MainActor func testNavbarDestinationsAndPageActions() {
         let app = XCUIApplication()
         app.launch()
-        let profile = app.buttons["nav-Profile"]
+        let tabs = app.tabBars.firstMatch
+        let profile = tab("Profile", in: app)
+        let explore = tab("Explore", in: app)
+        let organize = tab("Organize", in: app)
+        let search = tab("Search", in: app)
         XCTAssertTrue(profile.waitForExistence(timeout: 20))
-        let explore = app.buttons["nav-Explore"]
-        let organize = app.buttons["nav-Organize"]
-        let add = app.buttons["Add"]
-        let search = app.buttons["nav-Search"]
-        let controls = [profile, explore, organize, add, search]
-        XCTAssertEqual(controls.map { $0.frame.midX }, controls.map { $0.frame.midX }.sorted())
-        XCTAssertLessThan(app.buttons["Adjust personalization"].frame.maxY, explore.frame.minY)
+        XCTAssertFalse(tabs.buttons["Add"].exists)
+        let selector = app.segmentedControls["feedTabs"]
+        XCTAssertEqual(selector.frame.midX, app.frame.midX, accuracy: 4)
+        XCTAssertFalse(app.buttons["Go to home"].exists)
+        for name in ["Personal", "General", "New worlds"] { XCTAssertTrue(selector.buttons[name].exists) }
+        selector.buttons["General"].tap()
+        XCTAssertTrue(selector.buttons["General"].isSelected)
 
+        // Scrub the selected tab to its neighbor using the system tab bar.
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            explore.press(forDuration: 0.3, thenDragTo: organize)
+            XCTAssertTrue(organize.isSelected)
+        }
         profile.tap()
         XCTAssertTrue(app.buttons["Notifications"].exists)
         XCTAssertTrue(app.buttons["Settings"].exists)
@@ -69,30 +122,73 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(app.buttons["Blog"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.7)).tap()
 
-        organize.tap()
-        XCTAssertTrue(organize.isSelected)
-        add.tap()
-        XCTAssertTrue(app.buttons["Create collection"].exists)
-        XCTAssertTrue(app.buttons["Upload images"].exists)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)).tap()
-
         search.tap()
-        let field = app.textFields["Search…"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("ocean")
         XCTAssertTrue(app.buttons["Search images for “ocean”"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Search users for “ocean”"].waitForExistence(timeout: 5))
         app.buttons["Search collections for “ocean”"].tap()
-        XCTAssertTrue(search.isSelected)
         XCTAssertEqual(app.sheets.count, 0)
-        XCTAssertFalse(app.buttons["Adjust personalization"].exists)
+        // The search-role tab folds the other destinations into a return control.
+        if !explore.exists {
+            tabs.buttons.matching(NSPredicate(format: "value == %@", "Collapsed")).firstMatch.tap()
+        }
         explore.tap()
-        XCTAssertTrue(app.buttons["Adjust personalization"].exists)
+        XCTAssertTrue(selector.waitForExistence(timeout: 5))
         search.tap()
+        field.tap()
         XCTAssertEqual(field.value as? String, "ocean")
         app.buttons["Search by color"].tap()
         XCTAssertTrue(app.textFields["Hex color"].exists || app.buttons["Log in to search by color"].exists)
+    }
+
+    @MainActor func testExploreSelectorTracksScrollDirection() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let selector = app.segmentedControls["feedTabs"]
+        XCTAssertTrue(selector.waitForExistence(timeout: 20))
+        selector.buttons["General"].tap()
+        guard app.buttons["saveTile"].firstMatch.waitForExistence(timeout: 25) else { throw XCTSkip("Public feed unavailable") }
+        app.swipeUp()
+        XCTAssertTrue(selector.waitForNonExistence(timeout: 4))
+        app.swipeDown()
+        XCTAssertTrue(selector.waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testProfileCoversAndAdaptiveOrganize() throws {
+        let app = XCUIApplication()
+        app.launchArguments.append("--test-library")
+        app.launch()
+        let profile = tab("Profile", in: app)
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let cover = app.buttons.matching(identifier: "collectionCover").firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 12))
+        snapshot("Profile collections")
+        cover.tap()
+        XCTAssertTrue(app.navigationBars.buttons.element(boundBy: 0).waitForExistence(timeout: 5))
+        tab("Organize", in: app).tap()
+        let all = app.buttons["All saves"]
+        XCTAssertTrue(all.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Add"].exists)
+        snapshot("Organize browser")
+        all.tap()
+        XCTAssertTrue(app.navigationBars["All saves"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.sheets.count, 0)
+        snapshot("Organize content")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(all.waitForExistence(timeout: 8))
+        } else { XCTAssertTrue(all.isHittable) }
+        profile.tap()
+        XCTAssertFalse(cover.isHittable)
+    }
+
+    @MainActor private func tab(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        // iPadOS exposes its top tab strip as toolbar buttons.
+        let buttons = UIDevice.current.userInterfaceIdiom == .pad ? app.buttons : app.tabBars.buttons
+        return buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
     private func hasLoadedPhoto(_ image: UIImage) -> Bool {

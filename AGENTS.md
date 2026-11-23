@@ -101,6 +101,10 @@ Svelte + TypeScript in extension/ — built with Vite and WXT, bundled as a brow
 
 Always use the Svelte MCP server when doing frontend work: fetch relevant docs before writing components, and run `svelte-autofixer` after to confirm no issues remain.
 
+## Native mobile app
+
+Use the mobile web app as the visual reference. When changing iOS or iPadOS interactions, consult Apple’s [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines.md), especially the guidance for the controls being changed. Verify compact and regular-width navigation when a change affects both.
+
 ## Repository maintenance
 
 Save images use a 20,000,000-byte limit matching the image lexicon. Direct

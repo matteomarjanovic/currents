@@ -20,7 +20,7 @@ struct Gallery: View {
     let query: [URLQueryItem]
     let empty: String
     var header: AnyView? = nil
-    var topInset: CGFloat = 0
+    var onScrollDirection: ((Bool) -> Void)? = nil
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var navigation
     @State private var saves: [Save] = []
@@ -40,7 +40,7 @@ struct Gallery: View {
             ComposeView { context in
                 StaggeredGallery(context, columns: count, saves: visible,
                     header: AnyView(heading), footer: AnyView(footer),
-                    card: { save in AnyView(tile(save, sequence: visible)) })
+                    onScrollDirection: onScrollDirection, card: { save in AnyView(tile(save, sequence: visible)) })
             }
             #else
             let columns = masonryColumns(visible, width: width, count: count)
@@ -56,18 +56,27 @@ struct Gallery: View {
                     }
                     footer
                 }.padding(.horizontal, 8)
-            }.refreshable { await load(reset: true) }
+            }.modifier(FeedScrollObserver(changed: onScrollDirection))
+                .refreshable { await load(reset: true) }
             #endif
         }
         .task { if !loaded { await load(reset: true) } }
-        .sheet(item: $actions) { save in
-            ImageActions(save: save, quickSave: true)
+        #if SKIP
+        .overlay {
+            if let save = actions {
+                ImageActions(save: save, mode: SaveSheetMode.grid, closeSheet: { actions = nil })
+            }
         }
+        #else
+        .sheet(item: $actions) { save in
+            ImageActions(save: save, mode: SaveSheetMode.grid)
+        }
+        #endif
     }
 
     @ViewBuilder private var heading: some View {
         if let header { header }
-        else if topInset > 0 { Color.clear.frame(height: topInset).accessibilityHidden(true) }
+
     }
 
     private func tile(_ save: Save, sequence: [Save]) -> some View {
@@ -94,7 +103,7 @@ struct Gallery: View {
             } else if cursor != nil {
                 ProgressView("Loading images")
             } else if busy { ProgressView("Loading images") }
-        }.frame(maxWidth: .infinity).padding(.vertical, 12).padding(.bottom, 72)
+        }.frame(maxWidth: .infinity).padding(.vertical, 12).padding(.bottom, 8)
         .task(id: cursor ?? "") { if cursor != nil && problem == nil { await load(reset: false) } }
     }
 
@@ -151,3 +160,36 @@ struct MediaTile: View {
             .clipShape(RoundedRectangle(cornerRadius: width <= 480 ? 9.0 : 0.0))
     }
 }
+
+#if !SKIP
+private struct FeedScrollObserver: ViewModifier {
+    let changed: ((Bool) -> Void)?
+
+    private struct Reading: Equatable {
+        let band: Int
+        let viewport: Int
+        let topInset: Int
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let changed {
+            if #available(iOS 18, macOS 15, *) {
+                content.onScrollGeometryChange(for: Reading.self) { geometry in
+                    let y = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                    return Reading(band: Int(y / 24), viewport: Int(geometry.containerSize.height),
+                                   topInset: Int(geometry.contentInsets.top))
+                } action: { old, new in
+                    // Showing the system toolbar changes the viewport and its inset.
+                    // That layout transition must not be interpreted as a reverse scroll.
+                    guard old.viewport == new.viewport, old.topInset == new.topInset, old.band != new.band else { return }
+                    changed(new.band < old.band)
+                }
+            } else {
+                content.simultaneousGesture(DragGesture(minimumDistance: 20).onChanged { drag in
+                    if abs(drag.translation.height) > abs(drag.translation.width) { changed(drag.translation.height > 0) }
+                })
+            }
+        } else { content }
+    }
+}
+#endif

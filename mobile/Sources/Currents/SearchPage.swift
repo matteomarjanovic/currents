@@ -24,25 +24,19 @@ struct SearchPage: View {
     @State private var color = ""
     @State private var colors = false
     @State private var editing = true
-    @FocusState private var focused: Bool
+    @State private var searchPresented = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Search").font(CurrentsStyle.font(22, relativeTo: .title2)).fontWeight(.semibold)
-                .accessibilityAddTraits(.isHeader).padding(.horizontal, 16).frame(minHeight: 60)
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(CurrentsStyle.subtle)
-                TextField(colors ? "Describe it too (optional)…" : "Search…", text: $text)
-                    .focused($focused)
-                    .onSubmit { submit(colors ? "color" : "images") }
-                Button { colors.toggle(); editing = true } label: {
-                    Image(systemName: "paintpalette").frame(width: 48, height: 48)
-                }.accessibilityLabel("Search by color")
-            }.padding(.leading, 12).background(CurrentsStyle.paper)
-                .clipShape(RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 12)
             if editing {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            colors.toggle()
+                        } label: {
+                            Label(colors ? "Search by text" : "Search by color", systemImage: colors ? "magnifyingglass" : "paintpalette")
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        }
                         if colors { colorOptions }
                         else {
                             ForEach(["images", "collections", "users"], id: \.self) { type in
@@ -53,7 +47,7 @@ struct SearchPage: View {
                                 }.disabled(trimmed.isEmpty)
                             }
                         }
-                    }.padding(.horizontal, 20).padding(.vertical, 8).padding(.bottom, 72)
+                    }.padding(.horizontal, 20).padding(.vertical, 8)
                 }
             } else {
                 results.padding(.top, 12)
@@ -65,10 +59,26 @@ struct SearchPage: View {
             colors = !nav.color.isEmpty
             color = nav.color
             editing = nav.search.isEmpty && nav.color.isEmpty
-            focused = editing
         }
-        .onChange(of: focused) { _, value in if value { editing = true } }
-        .onChange(of: text) { _, value in if value != nav.search { editing = true } }
+        .onChange(of: nav.mode) { _, tab in
+            if tab == .search && !nav.search.isEmpty { text = nav.search; editing = false }
+        }
+        .navigationTitle("Search").inlineTitle()
+        .searchable(text: Binding(get: { text }, set: { value in
+            // Collapsing the system search field can send an empty edit after submission.
+            // Preserve the submitted query while results are displayed.
+            if !value.isEmpty || editing || searchPresented { text = value }
+        }), isPresented: $searchPresented, prompt: Text(colors ? "Describe it too (optional)…" : "Search images, collections, or users"))
+        .onSubmit(of: SubmitTriggers.search) { submit(colors ? "color" : "images") }
+        .onChange(of: searchPresented) { _, presented in
+            if presented {
+                if text.isEmpty && !editing { text = nav.search }
+                editing = true
+            }
+        }
+        .onChange(of: text) { _, value in
+            if searchPresented && value != nav.search { editing = true }
+        }
     }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -101,7 +111,7 @@ struct SearchPage: View {
         nav.search = text
         nav.searchType = type
         nav.color = type == "color" ? color : ""
-        focused = false
+        searchPresented = false
         editing = false
     }
 
@@ -114,7 +124,7 @@ struct SearchPage: View {
                     empty: "No images found.").id(nav.search)
         } else {
             DirectoryResults(query: nav.search, type: nav.searchType)
-                .id(nav.searchType + nav.search).padding(.bottom, 64)
+                .id(nav.searchType + nav.search)
         }
     }
 }

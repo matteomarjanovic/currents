@@ -26,6 +26,9 @@ struct CurrentsAPI {
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
+        #if os(iOS) && DEBUG && targetEnvironment(simulator)
+        if LibraryTestFixture.enabled { config.protocolClasses = [LibraryTestFixture.self] }
+        #endif
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 30
         return URLSession(configuration: config)

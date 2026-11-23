@@ -1,81 +1,138 @@
 import SwiftUI
 import SkipKit
 
+struct LibrarySource: Hashable {
+    let id: String
+    let name: String
+    static let all = LibrarySource(id: "", name: "All saves")
+    static let unsorted = LibrarySource(id: "unsorted", name: "Unsorted")
+}
+
 struct LibraryView: View {
     let viewer: Actor
     @Environment(Session.self) private var session
+    @Environment(MobileNavigation.self) private var nav
     @State private var items: [CollectionItem] = []
     @State private var problem: String?
-
-    @State private var libraryOpen = false
-    @State private var source = ""
-    @State private var filter = ""
-    @State private var searching = false
-    @State private var query = ""
-    @Environment(MobileNavigation.self) private var nav
+    @State private var selection: LibrarySource?
+    @State private var action = ""
+    #if !SKIP
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    #endif
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button { libraryOpen = true } label: { Image(systemName: "sidebar.left").frame(width: 44, height: 48) }
-                    .accessibilityLabel("Open library sidebar")
-                Text(source == "unsorted" ? "Unsorted" : items.first(where: { $0.uri == source })?.name ?? "My library")
-                    .lineLimit(1).fontWeight(.medium)
-                Spacer()
-                Button { searching.toggle() } label: { Image(systemName: "magnifyingglass").frame(width: 48, height: 48) }
-                    .accessibilityLabel("Search your library")
-            }.padding(.horizontal, 8)
-            if searching {
-                HStack {
-                    TextField("Search your library…", text: $filter).onSubmit { query = filter }
-                    Button("Done") { query = filter; searching = false }
-                }.padding()
+        Group {
+            #if SKIP
+            MobileStack(tab: MobileTab.organize) { sources }
+            #else
+            NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+                sources
+            } detail: {
+                MobileStack(tab: MobileTab.organize) { LibraryCanvas(viewer: viewer, source: selection ?? .all) }
             }
-            if let problem { Button(problem + " Try again") { Task { await refresh() } } }
-            Gallery(endpoint: !query.isEmpty ? "searchLibrarySaves" : source.isEmpty ? "getLibrarySaves" : source == "unsorted" ? "getUnsortedSaves" : "getCollectionSaves",
-                    query: arguments, empty: "No saves here yet.").id(source + query)
+            .navigationSplitViewStyle(.balanced)
+            .onChange(of: selection) { _, _ in nav.setPath([], for: .organize) }
+            #endif
         }
-        .task { await refresh() }
-        .sheet(isPresented: $libraryOpen) {
+        .task(id: viewer.did) { await refresh() }
+        .sheet(isPresented: Binding(get: { !action.isEmpty }, set: { if !$0 { action = "" } })) {
             NavigationStack {
-                List {
-                    Button("Explore") { libraryOpen = false; nav.home() }
-                    Button("My library") { select("") }
-                    Button("Profile (Unsorted)") { select("unsorted") }
-                    ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
-                        Button(item.name) { select(item.uri) }
-                        ForEach(items.filter { $0.parentUri == item.uri }) { section in
-                            Button(section.name) { select(section.uri) }.padding(.leading, 20)
-                        }
+                if action == "Upload" { UploadView(items: items) }
+                else {
+                    NewCollectionView(items: items) { item in
+                        nav.newCollections[item.uri] = item
+                        items.append(item)
+                        action = ""
                     }
-                }.navigationTitle("My library")
+                }
             }
         }
     }
 
-    private func select(_ uri: String) {
-        source = uri
-        query = ""
-        filter = ""
-        libraryOpen = false
+    private var sources: some View {
+        Group {
+            #if SKIP
+            List { sourceRows }
+            #else
+            List(selection: $selection) { sourceRows }
+            #endif
+        }
+        .navigationTitle("Organize")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Create collection") { action = "Collection" }
+                    Button("Upload images") { action = "Upload" }
+                } label: { Label("Add", systemImage: "plus") }
+            }
+        }
+        .refreshable { await refresh() }
+    }
+
+    @ViewBuilder private var sourceRows: some View {
+        Section("My library") {
+            row(.all, icon: "photo.on.rectangle")
+            row(.unsorted, icon: "tray")
+        }
+        Section("Collections") {
+            ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
+                row(LibrarySource(id: item.uri, name: item.name), icon: "folder")
+                ForEach(items.filter { $0.parentUri == item.uri }) { section in
+                    row(LibrarySource(id: section.uri, name: section.name), icon: "folder")
+                        .padding(.leading, 18)
+                }
+            }
+            if let problem {
+                Text(problem)
+                Button("Try again") { Task { await refresh() } }
+            }
+        }
+    }
+
+    private func row(_ source: LibrarySource, icon: String) -> some View {
+        #if SKIP
+        Button { nav.openLibrary(source) } label: { Label(source.name, systemImage: icon) }
+        #else
+        NavigationLink(value: source) { Label(source.name, systemImage: icon) }
+        #endif
+    }
+
+    private func refresh() async {
+        do {
+            let indexed = try await session.api.collections(viewer.did)
+            items = nav.mergeNewCollections(with: indexed)
+            problem = nil
+        }
+        catch { if !Task.isCancelled { problem = session.message(for: error) } }
+    }
+}
+
+struct LibraryCanvas: View {
+    let viewer: Actor
+    let source: LibrarySource
+    @State private var draft = ""
+    @State private var query = ""
+
+    var body: some View {
+        Gallery(endpoint: !query.isEmpty ? "searchLibrarySaves" : source == .all ? "getLibrarySaves" : source == .unsorted ? "getUnsortedSaves" : "getCollectionSaves",
+                query: arguments, empty: "No saves here yet.").id(source.id + query)
+            .navigationTitle(source.name).inlineTitle()
+            .searchable(text: $draft, prompt: source == .unsorted ? "Search your library" : "Search \(source.name)")
+            .onSubmit(of: .search) { query = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .onChange(of: draft) { _, value in if value.isEmpty { query = "" } }
+            .onChange(of: source) { _, _ in draft = ""; query = "" }
     }
 
     private var arguments: [URLQueryItem] {
         if !query.isEmpty {
             var args = [URLQueryItem(name: "q", value: query)]
-            if !source.isEmpty && source != "unsorted" { args.append(URLQueryItem(name: "collections", value: source)) }
+            if source != .all && source != .unsorted { args.append(URLQueryItem(name: "collections", value: source.id)) }
             return args
         }
-        if source == "unsorted" { return [URLQueryItem(name: "actor", value: viewer.did)] }
-        if !source.isEmpty { return [URLQueryItem(name: "collection", value: source)] }
+        if source == .unsorted { return [URLQueryItem(name: "actor", value: viewer.did)] }
+        if source != .all { return [URLQueryItem(name: "collection", value: source.id)] }
         return []
-    }
-
-    private func refresh() async {
-        do {
-            items = try await session.api.collections(viewer.did)
-            problem = nil
-        } catch { problem = session.message(for: error) }
     }
 }
 
@@ -86,8 +143,6 @@ struct CollectionScreen: View {
     @State private var sections: [CollectionItem] = []
     var body: some View {
         VStack(spacing: 8) {
-            PageHeader(home: { nav.home() }, back: { if !nav.path.isEmpty { nav.path.removeLast() } })
-            Text(item.name).font(CurrentsStyle.font(20, relativeTo: .headline)).fontWeight(.semibold)
             if !sections.isEmpty {
                 Menu {
                     ForEach(sections) { section in
@@ -97,7 +152,7 @@ struct CollectionScreen: View {
             }
             Gallery(endpoint: "getCollectionSaves", query: [URLQueryItem(name: "collection", value: item.uri)],
                     empty: "No saves in this collection yet.")
-        }.background(CurrentsStyle.wash).mobilePage()
+        }.background(CurrentsStyle.wash).navigationTitle(item.name).inlineTitle()
         .task(id: item.uri) {
             guard let did = item.uri.split(separator: "/").dropFirst().first else { return }
             let args = [URLQueryItem(name: "actor", value: String(did)), URLQueryItem(name: "parent", value: item.uri)]
@@ -109,6 +164,7 @@ struct CollectionScreen: View {
 
 struct NewCollectionView: View {
     let items: [CollectionItem]
+    var saveAfterCreating = false
     let created: (CollectionItem) -> Void
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -125,8 +181,8 @@ struct NewCollectionView: View {
                 ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
                     Text(item.name).tag(item.uri)
                 }
-            }
-            Button(busy ? "Creating…" : "Create") {
+            }.accessibilityIdentifier("newCollectionParent")
+            Button(busy ? "Creating…" : saveAfterCreating ? "Create and save" : "Create") {
                 Task {
                     busy = true
                     defer { busy = false }
@@ -137,7 +193,11 @@ struct NewCollectionView: View {
             if let problem { Text(problem) }
         }
         .navigationTitle("New collection")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) } }
+        .toolbar {
+            if !saveAfterCreating {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+            }
+        }
         .interactiveDismissDisabled(busy)
     }
 }
@@ -145,56 +205,6 @@ struct NewCollectionView: View {
 func destinationName(_ item: CollectionItem, among items: [CollectionItem]) -> String {
     if let parent = items.first(where: { $0.uri == item.parentUri }) { return parent.name + " / " + item.name }
     return item.name
-}
-
-struct DestinationView: View {
-    let existing: [String]
-    let save: (CollectionItem?) async throws -> Void
-    @Environment(Session.self) private var session
-    @Environment(\.dismiss) private var dismiss
-    @State private var items: [CollectionItem] = []
-    @State private var working = false
-    @State private var problem: String?
-
-    var body: some View {
-        List {
-            row(nil)
-            ForEach(items) { item in row(item) }
-            if working { ProgressView("Please wait") }
-            if let problem {
-                Text(problem)
-                Button("Reload collections") { Task { await load() } }
-            }
-        }
-        .disabled(working)
-        .navigationTitle("Save to")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(working) } }
-        .interactiveDismissDisabled(working)
-        .task { await load() }
-    }
-
-    private func row(_ item: CollectionItem?) -> some View {
-        let saved = existing.contains(item?.uri ?? "")
-        let name = item.map { destinationName($0, among: items) } ?? "Unsorted"
-        return Button {
-            Task {
-                working = true
-                defer { working = false }
-                do { try await save(item) }
-                catch { problem = session.message(for: error) }
-            }
-        } label: {
-            Label(saved ? name + ", saved" : name, systemImage: saved ? "checkmark" : item == nil ? "tray" : "folder")
-        }.disabled(saved)
-    }
-
-    private func load() async {
-        guard let viewer = session.viewer else { return }
-        working = true
-        defer { working = false }
-        do { items = try await session.api.collections(viewer.did); problem = nil }
-        catch { problem = session.message(for: error) }
-    }
 }
 
 struct UploadView: View {

@@ -56,26 +56,87 @@ struct ActorLibrary: View {
     @Environment(Session.self) private var session
     @State private var items: [CollectionItem] = []
     @State private var tab = "Collections"
+    @State private var loading = true
     @State private var problem: String?
+
     var body: some View {
-        VStack {
-            Text(actor.displayName ?? actor.handle).font(.title2).fontWeight(.semibold)
-            Text("@\(actor.handle)").foregroundStyle(CurrentsStyle.subtle)
-            Picker("Profile", selection: $tab) {
+        VStack(spacing: 12) {
+            VStack(spacing: 4) {
+                ActorAvatar(actor: actor, size: 64)
+                Text(actor.displayName ?? actor.handle).font(.title2).fontWeight(.semibold)
+                Text("@\(actor.handle)").foregroundStyle(CurrentsStyle.subtle)
+            }
+            Picker("Profile content", selection: $tab) {
                 Text("Collections").tag("Collections")
                 Text("Unsorted").tag("Unsorted")
             }.pickerStyle(.segmented).padding(.horizontal)
             if tab == "Unsorted" {
                 Gallery(endpoint: "getUnsortedSaves", query: [URLQueryItem(name: "actor", value: actor.did)], empty: "No unsorted images.")
             } else {
-                List(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
-                    Button(item.name) { nav.openCollection(item) }
-                }
-                if let problem { Text(problem) }
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 12)], alignment: .leading, spacing: 20) {
+                        ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
+                            Button { nav.openCollection(item) } label: {
+                                CollectionCover(item: item, prefs: session.prefs)
+                            }.buttonStyle(.plain).accessibilityIdentifier("collectionCover")
+                        }
+                    }.padding(.horizontal, 12)
+                    if loading { ProgressView("Loading collections") }
+                    else if let problem {
+                        Text(problem)
+                        Button("Try again") { Task { await load() } }
+                    } else if items.isEmpty { Text("No collections yet.").foregroundStyle(.secondary) }
+                }.refreshable { await load() }
             }
-        }.task {
-            do { items = try await session.api.collections(actor.did) }
-            catch { problem = session.message(for: error) }
-        }
+        }.task(id: actor.did) { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            items = try await session.api.collections(actor.did)
+            problem = nil
+        } catch { if !Task.isCancelled { problem = session.message(for: error) } }
+    }
+}
+
+private struct CollectionCover: View {
+    let item: CollectionItem
+    let prefs: Moderation
+
+    var body: some View {
+        let previews = (item.previews ?? []).filter { prefs.visibility(labels: $0.labels ?? []) != "hide" }
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geometry in
+                let side = (geometry.size.width - 2.0) / 2.0
+                VStack(spacing: 2) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: 2) {
+                            ForEach(0..<2, id: \.self) { col in
+                                let index = row * 2 + col
+                                CurrentsStyle.muted.frame(width: side, height: side).overlay {
+                                    if index < previews.count {
+                                        let preview = previews[index]
+                                        if prefs.visibility(labels: preview.labels ?? []) == "blur" {
+                                            Image(systemName: "eye.slash").foregroundStyle(.secondary)
+                                        } else {
+                                            AsyncImage(url: ImageContent.url(preview.url, width: 384)) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: { Color.clear }
+                                        }
+                                    }
+                                }.clipped()
+                            }
+                        }
+                    }
+                }
+            }.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            Text(item.name).font(.headline).lineLimit(2)
+            if let count = item.saveCount {
+                Text(count == 1 ? "1 save" : "\(count) saves").font(.caption).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

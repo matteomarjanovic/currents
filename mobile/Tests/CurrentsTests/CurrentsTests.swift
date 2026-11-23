@@ -29,6 +29,51 @@ final class CurrentsTests: XCTestCase {
         XCTAssertEqual(prefs.visibility(try save("item", 1, 1, ["!hide"])), "hide")
     }
 
+    @MainActor func testEachTabKeepsItsNavigationStack() throws {
+        let nav = MobileNavigation()
+        let item = try save("one", 50, 80)
+        nav.open(item, in: [item])
+        let exploreKey = try XCTUnwrap(nav.path.first)
+        nav.mode = .search
+        XCTAssertTrue(nav.path.isEmpty)
+        nav.open(item, in: [item])
+        let searchKey = try XCTUnwrap(nav.path.first)
+        nav.mode = .explore
+        XCTAssertEqual(nav.path, [exploreKey])
+        nav.setPath([], for: .search)
+        XCTAssertNotNil(nav.runs[exploreKey])
+        XCTAssertNil(nav.runs[searchKey])
+    }
+
+    func testCollectionPreviewsUseTheViewersModerationChoices() throws {
+        let json = #"{"uri":"at://example","name":"Posters","saveCount":2,"previews":[{"url":"https://example.com/a","labels":["nudity"]},{"url":"https://example.com/b"}]}"#
+        let item = try JSONDecoder().decode(CollectionItem.self, from: Data(json.utf8))
+        let previews = try XCTUnwrap(item.previews)
+        XCTAssertEqual(previews.count, 2)
+        let visible = previews.filter { Moderation.guest.visibility(labels: $0.labels ?? []) != "hide" }
+        XCTAssertEqual(visible.map(\.url), ["https://example.com/b"])
+    }
+
+    func testSheetPromotesSuggestionThenRememberedSectionAndParent() {
+        func item(_ id: String, _ parent: String? = nil, pinned: Bool = false) -> CollectionItem {
+            CollectionItem(uri: id, name: id, parentUri: parent, saveCount: 0, viewer: CollectionItem.Viewer(pinned: pinned))
+        }
+        let items = [item("a"), item("b"), item("pin", pinned: true), item("last", "a"), item("rec", "b")]
+        XCTAssertEqual(orderedDestinations(items, parent: nil, last: "last", suggestion: "rec").map(\.uri), ["rec", "last", "a", "pin", "b"])
+        XCTAssertEqual(orderedDestinations(items, parent: nil, last: "last", suggestion: "last").map(\.uri), ["last", "a", "pin", "b"])
+        XCTAssertEqual(orderedDestinations(items, parent: "a", last: "last", suggestion: "rec").map(\.uri), ["last"])
+    }
+
+    @MainActor func testSheetReopensWithSuccessfulSavesDuringIndexing() throws {
+        let nav = MobileNavigation()
+        let item = try save("one", 10, 10)
+        XCTAssertTrue(nav.destinations(for: item).isEmpty)
+        nav.didSave(item, to: "", viewer: nil)
+        nav.refreshDestinations(item)
+        nav.didSave(item, to: "section", viewer: nil)
+        XCTAssertEqual(nav.destinations(for: item), Set(["", "section"]))
+    }
+
     func testCallbackAndSearchEncoding() throws {
         XCTAssertEqual(try CurrentsAPI.callbackToken(URL(string: "currents://oauth-callback?token=abc")!, scheme: "currents"), "abc")
         for raw in ["currents://oauth-callback/extra?token=a", "other://oauth-callback?token=a",

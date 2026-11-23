@@ -26,6 +26,10 @@ struct ImageContent: Decodable {
     }
 
     func url(width: Int) -> URL? {
+        Self.url(imageUrl, width: width)
+    }
+
+    static func url(_ imageUrl: String?, width: Int) -> URL? {
         guard let imageUrl, var parts = URLComponents(string: imageUrl),
               parts.scheme == "https" else { return nil }
         if parts.host == "cdn.currents.is", parts.path.hasPrefix("/img/") {
@@ -73,6 +77,18 @@ struct CollectionItem: Decodable, Identifiable {
     let name: String
     let parentUri: String?
     let saveCount: Int?
+    var previews: [Preview]? = nil
+    var sectionCount: Int? = nil
+    var lastSavedAt: String? = nil
+    var createdAt: String? = nil
+    var viewer: Viewer? = nil
+
+    struct Viewer: Decodable { let pinned: Bool? }
+
+    struct Preview: Decodable {
+        let url: String
+        let labels: [String]?
+    }
     var id: String { uri }
 }
 
@@ -90,10 +106,14 @@ struct Moderation: Codable {
     static let guest = Moderation(porn: "hide", sexual: "hide", nudity: "hide", graphicMedia: "hide", aiGenerated: "show")
 
     func visibility(_ save: Save) -> String {
+        visibility(labels: save.labels?.map { $0.val } ?? [])
+    }
+
+    func visibility(labels: [String]) -> String {
         var result = "show"
-        for label in save.labels ?? [] {
+        for label in labels {
             let level: String
-            switch label.val {
+            switch label {
             case "!hide": return "hide"
             case "porn": level = porn
             case "sexual": level = sexual
