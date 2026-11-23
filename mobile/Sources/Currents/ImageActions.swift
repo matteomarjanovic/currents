@@ -89,7 +89,7 @@ struct ImageActions: View {
             var target = last
             let prefData = try? await session.api.request("/api/preferences")
             let mode = prefData.flatMap { try? JSONDecoder().decode(SavePreference.self, from: $0) }?.saveSuggestionMode ?? "recommended-then-last-used"
-            if mode == "recommended-then-last-used" && nav.mode == "Explore", let recent = nav.exploreDestination {
+            if mode == "recommended-then-last-used" && nav.mode == .explore, let recent = nav.exploreDestination {
                 target = recent
             } else if mode != "last-used" {
                 let body = try? JSONEncoder().encode(["saveUris": [save.uri]])

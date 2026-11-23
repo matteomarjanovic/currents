@@ -221,7 +221,7 @@ struct UploadView: View {
                     Button(file == nil ? "Choose a photo" : "Change photo") { picking = true }
                         .withMediaPicker(type: .library, isPresented: $picking, selectedImageURL: $file)
                     if file != nil { Label("Photo selected", systemImage: "photo") }
-                    else { TextField("Or paste an image URL", text: $remote).disableAutocorrection(true) }
+                    else { TextField("Or paste an image URL", text: $remote).autocorrectionDisabled() }
                 }
                 Section("Details") {
                     TextField("Image description (alt text)", text: $alt)

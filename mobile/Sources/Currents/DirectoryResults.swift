@@ -13,7 +13,6 @@ struct DirectoryResults: View {
 
     var body: some View {
         List {
-            Color.clear.frame(height: 52).listRowBackground(Color.clear)
             ForEach(collections) { item in
                 Button(item.name) { nav.openCollection(item) }
             }

@@ -83,7 +83,7 @@ struct SharedImagesView: View {
         .navigationTitle("Save to Currents")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
         .interactiveDismissDisabled(busy)
-        .task(id: session.viewer?.did) {
+        .task(id: session.viewer?.did ?? "") {
             guard let viewer = session.viewer else { return }
             do { items = try await session.api.collections(viewer.did) }
             catch { problem = session.message(for: error) }

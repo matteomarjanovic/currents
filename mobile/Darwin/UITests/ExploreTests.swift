@@ -49,6 +49,52 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 8))
     }
 
+    @MainActor func testNavbarDestinationsAndPageActions() {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.buttons["nav-Profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        let explore = app.buttons["nav-Explore"]
+        let organize = app.buttons["nav-Organize"]
+        let add = app.buttons["Add"]
+        let search = app.buttons["nav-Search"]
+        let controls = [profile, explore, organize, add, search]
+        XCTAssertEqual(controls.map { $0.frame.midX }, controls.map { $0.frame.midX }.sorted())
+        XCTAssertLessThan(app.buttons["Adjust personalization"].frame.maxY, explore.frame.minY)
+
+        profile.tap()
+        XCTAssertTrue(app.buttons["Notifications"].exists)
+        XCTAssertTrue(app.buttons["Settings"].exists)
+        app.buttons["More profile options"].tap()
+        XCTAssertTrue(app.buttons["Blog"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.7)).tap()
+
+        organize.tap()
+        XCTAssertTrue(organize.isSelected)
+        add.tap()
+        XCTAssertTrue(app.buttons["Create collection"].exists)
+        XCTAssertTrue(app.buttons["Upload images"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)).tap()
+
+        search.tap()
+        let field = app.textFields["Search…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("ocean")
+        XCTAssertTrue(app.buttons["Search images for “ocean”"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Search users for “ocean”"].waitForExistence(timeout: 5))
+        app.buttons["Search collections for “ocean”"].tap()
+        XCTAssertTrue(search.isSelected)
+        XCTAssertEqual(app.sheets.count, 0)
+        XCTAssertFalse(app.buttons["Adjust personalization"].exists)
+        explore.tap()
+        XCTAssertTrue(app.buttons["Adjust personalization"].exists)
+        search.tap()
+        XCTAssertEqual(field.value as? String, "ocean")
+        app.buttons["Search by color"].tap()
+        XCTAssertTrue(app.textFields["Hex color"].exists || app.buttons["Log in to search by color"].exists)
+    }
+
     private func hasLoadedPhoto(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage else { return false }
         var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)

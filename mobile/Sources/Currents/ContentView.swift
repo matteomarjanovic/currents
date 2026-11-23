@@ -21,7 +21,7 @@ struct SignInView: View {
                 Text("Or use your custom PDS").font(.footnote).foregroundStyle(CurrentsStyle.subtle)
                 Text("Your handle").fontWeight(.medium)
                 TextField("handle.bsky.social", text: $handle).textFieldStyle(.roundedBorder)
-                    .disableAutocorrection(true)
+                    .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
@@ -61,28 +61,33 @@ struct SignInView: View {
 }
 
 struct AccountView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(Session.self) private var session
     @State private var problem: String?
 
+    @AppStorage("appearance") private var appearance = "System"
+
     var body: some View {
-        Group {
+        List {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(["System", "Light", "Dark"], id: \.self) { value in Text(value).tag(value) }
+            }
             if let viewer = session.viewer {
-                List {
-                    Section("Signed in as") {
-                        Text(viewer.displayName ?? viewer.handle).font(.headline)
-                        Text("@\(viewer.handle)").foregroundStyle(.secondary)
-                    }
-                    NavigationLink("Content preferences") { PreferencesView() }
-                    Button("Sign out", role: .destructive) {
-                        Task {
-                            do { try await session.signOut() }
-                            catch { problem = "Could not clear your session. Try again." }
-                        }
-                    }
-                    if let problem { Text(problem) }
+                Section("Signed in as") {
+                    Text(viewer.displayName ?? viewer.handle).font(.headline)
+                    Text("@\(viewer.handle)").foregroundStyle(.secondary)
                 }
-            } else { SignInView() }
-        }.navigationTitle("Account")
+                NavigationLink("Content preferences") { PreferencesView() }
+                Button("Sign out", role: .destructive) {
+                    Task {
+                        do { try await session.signOut() }
+                        catch { problem = "Could not clear your session. Try again." }
+                    }
+                }
+                if let problem { Text(problem) }
+            }
+        }.navigationTitle("Settings")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
     }
 }
 

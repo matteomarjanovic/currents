@@ -64,7 +64,7 @@ struct SaveDetail: View {
     }
 
     private func header(width: CGFloat, height: CGFloat) -> some View {
-        let usableHeight = max(180, height - 303)
+        let usableHeight = max(180.0, height - 303)
         let imageHeight = (width - 16) / save.content.aspect
         let stageHeight = save.content.aspect < 1.0 / 3.0 ? max(usableHeight, imageHeight) : usableHeight
         return VStack(alignment: .leading, spacing: 16) {
@@ -138,7 +138,7 @@ struct SaveDetail: View {
                             }
                         }
                     }.padding(4)
-                }.frame(width: 86, height: min(440, CGFloat(nav.path.count) * 108))
+                }.frame(width: 86, height: min(440.0, CGFloat(nav.path.count) * 108))
                 Button { history = false } label: {
                     Image(systemName: "xmark").frame(width: 48, height: 48)
                         .background(CurrentsStyle.paper).clipShape(Circle())
@@ -194,21 +194,21 @@ struct ImageFocus: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scaleEffect(zoom).offset(offset)
                 .gesture(MagnifyGesture().onChanged { value in
-                    zoom = max(1, min(6, base * value.magnification))
+                    zoom = max(1.0, min(6.0, base * value.magnification))
                 }.onEnded { _ in
                     base = zoom
-                    if zoom == 1 { offset = .zero; start = .zero }
+                    if zoom == 1.0 { offset = .zero; start = .zero }
                 })
                 .simultaneousGesture(DragGesture().onChanged { value in
-                    if zoom > 1 { offset = CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height) }
+                    if zoom > 1.0 { offset = CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height) }
                 }.onEnded { _ in start = offset })
                 .accessibilityLabel(save.description)
             HStack {
-                Button(zoom == 1 ? "Zoom in" : "Reset zoom") {
-                    zoom = zoom == 1 ? 2 : 1; base = zoom; offset = .zero; start = .zero
+                Button(zoom == 1.0 ? "Zoom in" : "Reset zoom") {
+                    zoom = zoom == 1.0 ? 2.0 : 1.0; base = zoom; offset = .zero; start = .zero
                 }
                 Button("Close") { dismiss() }
-            }.padding().foregroundStyle(.white).background(.black.opacity(0.7)).clipShape(Capsule())
+            }.padding().foregroundStyle(.white).background(Color.black.opacity(0.7)).clipShape(Capsule())
         }
     }
 }

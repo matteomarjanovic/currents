@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct CurrentsRootView: View {
     @State private var session = Session()
+    @State private var navigation = MobileNavigation()
 
     @State private var incoming = IncomingShare.shared
 
@@ -10,7 +11,7 @@ public struct CurrentsRootView: View {
     public var body: some View {
         Group {
             if session.ready {
-                ContentView().id(session.viewer?.did ?? "guest")
+                ContentView(nav: navigation).id(session.viewer?.did ?? "guest")
             } else if let problem = session.problem {
                 VStack(spacing: 16) {
                     Text(problem)
@@ -25,6 +26,10 @@ public struct CurrentsRootView: View {
         }
         .sheet(isPresented: $incoming.presented) {
             NavigationStack { SharedImagesView(share: incoming) }
+        }
+        .onChange(of: session.viewer?.did) { previous, _ in
+            if previous == nil { navigation.path = [] }
+            else { navigation = MobileNavigation() }
         }
         .environment(session)
         .tint(.primary)

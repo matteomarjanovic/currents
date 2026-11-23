@@ -34,7 +34,7 @@ struct Gallery: View {
     var body: some View {
         let visible = saves.filter { $0.content.imageUrl != nil && session.prefs.visibility($0) != "hide" && (endpoint != "getFeed" || !navigation.hidden.contains($0.content.blobCid ?? $0.uri)) }
         GeometryReader { geometry in
-            let width = max(1, geometry.size.width - 16)
+            let width = max(1.0, geometry.size.width - 16)
             let count = max(2, Int((width + 16) / 216))
             #if SKIP
             ComposeView { context in
@@ -95,7 +95,7 @@ struct Gallery: View {
                 ProgressView("Loading images")
             } else if busy { ProgressView("Loading images") }
         }.frame(maxWidth: .infinity).padding(.vertical, 12).padding(.bottom, 72)
-        .task(id: cursor) { if cursor != nil && problem == nil { await load(reset: false) } }
+        .task(id: cursor ?? "") { if cursor != nil && problem == nil { await load(reset: false) } }
     }
 
     private func load(reset: Bool) async {
@@ -148,6 +148,6 @@ struct MediaTile: View {
                     Label("Sensitive image", systemImage: "eye.slash").font(.caption).padding(8)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: width <= 480 ? 9 : 0))
+            .clipShape(RoundedRectangle(cornerRadius: width <= 480 ? 9.0 : 0.0))
     }
 }

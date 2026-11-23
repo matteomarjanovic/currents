@@ -21,7 +21,7 @@ Run the contract and layout tests with **swift test**. The **CurrentsUITests** s
 
 ## Mobile behavior
 
-Explore uses the web wordmark, Instrument Sans, theme colors, 16-point masonry gutters and image proportions. The top capsule returns home. The floating bottom controls change with sign-in and route. Open a tile to swipe through its images, tap to zoom, or scroll into the related masonry. Long-press opens the quick actions drawer. Content visibility follows the AppView’s moderation preferences.
+Explore uses the web wordmark, Instrument Sans, theme colors, 16-point masonry gutters and image proportions. The top capsule returns home. The floating bar opens your profile, Explore, Organize, the add menu, and Search. Change feeds at the top of Explore. Notifications, settings, and additional links live at the top of your profile. Open a tile to swipe through its images, tap to zoom, or scroll into the related masonry. Long-press opens the quick actions drawer. Content visibility follows the AppView’s moderation preferences.
 
 The clients use the production Currents origin for AppView requests. OAuth runs in the system authentication session. The app accepts the callback returned by that session and checks its scheme and endpoint before verifying the account. The iOS app and share extension use the same device-only Keychain group. Android stores credentials using Android Keystore-backed encrypted preferences and excludes preferences from device transfer. An upgrade imports the released app’s credential and clears its old storage. Signing out clears the local credential and requests server logout.
 
