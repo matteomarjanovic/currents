@@ -1,0 +1,120 @@
+import Foundation
+
+struct Actor: Decodable {
+    let did: String
+    let handle: String
+    let avatar: String?
+    let displayName: String?
+}
+
+struct ImageContent: Decodable {
+    let blobCid: String?
+    let imageUrl: String?
+    let width: Int?
+    let height: Int?
+    let alt: String?
+    let attribution: Attribution?
+
+    struct Attribution: Decodable {
+        let credit: String?
+        let license: String?
+    }
+
+    var aspect: Double {
+        guard let width, let height, width > 0, height > 0 else { return 0.75 }
+        return Double(width) / Double(height)
+    }
+
+    func url(width: Int) -> URL? {
+        guard let imageUrl, var parts = URLComponents(string: imageUrl),
+              parts.scheme == "https" else { return nil }
+        if parts.host == "cdn.currents.is", parts.path.hasPrefix("/img/") {
+            var items = parts.queryItems ?? []
+            items.append(URLQueryItem(name: "optimizer", value: "image"))
+            items.append(URLQueryItem(name: "width", value: String(width)))
+            parts.queryItems = items
+        }
+        return parts.url
+    }
+}
+
+struct Save: Decodable, Identifiable {
+    let uri: String
+    let author: Actor
+    let content: ImageContent
+    let text: String?
+    let originUrl: String?
+    let labels: [MediaLabel]?
+    let viewer: Viewer?
+
+    struct MediaLabel: Decodable { let val: String }
+    struct Viewer: Decodable { let saves: [Membership]? }
+    struct Membership: Decodable { let collectionUri: String }
+
+    var id: String { uri }
+    var description: String {
+        if let alt = content.alt, !alt.isEmpty { return alt }
+        return "Image saved by @\(author.handle)"
+    }
+}
+
+struct FeedPage: Decodable {
+    let feed: [Save]
+    let cursor: String?
+}
+
+struct SavesPage: Decodable {
+    let saves: [Save]
+    let cursor: String?
+}
+
+struct CollectionItem: Decodable, Identifiable {
+    let uri: String
+    let name: String
+    let parentUri: String?
+    let saveCount: Int?
+    var id: String { uri }
+}
+
+struct CollectionsPage: Decodable {
+    let collections: [CollectionItem]
+    let cursor: String?
+}
+
+struct Moderation: Codable {
+    var porn: String
+    var sexual: String
+    var nudity: String
+    var graphicMedia: String
+    var aiGenerated: String
+    static let guest = Moderation(porn: "hide", sexual: "hide", nudity: "hide", graphicMedia: "hide", aiGenerated: "show")
+
+    func visibility(_ save: Save) -> String {
+        var result = "show"
+        for label in save.labels ?? [] {
+            let level: String
+            switch label.val {
+            case "!hide": return "hide"
+            case "porn": level = porn
+            case "sexual": level = sexual
+            case "nudity": level = nudity
+            case "graphic-media": level = graphicMedia
+            case "currents-ai-generated": level = aiGenerated
+            default: continue
+            }
+            if level == "hide" { return "hide" }
+            if level == "blur" { result = "blur" }
+        }
+        return result
+    }
+}
+
+struct AppProblem: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+enum APIError: Error {
+    case unauthorized
+    case expiredCursor
+}

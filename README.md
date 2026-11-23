@@ -19,7 +19,8 @@ The Svelte frontend and browser extension talk to a Go AppView. Saves are writte
 
 | Directory | What's inside |
 | --- | --- |
-| [frontend/](frontend/) | Web and mobile app |
+| [frontend/](frontend/) | Web app and PWA |
+| [mobile/](mobile/) | Native iOS and Android apps built with SwiftUI and Skip |
 | [extension/](extension/) | Browser extension |
 | [appview/](appview/) | API, OAuth, indexing and database |
 | [inference/](inference/) | Image and text embeddings |

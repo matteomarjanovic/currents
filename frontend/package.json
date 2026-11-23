@@ -18,12 +18,12 @@
 		"lint": "eslint src e2e scripts",
 		"format": "prettier --write .",
 		"test:e2e": "playwright test",
-		"build:mobile": "node scripts/check-native-dependencies.mjs && CAPACITOR=1 PUBLIC_INTERACTIVE_WIDGET=overlays-content vite build && cap sync",
+		"build:mobile": "cd ../mobile && xcodebuild -workspace Project.xcworkspace -scheme 'Currents App' -destination 'generic/platform=iOS Simulator' SKIP_ACTION=none build && skip gradle -p Android assembleDebug",
 		"cap:sync": "node scripts/check-native-dependencies.mjs && cap sync",
 		"cap:open:android": "cap open android",
 		"cap:open:ios": "cap open ios",
-		"dev:android": "node scripts/check-native-dependencies.mjs && CAPACITOR=1 PUBLIC_INTERACTIVE_WIDGET=overlays-content vite build --mode development && cap sync && cap run android",
-		"dev:ios": "node scripts/check-native-dependencies.mjs && CAPACITOR=1 PUBLIC_INTERACTIVE_WIDGET=overlays-content vite build --mode development && cap sync && cap run ios",
+		"dev:android": "cd ../mobile && skip app launch --android",
+		"dev:ios": "cd ../mobile && skip app launch --ios",
 		"test:unit": "vitest run && node --test scripts/check-native-dependencies.test.mjs scripts/npm-registry-auth.test.mjs"
 	},
 	"devDependencies": {

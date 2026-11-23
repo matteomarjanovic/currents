@@ -1,5 +1,8 @@
 # iOS release build
 
+The current native target and build commands are in the [mobile guide](../mobile/README.md). The instructions below apply to the previously released Capacitor shell.
+
+
 The day-to-day build (`cap run ios`, or ⌘R in Xcode) is a **debug** build on the Simulator or a
 development device. Shipping to the App Store needs a **signed release archive** uploaded to App
 Store Connect. This doc is the checklist. It assumes the `ios/` project from this repo (Capacitor 8,

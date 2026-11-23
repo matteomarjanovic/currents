@@ -1,5 +1,8 @@
 # Android release build
 
+The current native target and build commands are in the [mobile guide](../mobile/README.md). The instructions below apply to the previously released Capacitor shell.
+
+
 The day-to-day build (`gradlew installDebug`) is a **debug** build: debuggable, WebView-inspectable,
 unsigned for distribution. Shipping to the Play Store needs a **signed release** build of an **AAB**.
 This doc is the checklist.
