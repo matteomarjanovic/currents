@@ -48,15 +48,16 @@ final class LibraryTestFixture: URLProtocol {
             case "save-suggestions": payload = ["suggestions": [Self.image["uri"] as! String: Self.root + "1"]]
             case "preferences": payload = ["defaultFeed": "general", "saveSuggestionMode": "recommended"]
             case "collection": payload = ["uri": Self.root + "new"]
-            case "resave": payload = ["uri": "at://did:example:library/is.currents.feed.save/new"]
+            case "resave": payload = ["uri": "at://did:example:library/is.currents.feed.save/new-" + UUID().uuidString]
             default: payload = ["saves": []]
             }
             data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         }
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+        let status = request.httpMethod == "DELETE" ? (url.lastPathComponent.hasPrefix("new-") ? 204 : 404) : 200
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type": mime])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
+        if status != 204 { client?.urlProtocol(self, didLoad: data) }
         client?.urlProtocolDidFinishLoading(self)
     }
 

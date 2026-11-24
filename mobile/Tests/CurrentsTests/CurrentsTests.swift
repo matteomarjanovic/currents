@@ -68,10 +68,22 @@ final class CurrentsTests: XCTestCase {
         let nav = MobileNavigation()
         let item = try save("one", 10, 10)
         XCTAssertTrue(nav.destinations(for: item).isEmpty)
-        nav.didSave(item, to: "", viewer: nil)
+        nav.didSave(item, membership: Save.Membership(collectionUri: "", saveUri: "profile-save"), viewer: nil)
         nav.refreshDestinations(item)
-        nav.didSave(item, to: "section", viewer: nil)
+        nav.didSave(item, membership: Save.Membership(collectionUri: "section", saveUri: "section-save"), viewer: nil)
         XCTAssertEqual(nav.destinations(for: item), Set(["", "section"]))
+    }
+
+    @MainActor func testRemovingSaveDoesNotReappearDuringIndexing() throws {
+        let payload = #"{"uri":"original","author":{"did":"did:example:user","handle":"example.com"},"content":{"blobCid":"blob"},"viewer":{"saves":[{"collectionUri":"collection","saveUri":"old-save"},{"collectionUri":"","saveUri":"profile-save"}]}}"#
+        let save = try JSONDecoder().decode(Save.self, from: Data(payload.utf8))
+        let nav = MobileNavigation()
+        nav.didRemove(saveURI: "old-save")
+        nav.refreshDestinations(save)
+        XCTAssertEqual(nav.destinations(for: save), Set([""]))
+        nav.didSave(save, membership: Save.Membership(collectionUri: "collection", saveUri: "new-save"), viewer: nil)
+        nav.refreshDestinations(save)
+        XCTAssertEqual(nav.memberships(for: save).map(\.saveUri), ["profile-save", "new-save"])
     }
 
     func testCallbackAndSearchEncoding() throws {

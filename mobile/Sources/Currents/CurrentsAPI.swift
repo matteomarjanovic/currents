@@ -97,9 +97,23 @@ struct CurrentsAPI {
         return try JSONDecoder().decode(SavesPage.self, from: data)
     }
 
-    func resave(_ uri: String, destination: String) async throws {
+    func resave(_ uri: String, destination: String) async throws -> Save.Membership {
         let json = try JSONEncoder().encode(["saveUri": uri, "collectionUri": destination])
-        _ = try await request("/api/resave", method: "POST", body: json, type: "application/json")
+        let data = try await request("/api/resave", method: "POST", body: json, type: "application/json")
+        let record = try JSONDecoder().decode([String: String].self, from: data)
+        guard let saveURI = record["uri"] else { throw AppProblem(message: "Could not read the saved image.") }
+        return Save.Membership(collectionUri: destination, saveUri: saveURI)
+    }
+
+    func removeSave(_ saveURI: String, viewerDID: String) async throws {
+        let prefix = "at://\(viewerDID)/is.currents.feed.save/"
+        guard saveURI.hasPrefix(prefix) else { throw AppProblem(message: "This save does not belong to your account.") }
+        let key = String(saveURI.dropFirst(prefix.count))
+        guard !key.isEmpty, key != ".", key != ".." else { throw AppProblem(message: "Could not identify this save.") }
+        for character in key where !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~:-".contains(character) {
+            throw AppProblem(message: "Could not identify this save.")
+        }
+        _ = try await request("/api/save/" + key, method: "DELETE")
     }
 
     func createCollection(_ name: String, parent: String) async throws -> CollectionItem {

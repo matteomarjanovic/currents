@@ -65,27 +65,40 @@ struct ImageRun {
         return indexed + Array(newCollections.values)
     }
 
-    private var indexedDestinations: [String: Set<String>] = [:]
-    private var pendingDestinations: [String: Set<String>] = [:]
+    private var indexedMemberships: [String: [Save.Membership]] = [:]
+    private var pendingMemberships: [String: [Save.Membership]] = [:]
+    private(set) var removedSaveURIs: Set<String> = []
+
+    func memberships(for save: Save) -> [Save.Membership] {
+        let key = save.content.blobCid ?? save.uri
+        let indexed = indexedMemberships[key] ?? save.viewer?.saves ?? []
+        return (indexed + (pendingMemberships[key] ?? []))
+            .filter { !removedSaveURIs.contains($0.saveUri) }
+    }
 
     func destinations(for save: Save) -> Set<String> {
-        let key = save.content.blobCid ?? save.uri
-        let indexed = indexedDestinations[key] ?? Set((save.viewer?.saves ?? []).map { $0.collectionUri })
-        return indexed.union(pendingDestinations[key] ?? [])
+        Set(memberships(for: save).map { $0.collectionUri })
     }
 
     func refreshDestinations(_ save: Save) {
         let key = save.content.blobCid ?? save.uri
-        let indexed = Set((save.viewer?.saves ?? []).map { $0.collectionUri })
-        indexedDestinations[key] = indexed
-        pendingDestinations[key] = (pendingDestinations[key] ?? []).subtracting(indexed)
+        let indexed = save.viewer?.saves ?? []
+        let indexedURIs = Set(indexed.map { $0.saveUri })
+        indexedMemberships[key] = indexed
+        pendingMemberships[key] = (pendingMemberships[key] ?? [])
+            .filter { !indexedURIs.contains($0.saveUri) && !removedSaveURIs.contains($0.saveUri) }
     }
 
-    func didSave(_ save: Save, to uri: String, viewer: Actor?) {
+    func didRemove(saveURI: String) {
+        removedSaveURIs.insert(saveURI)
+    }
+
+    func didSave(_ save: Save, membership: Save.Membership, viewer: Actor?) {
         let key = save.content.blobCid ?? save.uri
-        var pending = pendingDestinations[key] ?? []
-        pending.insert(uri)
-        pendingDestinations[key] = pending
+        var pending = pendingMemberships[key] ?? []
+        pending.append(membership)
+        pendingMemberships[key] = pending
+        let uri = membership.collectionUri
         if let viewer { UserDefaults.standard.set(uri, forKey: "lastCollection." + viewer.did) }
         if mode == .explore && !uri.isEmpty { exploreDestination = uri }
     }
@@ -109,8 +122,7 @@ struct MobileStack<Content: View>: View {
         NavigationStack(path: nav.binding(for: tab)) {
             content()
                 #if os(iOS)
-                .toolbarBackground(CurrentsStyle.surface.opacity(0.9), for: .tabBar)
-                .toolbarBackground(.visible, for: .tabBar)
+                .tabBarLegibility()
                 #endif
                 .navigationDestination(for: String.self) { key in
                 if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
@@ -137,7 +149,11 @@ struct ContentView: View {
         .environment(nav)
         .font(CurrentsStyle.font(16))
         .foregroundStyle(CurrentsStyle.ink)
+        #if os(iOS)
+        .tint(CurrentsStyle.tabAccent)
+        #else
         .tint(CurrentsStyle.ink)
+        #endif
         .preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .onChange(of: nav.mode) { _, _ in nav.exploreDestination = nil }
         .alert("Could not sign out", isPresented: $signOutFailed) { Button("OK") {} }

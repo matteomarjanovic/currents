@@ -32,7 +32,11 @@ struct Gallery: View {
     @State private var actions: Save?
 
     var body: some View {
-        let visible = saves.filter { $0.content.imageUrl != nil && session.prefs.visibility($0) != "hide" && (endpoint != "getFeed" || !navigation.hidden.contains($0.content.blobCid ?? $0.uri)) }
+        let visible = saves.filter { save in
+            save.content.imageUrl != nil && session.prefs.visibility(save) != "hide" &&
+            !navigation.removedSaveURIs.contains(save.uri) &&
+            (endpoint != "getFeed" || !navigation.hidden.contains(save.content.blobCid ?? save.uri))
+        }
         GeometryReader { geometry in
             let width = max(1.0, geometry.size.width - 16)
             let count = max(2, Int((width + 16) / 216))

@@ -21,12 +21,16 @@ struct ImageActions: View {
     @State private var loadFailed = false
     @State private var busy = false
     @State private var error: String?
+    @State private var keepOpenAfterSaving = false
+    @State private var removalPreference = "ask"
+    @State private var pendingRemoval: Save.Membership?
+    @State private var confirmRemoval = false
     @State private var reason = ""
     @State private var reasonType = "sexual"
     #if os(iOS)
     @State private var detent = PresentationDetent.medium
     #endif
-    @ScaledMetric(relativeTo: Font.TextStyle.caption) private var actionWidth: CGFloat = 64
+    @ScaledMetric(relativeTo: Font.TextStyle.caption) private var actionWidth: CGFloat = 70
     @ScaledMetric(relativeTo: Font.TextStyle.caption) private var captionHeight: CGFloat = 36
 
     init(save: Save, mode: SaveSheetMode, closeSheet: (() -> Void)? = nil) {
@@ -35,7 +39,10 @@ struct ImageActions: View {
         self.closeSheet = closeSheet
     }
 
-    private struct SavePreference: Decodable { let saveSuggestionMode: String }
+    private struct SavePreference: Decodable {
+        let saveSuggestionMode: String
+        let lastSaveRemovalAction: String?
+    }
     private struct Suggestions: Decodable { let suggestions: [String: String] }
     private struct Report: Encodable { let reasonType: String; let reason: String; let subject: [String: String] }
 
@@ -79,6 +86,13 @@ struct ImageActions: View {
                         list(parent: parent).navigationTitle(parent.name).inlineTitle()
                     }
                 }
+        }
+        .alert("This image is only saved in this collection", isPresented: $confirmRemoval, presenting: pendingRemoval) { membership in
+            Button("Move to Profile") { remove(membership, moveToProfile: true) }
+            Button("Delete permanently", role: .destructive) { remove(membership, moveToProfile: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Keep it in Profile (Unsorted) or delete it from your library.")
         }
         .interactiveDismissDisabled(busy)
         #if os(iOS)
@@ -144,12 +158,37 @@ struct ImageActions: View {
 
     private func select(_ item: CollectionItem?) {
         let uri = item?.uri ?? ""
-        let saved = nav.destinations(for: save)
-        guard !saved.contains(uri) else { return }
+        let memberships = nav.memberships(for: save)
+        if let existing = memberships.first(where: { $0.collectionUri == uri }) {
+            if uri.isEmpty || memberships.count > 1 || removalPreference == "delete" {
+                remove(existing, moveToProfile: false)
+            } else if removalPreference == "move-to-profile" {
+                remove(existing, moveToProfile: true)
+            } else {
+                pendingRemoval = existing
+                confirmRemoval = true
+            }
+            return
+        }
         perform {
-            try await session.api.resave(save.uri, destination: uri)
-            nav.didSave(save, to: uri, viewer: session.viewer)
-            if saved.isEmpty { finish() }
+            let source = nav.removedSaveURIs.contains(save.uri) ? memberships.first?.saveUri : save.uri
+            guard let source else { throw AppProblem(message: "This image’s original save was removed.") }
+            let membership = try await session.api.resave(source, destination: uri)
+            nav.didSave(save, membership: membership, viewer: session.viewer)
+            if !keepOpenAfterSaving { finish() }
+        }
+    }
+
+    private func remove(_ membership: Save.Membership, moveToProfile: Bool) {
+        guard let viewer = session.viewer else { return }
+        perform {
+            // Keep a copy before removing the only collection membership.
+            if moveToProfile {
+                let moved = try await session.api.resave(membership.saveUri, destination: "")
+                nav.didSave(save, membership: moved, viewer: viewer)
+            }
+            try await session.api.removeSave(membership.saveUri, viewerDID: viewer.did)
+            nav.didRemove(saveURI: membership.saveUri)
         }
     }
 
@@ -166,11 +205,14 @@ struct ImageActions: View {
                let result = try? JSONDecoder().decode(SavesPage.self, from: data),
                let current = result.saves.first(where: { $0.uri == save.uri }) { nav.refreshDestinations(current) }
             let prefs = try? await session.api.request("/api/preferences")
-            let preference = prefs.flatMap { try? JSONDecoder().decode(SavePreference.self, from: $0) }?.saveSuggestionMode ?? "recommended-then-last-used"
+            let preference = prefs.flatMap { try? JSONDecoder().decode(SavePreference.self, from: $0) }
+            let suggestionMode = preference?.saveSuggestionMode ?? "recommended-then-last-used"
+            removalPreference = preference?.lastSaveRemovalAction ?? "ask"
+            keepOpenAfterSaving = !nav.memberships(for: save).isEmpty
             suggestion = last
-            if preference == "recommended-then-last-used" && nav.mode == .explore, let recent = nav.exploreDestination {
+            if suggestionMode == "recommended-then-last-used" && nav.mode == .explore, let recent = nav.exploreDestination {
                 suggestion = recent
-            } else if preference != "last-used" {
+            } else if suggestionMode != "last-used" {
                 let body = try JSONEncoder().encode(["saveUris": [save.uri]])
                 if let data = try? await session.api.request("/api/save-suggestions", method: "POST", body: body, type: "application/json"),
                    let response = try? JSONDecoder().decode(Suggestions.self, from: data) { suggestion = response.suggestions[save.uri] ?? last }
@@ -217,7 +259,7 @@ struct ImageActions: View {
                                     .disabled(action == .create && session.viewer != nil && (loading || loadFailed))
                             }
                         }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 6)
+                    }.buttonStyle(.plain).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 6)
                 }
             }
             #if os(iOS) || SKIP
@@ -230,12 +272,15 @@ struct ImageActions: View {
     }
 
     private func actionLabel(_ action: Action) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: action.symbol).font(.body.weight(.medium))
-                .frame(width: 38, height: 38).background(CurrentsStyle.muted).clipShape(Circle())
+        VStack(spacing: 5) {
+            Image(systemName: action.symbol).font(.title2.weight(.medium))
+                .frame(minHeight: 34)
                 .accessibilityHidden(true)
             Text(action.rawValue).font(.caption).multilineTextAlignment(.center)
-        }.frame(width: actionWidth).frame(minHeight: 48, alignment: .top)
+        }.frame(width: actionWidth).frame(minHeight: 60, alignment: .top)
+        #if !SKIP
+        .contentShape(Rectangle())
+        #endif
     }
 
     private func run(_ action: Action) {

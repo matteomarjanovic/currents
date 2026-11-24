@@ -71,6 +71,6 @@ struct SaveDestinationRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(saved ? subtitle + ", saved" : subtitle)
-        .disabled(saved && !opensSections)
+        .accessibilityHint(opensSections ? "Show destinations" : saved ? "Remove this save" : "Save here")
     }
 }

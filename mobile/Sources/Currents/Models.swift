@@ -53,7 +53,10 @@ struct Save: Decodable, Identifiable {
 
     struct MediaLabel: Decodable { let val: String }
     struct Viewer: Decodable { let saves: [Membership]? }
-    struct Membership: Decodable { let collectionUri: String }
+    struct Membership: Decodable {
+        let collectionUri: String
+        let saveUri: String
+    }
 
     var id: String { uri }
     var description: String {

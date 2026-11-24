@@ -66,7 +66,13 @@ final class ExploreTests: XCTestCase {
 
         tile.press(forDuration: 0.7)
         XCTAssertTrue(recommended.waitForExistence(timeout: 5))
-        XCTAssertFalse(recommended.isEnabled)
+        XCTAssertTrue(recommended.isEnabled)
+        XCTAssertTrue((recommended.value as? String)?.contains("saved") == true)
+        recommended.tap()
+        let confirmation = app.alerts["This image is only saved in this collection"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue((recommended.value as? String)?.contains("saved") == true)
         if UIDevice.current.userInterfaceIdiom == .phone {
             app.swipeUp()
             XCTAssertLessThan(title.frame.minY, app.frame.height * 0.35)
@@ -76,6 +82,11 @@ final class ExploreTests: XCTestCase {
         app.buttons["Interiors"].tap()
         XCTAssertTrue(app.buttons["Whole collection"].exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        recommended.tap()
+        let removed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "NOT value CONTAINS %@", "saved"), object: recommended)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed)
+        XCTAssertTrue(title.exists)
         profile.tap()
         XCTAssertTrue(title.exists)
         create.tap()
@@ -88,7 +99,8 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         let created = app.buttons["Architecture / Study"]
         XCTAssertTrue(created.waitForExistence(timeout: 5))
-        XCTAssertFalse(created.isEnabled)
+        XCTAssertTrue(created.isEnabled)
+        XCTAssertTrue((created.value as? String)?.contains("saved") == true)
         app.buttons["Done"].tap()
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
     }
