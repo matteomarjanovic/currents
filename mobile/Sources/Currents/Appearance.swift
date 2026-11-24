@@ -9,10 +9,6 @@ enum CurrentsStyle {
     static let muted = Color("Muted", bundle: .module)
     static let subtle = Color("Subtle", bundle: .module)
 
-    #if os(iOS)
-    static let tabAccent = Color("TabAccent", bundle: .module)
-    #endif
-
     static func font(_ size: CGFloat, relativeTo: Font.TextStyle = .body) -> Font {
         Font.custom("InstrumentSans-Regular", size: size, relativeTo: relativeTo)
     }
@@ -49,16 +45,3 @@ extension View {
         #endif
     }
 }
-
-#if os(iOS)
-extension View {
-    @ViewBuilder func tabBarLegibility() -> some View {
-        if #available(iOS 26, *) {
-            scrollEdgeEffectStyle(.hard, for: .bottom)
-        } else {
-            toolbarBackground(CurrentsStyle.surface, for: .tabBar)
-                .toolbarBackground(.visible, for: .tabBar)
-        }
-    }
-}
-#endif

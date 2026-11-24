@@ -122,7 +122,8 @@ struct MobileStack<Content: View>: View {
         NavigationStack(path: nav.binding(for: tab)) {
             content()
                 #if os(iOS)
-                .tabBarLegibility()
+                .toolbarBackground(CurrentsStyle.surface.opacity(0.9), for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
                 #endif
                 .navigationDestination(for: String.self) { key in
                 if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
@@ -149,11 +150,7 @@ struct ContentView: View {
         .environment(nav)
         .font(CurrentsStyle.font(16))
         .foregroundStyle(CurrentsStyle.ink)
-        #if os(iOS)
-        .tint(CurrentsStyle.tabAccent)
-        #else
         .tint(CurrentsStyle.ink)
-        #endif
         .preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .onChange(of: nav.mode) { _, _ in nav.exploreDestination = nil }
         .alert("Could not sign out", isPresented: $signOutFailed) { Button("OK") {} }
