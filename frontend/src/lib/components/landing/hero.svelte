@@ -14,11 +14,10 @@
 			offset: -57,
 			drift: 92,
 			images: [
-				['blue-water', 0.92],
-				['red-drapery', 0.69],
-				['pottery-wheel', 1.2],
-				['lit-moss', 0.9],
-				['shore-pebbles', 1.1]
+				['two-tawny-owls', 0.92],
+				['rocky-woodland-stream', 0.69],
+				['monochrome-spiral', 1.2],
+				['sunlit-palm-frond', 0.9]
 			]
 		},
 		{
@@ -26,33 +25,28 @@
 			drift: -58,
 			minWidth: 850,
 			images: [
-				['pale-stairs', 0.78],
-				['sunlit-chair', 1.16],
-				['fern', 0.85],
-				['spiral-stair', 0.82],
-				['golden-facade', 1.1]
+				['mountains-at-dawn', 0.78],
+				['white-domed-atrium', 1.02],
+				['green-moss-texture', 0.85]
 			]
 		},
 		{
 			offset: -108,
 			drift: 64,
 			images: [
-				['poppies', 0.65],
-				['sand-ripples', 1.48],
-				['letterpress', 0.68],
-				['glass-sphere', 1.1],
-				['pink-anemone', 0.82]
+				['misty-waterfall', 0.65],
+				['abstract-bokeh', 0.68],
+				['submerged-skull-island', 1.1]
 			]
 		},
 		{
 			offset: -20,
 			drift: -82,
 			images: [
-				['indigo-silk', 1.44],
-				['sunlit-sofa', 0.76],
-				['violet-ridge', 0.8],
-				['amber-study', 0.9],
-				['frost-detail', 1.14]
+				['star-filled-sky', 1.44],
+				['courtyard-sky', 0.76],
+				['monk-in-red-robes', 0.8],
+				['handheld-camera-lens', 0.9]
 			]
 		},
 		{
@@ -60,22 +54,19 @@
 			drift: 52,
 			minWidth: 1120,
 			images: [
-				['color-study', 0.74],
-				['celadon', 1.1],
-				['woven-textile', 0.88],
-				['glazed-teapot', 1.16],
-				['blue-horizon', 0.8]
+				['blue-glass-facade', 0.74],
+				['cat-in-sunlight', 1.1],
+				['terracotta-tea', 0.88]
 			]
 		},
 		{
 			offset: -21,
 			drift: -62,
 			images: [
-				['misty-forest', 0.91],
-				['blue-pier', 0.74],
-				['persimmons', 1.06],
-				['sandstone-arch', 0.92],
-				['cloud-sea', 1.18]
+				['red-mushroom-cloud', 0.91],
+				['turquoise-ripples', 0.74],
+				['motocross-turn', 1.06],
+				['monarch-on-stem', 0.92]
 			]
 		}
 	];
@@ -124,7 +115,7 @@
 							decorative
 							eager={index < 2}
 							minViewportWidth={minWidth}
-							priority={id === 'sand-ripples'}
+							priority={id === 'abstract-bokeh'}
 							style="aspect-ratio: {ratio}; --height-share: {1 / (stackHeight * ratio)}"
 						/>
 					{/each}
@@ -181,6 +172,10 @@
 	}
 
 	.column :global(img) {
+		/* Keep the shorter stacks behind the hero copy as they drift. */
+		min-height: calc(
+			(var(--hero-height) - var(--column-offset) + var(--tile-overscan, 2rem)) * var(--height-share)
+		);
 		border-radius: calc(var(--radius) * 0.85);
 	}
 
@@ -232,7 +227,13 @@
 			transform: translateY(0);
 		}
 		to {
-			transform: translateY(var(--drift));
+			transform: translateY(calc(var(--drift) * var(--drift-direction, 1)));
+		}
+	}
+
+	@media (850px < width <= 1120px) {
+		.column:last-child .tiles {
+			--drift-direction: -1;
 		}
 	}
 
@@ -257,6 +258,10 @@
 		.column[data-min-width='850'] {
 			display: none;
 		}
+		.column:nth-child(3) .tiles,
+		.column:nth-child(4) .tiles {
+			--drift-direction: -1;
+		}
 		.tiles {
 			--column-offset: calc(var(--offset) / 2);
 		}
@@ -267,6 +272,7 @@
 			--hero-height: clamp(36rem, 100svh, 42rem);
 		}
 		.wall {
+			--tile-overscan: 6rem;
 			inset: -0.8rem -7% 0;
 			mask-image: linear-gradient(
 				to bottom,
@@ -283,12 +289,8 @@
 		.tiles {
 			--column-offset: 0px;
 		}
-		.column :global(img) {
-			/* Keep the proportions while leaving room for the columns to drift. */
-			min-height: calc((var(--hero-height) + 6rem) * var(--height-share));
-		}
 		.hero-copy h1 {
-			font-size: clamp(2.35rem, 10.6vw, 3.8rem);
+			font-size: clamp(2.35rem, 12vw, 4.25rem);
 			letter-spacing: -0.041em;
 		}
 		.hero-copy p {

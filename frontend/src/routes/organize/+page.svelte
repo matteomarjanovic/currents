@@ -361,6 +361,7 @@
 			class="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-2xl md:ring-1 md:ring-border/50 md:ring-inset"
 		>
 			<header
+				data-organize-header
 				class="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b px-4 pt-[env(safe-area-inset-top)]"
 			>
 				<Sidebar.Trigger class="-ml-1" />

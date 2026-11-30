@@ -1,12 +1,38 @@
 # Currents landing page imagery
 
-The hero and product previews use stock photographs and one historical print from PxHere. Their source listings identify the work as CC0 and record upload dates from 2016 to 2018. The closing photograph is from Pexels. The WebP files are crops adapted for the homepage. [PxHere terms](https://pxhere.com/en/terms) · [Creative Commons CC0](https://creativecommons.org/publicdomain/zero/1.0/) · [Pexels license](https://www.pexels.com/license/)
+The hero and product previews use stock photographs and one historical print from PxHere. Their source listings identify the work as CC0 and record the upload dates below. The closing photograph is from Pexels. The WebP files are crops adapted for the homepage. [PxHere terms](https://pxhere.com/en/terms) · [Creative Commons CC0](https://creativecommons.org/publicdomain/zero/1.0/) · [Pexels license](https://www.pexels.com/license/)
 
 Tiles are 360 × 360 px. The hero and product previews crop those tiles at different ratios. The closing image is 1440 × 960 px with a 720 × 480 px derivative. Keep the water texture distinct around the closing copy. The Organize mockup shows the selected save in both the grid and its details pane.
 
 Use different photographs across sections. For color search, keep indigo, vermilion, and moss distinct across subjects. The semantic search results depict warm indoor light, related images share fern shapes, and library search shows blue textile textures.
 
 ## Hero
+
+| File | Subject | PxHere source and credit |
+| --- | --- | --- |
+| `handheld-camera-lens.webp` | A hand holding a camera lens against a sunlit park | [jonas.svidras](https://pxhere.com/en/photo/1433007), 2018-05-10 |
+| `blue-glass-facade.webp` | Repeating windows on a blue glass building | [CC0-Photographers](https://pxhere.com/en/photo/59716), 2016-12-28 |
+| `monarch-on-stem.webp` | An orange monarch butterfly perched on a stem | [Kimiooe](https://pxhere.com/en/photo/1707948), 2026-03-30 |
+| `motocross-turn.webp` | Motocross riders rounding a turn on a dirt track | [CC0-Photographers](https://pxhere.com/en/photo/106433), 2016-12-29 |
+| `terracotta-tea.webp` | Tea and a magazine beside a terracotta floor | [CC0-Photographers](https://pxhere.com/en/photo/17396), 2016-12-26 |
+| `monochrome-spiral.webp` | A spiral of repeating black and white architectural panels | [CC0-Photographers](https://pxhere.com/en/photo/18153), 2016-12-27 |
+| `abstract-bokeh.webp` | Soft circles of light against a dark background | [CC0-Photographers](https://pxhere.com/en/photo/152), 2016-12-23 |
+| `white-domed-atrium.webp` | Curved balconies beneath a white domed skylight | [CC0-Photographers](https://pxhere.com/en/photo/108760), 2016-12-29 |
+| `turquoise-ripples.webp` | Sunlit ripples in turquoise water | [CC0-Photographers](https://pxhere.com/en/photo/717583), 2017-02-15 |
+| `star-filled-sky.webp` | A field of stars in a dark blue night sky | [CC0-Photographers](https://pxhere.com/en/photo/1090930), 2017-03-11 |
+| `rocky-woodland-stream.webp` | White water flowing through a rocky wooded valley | [CC0-Photographers](https://pxhere.com/en/photo/100135), 2016-12-29 |
+| `red-mushroom-cloud.webp` | A bright mushroom cloud against a red horizon | [CC0-Photographers](https://pxhere.com/en/photo/1324439), 2017-03-31 |
+| `green-moss-texture.webp` | A textured carpet of dark green moss | [CC0-Photographers](https://pxhere.com/en/photo/10863), 2016-12-26 |
+| `submerged-skull-island.webp` | An island above a skull-shaped underwater rock formation | [CC0-Photographers](https://pxhere.com/en/photo/542232), 2017-01-24 |
+| `mountains-at-dawn.webp` | A golden mountain range above a misty valley | [CC0-Photographers](https://pxhere.com/en/photo/1410255), 2017-06-21 |
+| `two-tawny-owls.webp` | Two tawny owls perched side by side | [CC0-Photographers](https://pxhere.com/en/photo/1018430), 2017-03-07 |
+| `cat-in-sunlight.webp` | A gray cat sleeping in a patch of orange sunlight | [CC0-Photographers](https://pxhere.com/en/photo/1146992), 2017-03-15 |
+| `monk-in-red-robes.webp` | A portrait of an older monk in red robes | [CC0-Photographers](https://pxhere.com/en/photo/1217642), 2017-03-21 |
+| `misty-waterfall.webp` | A waterfall between steep cliffs in the mist | [CC0-Photographers](https://pxhere.com/en/photo/7640), 2016-12-26 |
+| `sunlit-palm-frond.webp` | A close-up of a green palm frond in sunlight | [CC0-Photographers](https://pxhere.com/en/photo/842533), 2017-02-25 |
+| `courtyard-sky.webp` | Clouds seen through a rectangular courtyard framed by brick buildings | [CC0-Photographers](https://pxhere.com/en/photo/832744), 2017-02-24 |
+
+### Previous hero assets
 
 | File | Subject | PxHere source and credit |
 | --- | --- | --- |

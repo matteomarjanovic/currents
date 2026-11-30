@@ -32,8 +32,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import Bell from '@lucide/svelte/icons/bell';
 	import Heart from '@lucide/svelte/icons/heart';
-	import Logo from '$lib/assets/logo.svelte';
-	import LogoIcon from '$lib/assets/logo-icon.svelte';
+	import CurrentsLogoPill from '$lib/components/currents-logo-pill.svelte';
 	import SearchLensIcon from '$lib/components/search-lens-icon.svelte';
 	import ThemeToggle from '$lib/components/theme-toggle.svelte';
 	import { Badge } from '$lib/components/ui/badge/index.js';
@@ -67,7 +66,8 @@
 		user,
 		landing = false,
 		fadeContent = false,
-		showLogo = false,
+		site,
+		authPending = false,
 		actionsOnly = false,
 		mobileOnly = false,
 		scrollbarInset = 0
@@ -75,7 +75,8 @@
 		user: { did: string; handle: string; displayName?: string; avatar?: string } | null;
 		landing?: boolean;
 		fadeContent?: boolean;
-		showLogo?: boolean;
+		site?: boolean;
+		authPending?: boolean;
 		actionsOnly?: boolean;
 		mobileOnly?: boolean;
 		scrollbarInset?: number;
@@ -83,7 +84,6 @@
 
 	// Android and web need the raised mobile bar; iOS keeps extra room for its native layout.
 	const raisedMobileBar = isAndroid() || !isNative();
-	const logoPillId = $props.id();
 	let routeMode = $derived<'organize' | 'explore'>(
 		page.url.pathname.startsWith('/organize') ? 'organize' : 'explore'
 	);
@@ -112,6 +112,7 @@
 	// The mobile bottom bar; its menus anchor to it (centered) instead of to their buttons.
 	let bottomBarEl = $state<HTMLElement | undefined>();
 	let showFlowField = $derived(page.route.id === '/(with-navbar)/explore/[level]');
+	const showMobileFeedSelector = $derived(!!user && showFlowField);
 	const guestExplore = $derived(
 		!actionsOnly &&
 			!isNative() &&
@@ -194,6 +195,7 @@
 	}
 
 	const native = isNative();
+	const desktopWordmark = $derived(site || (!user && !native));
 	// On mobile web, offer "Install app" (PWA) instead of the browser-extension item, which is
 	// desktop-only. Hide both inside the native shell and once running as an installed PWA.
 	const mobileWeb = !native && isMobileWeb();
@@ -278,7 +280,7 @@
 	const glassGroup =
 		'pointer-events-auto shrink-0 items-center gap-0.5 rounded-full border bg-primary-foreground/80 bg-clip-padding p-1 backdrop-blur-sm';
 	const floatingTheme =
-		'pointer-events-auto size-10 shrink-0 rounded-full bg-primary-foreground/80 text-foreground shadow-sm backdrop-blur-sm hover:bg-primary-foreground aria-expanded:bg-primary-foreground';
+		'pointer-events-auto hidden size-10 shrink-0 rounded-full border-border bg-primary-foreground/80 text-foreground shadow-md shadow-black/15 backdrop-blur-sm hover:bg-primary-foreground aria-expanded:bg-primary-foreground md:inline-flex';
 </script>
 
 {#snippet searchQuery()}
@@ -322,17 +324,24 @@
 	</Button>
 {/snippet}
 
-{#snippet loginButton(size: 'default' | 'lg')}
-	<Button href={resolve('login')} {size} class="pointer-events-auto shrink-0 rounded-full px-5">
+{#snippet loginButton(size: 'default' | 'lg', extraClass = '')}
+	<Button
+		href={resolve('login')}
+		{size}
+		class="pointer-events-auto shrink-0 rounded-full px-5 {extraClass}"
+	>
 		Log in
 	</Button>
 {/snippet}
 
-{#snippet guestActions(showTheme: boolean)}
-	<div class="pointer-events-auto flex h-12 shrink-0 items-center gap-2 sm:h-13">
+{#snippet guestActions(showTheme: boolean, labelled = false)}
+	<div class="pointer-events-auto flex h-12 shrink-0 items-center gap-2 max-[360px]:gap-1 sm:h-13">
 		{#if showTheme}<ThemeToggle class={floatingTheme} />{/if}
-		{@render searchButton('glass', 'size-10', false)}
-		{@render loginButton('lg')}
+		{@render searchButton('glass', 'size-10', labelled)}
+		{@render loginButton(
+			'lg',
+			`border-border shadow-md shadow-black/15 max-[360px]:px-3 ${authPending ? 'invisible' : ''}`
+		)}
 	</div>
 {/snippet}
 
@@ -598,92 +607,51 @@
 	<header
 		class="explore-top-bar landing-top-bar pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 md:px-6"
 	>
-		<a
-			href={resolve('')}
-			aria-label="Currents home"
-			class="pointer-events-auto relative inline-flex h-12 shrink-0 items-center rounded-full px-3.5 text-foreground focus-visible:outline-2 sm:h-13 sm:px-4"
-		>
-			<span
-				class="pointer-events-none absolute inset-0 bg-primary-foreground/80 backdrop-blur-sm"
-				style:clip-path="url(#logo-pill-clip-{logoPillId})"
-				aria-hidden="true"
-			></span>
-			<svg
-				class="pointer-events-none absolute inset-0 size-full"
-				viewBox="0 0 1 1"
-				preserveAspectRatio="none"
-				aria-hidden="true"
-			>
-				<defs>
-					<!-- Capsule ends with a shallow bow along each long edge. -->
-					<path
-						id="logo-pill-{logoPillId}"
-						d="M.15 .04 Q.5 .021 .85 .04 C.9375 .04475 .996 .24 .996 .5 C.996 .76 .9375 .95525 .85 .96 Q.5 .979 .15 .96 C.0625 .95525 .004 .76 .004 .5 C.004 .24 .0625 .04475 .15 .04 Z"
-						vector-effect="non-scaling-stroke"
-					/>
-					<clipPath id="logo-pill-clip-{logoPillId}" clipPathUnits="objectBoundingBox">
-						<use href="#logo-pill-{logoPillId}" />
-					</clipPath>
-				</defs>
-				<use href="#logo-pill-{logoPillId}" fill="none" stroke="var(--border)" stroke-width="1" />
-			</svg>
-			<span class="relative block h-[1.125rem] sm:h-[1.375rem]"><Logo /></span>
-		</a>
-		{#if user}
-			{@render desktopActions()}
-		{:else}
-			{@render guestActions(false)}
-		{/if}
+		<CurrentsLogoPill label="Currents home" />
+		{@render guestActions(false)}
 	</header>
 {:else if !actionsOnly}
 	<header
 		data-scrolled={fadeContent && (scrollY.current ?? 0) > 10 ? '' : undefined}
 		data-guest-explore={guestExplore ? '' : undefined}
-		class="{fadeContent
-			? 'explore-top-bar'
-			: ''} pointer-events-none sticky top-0 z-10 flex min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 {guestExplore
-			? 'px-3 md:px-6'
-			: 'px-2 md:px-4'}"
+		class={[
+			'pointer-events-none sticky top-0 z-10 min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
+			fadeContent && 'explore-top-bar',
+			'flex max-[360px]:gap-1',
+			site || guestExplore ? 'px-3' : 'px-2',
+			desktopWordmark ? 'md:px-6' : 'md:px-4'
+		]}
 	>
-		{#if showLogo}
-			<a
-				in:fade={{ duration: 250, easing: cubicOut }}
-				href={resolve('')}
-				aria-label="Go to home"
-				class="pointer-events-auto hidden h-5 shrink-0 text-lg font-semibold text-foreground md:block"
-				><Logo /></a
-			>
-		{:else}
+		{#if desktopWordmark || !native}
 			<div
-				in:fade={{ duration: 250, easing: cubicOut }}
-				class="pointer-events-auto hidden shrink-0 items-center gap-2 md:flex"
+				class={[
+					'shrink-0',
+					!desktopWordmark && 'md:hidden',
+					!site && !guestExplore && 'max-md:fixed max-md:left-1/2 max-md:-translate-x-1/2'
+				]}
 			>
-				<div class="h-[46px] {user ? 'w-56' : 'w-[46px]'} shrink-0" aria-hidden="true"></div>
+				<CurrentsLogoPill
+					destination={site && user ? 'explore' : ''}
+					label={site && user ? 'Go to Explore' : 'Go to home'}
+					compact={!site && !guestExplore}
+				/>
 			</div>
 		{/if}
-		{#if guestExplore}
-			<a
-				href={resolve('')}
-				aria-label="Go to home"
-				class="pointer-events-auto flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-primary-foreground/80 bg-clip-padding text-foreground shadow-sm backdrop-blur-sm md:hidden"
-			>
-				<span class="block size-8"><LogoIcon /></span>
-			</a>
-		{:else}
-			<!-- This position matches the mobile save-detail home button. -->
-			<a
-				in:fade={{ duration: 250, easing: cubicOut }}
-				href={resolve('')}
-				aria-label="Go to home"
-				class="pointer-events-auto fixed left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-transparent bg-primary-foreground/80 bg-clip-padding px-4 py-2.5 text-foreground shadow-sm backdrop-blur-sm md:hidden"
-				style="top: calc(env(safe-area-inset-top) + 2rem)"
-			>
-				<span class="block h-5"><Logo /></span>
-			</a>
+		{#if !desktopWordmark}
+			<div class="hidden shrink-0 md:block">
+				<div class="h-[46px] {user ? 'w-56' : 'w-[46px]'}" aria-hidden="true"></div>
+			</div>
+			{#if native}
+				<CurrentsLogoPill
+					compact
+					class="fixed left-1/2 -translate-x-1/2 -translate-y-1/2 md:hidden"
+					style="top: calc(env(safe-area-inset-top) + 2rem)"
+				/>
+			{/if}
 		{/if}
-		{#if showBack}
+		{#if showBack && !site}
 			<!-- The positioning translate lives on a wrapper: on the button itself the
-		     pressed-state translate-y-px would override it and jump the button down. -->
+			     pressed-state translate-y-px would override it and jump the button down. -->
 			<div
 				class="pointer-events-auto fixed left-2 -translate-y-1/2 md:hidden"
 				style="top: calc(env(safe-area-inset-top) + 2rem)"
@@ -701,10 +669,19 @@
 		{/if}
 		<div class="flex-1"></div>
 		{#if user}
-			<!-- The mobile bar carries its own actions. -->
 			{@render desktopActions()}
-		{:else if guestExplore}
+			{#if site}
+				<div class={`${glassGroup} flex shadow-md shadow-black/15 md:hidden`}>
+					{@render searchButton('ghost', '', false)}
+					{@render avatarMenu('avatar-site', 'bottom', 'end')}
+				</div>
+			{/if}
+		{:else if site || guestExplore}
 			{@render guestActions(true)}
+		{:else if desktopWordmark}
+			<div class="hidden shrink-0 md:block">
+				{@render guestActions(true, true)}
+			</div>
 		{:else}
 			<div class="hidden shrink-0 items-center gap-2 md:flex">
 				{@render searchButton('glass', 'pointer-events-auto size-10 shrink-0', true)}
@@ -715,15 +692,14 @@
 	</header>
 {/if}
 
-<!-- Public Explore keeps the feed selector here on mobile. -->
-{#if !landing && !mobileBottomBarState.hidden && (!guestExplore || showFlowField)}
+{#if !landing && !site && !mobileBottomBarState.hidden && !guestExplore}
 	{#if activeSearch}
 		<!-- The bottom cluster has no room beside the lens, so the active query rides
 		     just above it (44px cluster + 0.5rem gap over the cluster's own offset). -->
 		<button
 			type="button"
 			onclick={() => (searchCommandOpen = true)}
-			class="fixed left-1/2 z-10 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-baseline gap-1.5 rounded-full border border-transparent bg-primary-foreground/80 bg-clip-padding px-3 py-1.5 text-sm text-foreground shadow-sm backdrop-blur-sm md:hidden"
+			class="fixed left-1/2 z-10 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-baseline gap-1.5 rounded-full border border-border bg-primary-foreground/80 bg-clip-padding px-3 py-1.5 text-sm text-foreground shadow-md shadow-black/15 backdrop-blur-sm md:hidden"
 			style="bottom: calc(env(safe-area-inset-bottom) + 4.25rem)"
 		>
 			{@render searchQuery()}
@@ -782,17 +758,14 @@
 					anchor={bottomBarEl}
 					bind:open={() => openMenu === 'mode-mobile', (v) => toggleMenu('mode-mobile', v)}
 				/>
-			{:else if !guestExplore}
+			{:else}
 				{@render loginButton('default')}
-				<ThemeToggle
-					class="h-9 gap-1 rounded-full bg-transparent pr-1 pl-4 text-foreground hover:bg-muted aria-expanded:bg-muted dark:hover:bg-muted/50"
-				/>
 			{/if}
-			{#if !guestExplore}{@render searchButton('ghost', '', false)}{/if}
+			{@render searchButton('ghost', '', false)}
 			<div
-				inert={!showFlowField}
-				aria-hidden={!showFlowField}
-				class="flex h-11 shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,transform] duration-200 ease-out {showFlowField
+				inert={!showMobileFeedSelector}
+				aria-hidden={!showMobileFeedSelector}
+				class="flex h-11 shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,transform] duration-200 ease-out {showMobileFeedSelector
 					? 'w-11 scale-100 opacity-100'
 					: 'pointer-events-none w-0 scale-75 opacity-0'}"
 			>

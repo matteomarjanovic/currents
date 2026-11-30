@@ -69,7 +69,11 @@
 		});
 		const finish = finishFeedNavigation;
 		return new Promise<void>((continueNavigation) => {
-			document.documentElement.dataset.exploreFeedReturn = '';
+			const from = navigation.from?.route.id;
+			// Site pages carry a wordmark in the outgoing snapshot. Hold the incoming
+			// mode tabs with the rest of Explore until that snapshot is released.
+			document.documentElement.dataset.exploreFeedReturn =
+				from?.startsWith('/(with-navbar)/') || from === '/organize' ? '' : 'site';
 			const transition = document.startViewTransition(async () => {
 				continueNavigation();
 				await navigationReady;

@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { STANDARD_SITE_DID } from '$lib/standard-site';
 
 	let {
@@ -54,6 +56,13 @@
 </svelte:head>
 
 <article class="flex flex-col gap-6">
+	<a
+		href={resolve('blog')}
+		class="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+	>
+		<ArrowLeft class="size-4" aria-hidden="true" />
+		Blog
+	</a>
 	<header class="flex flex-col gap-2">
 		<h1 class="text-3xl leading-tight font-semibold text-foreground">{title}</h1>
 		<p class="text-sm text-muted-foreground">{dateFormat.format(new Date(date))}</p>

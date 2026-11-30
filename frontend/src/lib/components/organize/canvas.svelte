@@ -214,6 +214,178 @@
 		if (selected.has(item.uri)) selected.delete(item.uri);
 		else selected.add(item.uri);
 	}
+
+	function dragToSelect(canvas: HTMLElement) {
+		let drag: {
+			pointerId: number;
+			uri: string;
+			x: number;
+			y: number;
+			selecting: boolean;
+			moved: boolean;
+		} | null = null;
+		let suppressClick = false;
+		const listeners = new AbortController();
+		const { signal } = listeners;
+		const panel = canvas.closest('main[data-slot="sidebar-inset"]');
+		let scrollFrame = 0;
+		let scrollDirection = 0;
+		let scrollStartedAt = 0;
+		let lastScrollFrame = 0;
+		let scrollRemainder = 0;
+
+		function tileUri(target: EventTarget | null) {
+			const tile =
+				target instanceof Element ? target.closest<HTMLElement>('button[data-uri]:enabled') : null;
+			if (tile && canvas.contains(tile)) return tile.dataset.uri;
+		}
+
+		function updateSelection(uri: string | undefined, selecting: boolean) {
+			if (!uri) return;
+			if (selecting) selected.add(uri);
+			else selected.delete(uri);
+		}
+
+		function stopAutoScroll() {
+			cancelAnimationFrame(scrollFrame);
+			scrollFrame = 0;
+			scrollDirection = 0;
+			scrollRemainder = 0;
+		}
+
+		function autoScroll(now: number) {
+			scrollFrame = 0;
+			if (!drag?.moved) return stopAutoScroll();
+
+			const grid = canvas.getBoundingClientRect();
+			if (
+				drag.x < grid.left ||
+				drag.x >= grid.right ||
+				drag.y < 0 ||
+				drag.y >= window.innerHeight ||
+				(drag.y >= grid.top && drag.y < grid.bottom)
+			) {
+				return stopAutoScroll();
+			}
+
+			const direction = drag.y < grid.top ? -1 : 1;
+			const bar = panel
+				?.querySelector(direction === 1 ? '[data-bulk-action-bar]' : '[data-organize-header]')
+				?.getBoundingClientRect();
+			if (!bar?.height) return stopAutoScroll();
+			const depth = (direction === 1 ? drag.y - bar.top : bar.bottom - drag.y) / bar.height;
+			if (depth < 0) return stopAutoScroll();
+			if (direction !== scrollDirection) {
+				scrollDirection = direction;
+				scrollStartedAt = lastScrollFrame = now;
+				scrollRemainder = 0;
+			}
+
+			// Ease in immediately; the space beyond each bar stays at the capped speed.
+			const ramp = Math.min(1, (now - scrollStartedAt) / 200);
+			const speed = 36 + 384 * Math.min(1, depth) ** 2;
+			scrollRemainder += (direction * speed * ramp * Math.min(now - lastScrollFrame, 32)) / 1000;
+			lastScrollFrame = now;
+			const pixels = Math.trunc(scrollRemainder);
+			if (pixels) {
+				scrollRemainder -= pixels;
+				const before = canvas.scrollTop;
+				canvas.scrollTop += pixels;
+				if (canvas.scrollTop !== before) {
+					// Keep applying the drag to the tiles entering this column under the bar.
+					const y = direction === 1 ? grid.bottom - 1 : grid.top + 1;
+					updateSelection(tileUri(document.elementFromPoint(drag.x, y)), drag.selecting);
+				}
+			}
+			scrollFrame = requestAnimationFrame(autoScroll);
+		}
+
+		function stopDrag() {
+			drag = null;
+			stopAutoScroll();
+		}
+
+		canvas.addEventListener(
+			'pointerdown',
+			(event) => {
+				suppressClick = false;
+				if (event.pointerType !== 'mouse' || event.button !== 0) return;
+				const uri = tileUri(event.target);
+				drag = uri
+					? {
+							pointerId: event.pointerId,
+							uri,
+							x: event.clientX,
+							y: event.clientY,
+							selecting: !selected.has(uri),
+							moved: false
+						}
+					: null;
+			},
+			{ signal }
+		);
+
+		window.addEventListener(
+			'pointermove',
+			(event) => {
+				if (!drag || event.pointerId !== drag.pointerId) return;
+				if (!(event.buttons & 1)) return stopDrag();
+				const dx = event.clientX - drag.x;
+				const dy = event.clientY - drag.y;
+				const distance = Math.hypot(dx, dy);
+				if (!drag.moved) {
+					if (distance < 5) return; // Leave a stationary press to the tile's click handler.
+					drag.moved = true;
+					suppressClick = true;
+					updateSelection(drag.uri, drag.selecting);
+				}
+				// A fast pointer can cross a whole tile between events.
+				const steps = Math.max(1, Math.ceil(distance / 16));
+				for (let step = 1; step <= steps; step++) {
+					const target = document.elementFromPoint(
+						drag.x + (dx * step) / steps,
+						drag.y + (dy * step) / steps
+					);
+					updateSelection(tileUri(target), drag.selecting);
+				}
+				drag.x = event.clientX;
+				drag.y = event.clientY;
+				if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
+			},
+			{ signal }
+		);
+
+		function endDrag(event: PointerEvent) {
+			if (drag?.pointerId === event.pointerId) stopDrag();
+		}
+		window.addEventListener('pointerup', endDrag, { signal });
+		window.addEventListener('pointercancel', endDrag, { signal });
+		window.addEventListener('blur', stopDrag, { signal });
+		document.documentElement.addEventListener('pointerleave', endDrag, { signal });
+		canvas.addEventListener(
+			'dragstart',
+			(event) => {
+				if (tileUri(event.target)) event.preventDefault();
+			},
+			{ signal }
+		);
+		canvas.addEventListener(
+			'click',
+			(event) => {
+				if (!suppressClick || event.detail === 0) return;
+				suppressClick = false;
+				event.preventDefault();
+				event.stopPropagation();
+			},
+			{ capture: true, signal }
+		);
+
+		return () => {
+			stopDrag();
+			listeners.abort();
+		};
+	}
+
 	function selectAllLoaded() {
 		for (const uri of selectableUris(visible)) selected.add(uri);
 	}
@@ -882,6 +1054,7 @@
      misfires on the masonry's transform-based layout; we anchor manually instead. -->
 <div
 	bind:this={scrollEl}
+	{@attach selectMode ? dragToSelect : null}
 	data-organize-scroll
 	onscroll={loadNearBottom}
 	class="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] [overflow-anchor:none] md:pb-4"
@@ -974,7 +1147,7 @@
 									disabled={!ok}
 									aria-pressed={isSel}
 									onclick={() => toggleSelect(item)}
-									class="relative block h-full w-full overflow-hidden rounded-lg {ok
+									class="relative block h-full w-full overflow-hidden rounded-lg select-none {ok
 										? 'cursor-pointer'
 										: 'cursor-not-allowed'}"
 									style={image?.dominantColor

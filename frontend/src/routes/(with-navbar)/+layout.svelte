@@ -49,6 +49,8 @@
 		untrack(() => data.viewer)
 	);
 	let checked = $state(untrack(() => !!data.viewer));
+	// Keep the header in sync with the persistent mode tabs during the session refresh.
+	const headerUser = $derived(checked ? user : auth.user);
 
 	onMount(async () => {
 		if (!user) {
@@ -119,10 +121,14 @@
 {#if !checked && !isPublic}
 	<!-- loading -->
 {:else}
-	{#if !(native && isHome)}
-		<TopBar {user} landing={isHome} fadeContent={!isHome && !displayedSaveStack.length} />
+	{#if !isHome || (!native && !headerUser)}
+		<TopBar
+			user={headerUser}
+			landing={isHome}
+			fadeContent={!isHome && !displayedSaveStack.length}
+		/>
 	{/if}
-	{#if isHome && !auth.user}
+	{#if isHome && !headerUser}
 		{@render children()}
 	{:else if !isHome}
 		<main class="p-2 pb-[calc(5rem+env(safe-area-inset-bottom))] md:p-4">

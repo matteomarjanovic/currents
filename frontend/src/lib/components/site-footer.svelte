@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '$lib/components/ui/button';
 	import Logo from '$lib/assets/logo.svelte';
+	import { isNative } from '$lib/platform';
 	import { cn } from '$lib/utils.js';
 	import { shouldOpenExternally, openExternal } from '$lib/external';
 
@@ -61,38 +62,46 @@
 	>
 {/snippet}
 
-{#if landing}
-	<footer class={cn('landing-footer', className)}>
-		<div class="footer-content">
-			<div class="footer-grid">
-				<div class="footer-brand">
-					<a href={resolve('')} class="block h-6 w-fit" aria-label="Currents home">
-						<Logo />
-					</a>
-					<p>{tagline}</p>
+<footer class={cn(className)}>
+	{#if isNative() && !landing}
+		{@render compactFooter()}
+	{:else}
+		<div class="grouped-footer">
+			<div class="footer-content">
+				<div class="footer-grid">
+					<div class="footer-brand">
+						<a href={resolve('')} class="block h-6 w-fit" aria-label="Currents home">
+							<Logo />
+						</a>
+						<p>{tagline}</p>
+					</div>
+					<nav class="footer-nav" aria-label="Footer links">
+						{#each groups as group (group.title)}
+							<div>
+								<h2>{group.title}</h2>
+								<ul>
+									{#each group.links as link (link.label)}
+										<li>{@render footerLink(link)}</li>
+									{/each}
+								</ul>
+							</div>
+						{/each}
+					</nav>
 				</div>
-				<nav class="footer-nav" aria-label="Footer links">
-					{#each groups as group (group.title)}
-						<div>
-							<h2>{group.title}</h2>
-							<ul>
-								{#each group.links as link (link.label)}
-									<li>{@render footerLink(link)}</li>
-								{/each}
-							</ul>
-						</div>
-					{/each}
-				</nav>
+			</div>
+			{#if landing}
+				<div class="footer-wordmark" aria-hidden="true"><Logo /></div>
+			{/if}
+			<div class={['footer-credits', !landing && 'footer-divider']}>
+				<p>{copyright}</p>
+				<p>{business}</p>
 			</div>
 		</div>
-		<div class="footer-wordmark" aria-hidden="true"><Logo /></div>
-		<div class="footer-credits">
-			<p>{copyright}</p>
-			<p>{business}</p>
-		</div>
-	</footer>
-{:else}
-	<footer class={cn('relative z-10 border-t border-border/60 app-muted-wash px-8 py-8', className)}>
+	{/if}
+</footer>
+
+{#snippet compactFooter()}
+	<div class="border-t border-border/60 app-muted-wash px-8 py-8">
 		<div class="mx-auto flex max-w-5xl flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
 			<div class="space-y-3 text-center sm:text-left">
 				<a
@@ -161,17 +170,18 @@
 				</div>
 			</div>
 		</div>
-	</footer>
-{/if}
+	</div>
+{/snippet}
 
 <style>
-	.landing-footer {
+	.grouped-footer {
+		--footer-gutter: clamp(1.25rem, 5.75vw, 6.5rem);
 		border-top: 1px solid var(--border);
 		background: color-mix(in srgb, var(--background) 90%, var(--muted));
 	}
 	.footer-content,
 	.footer-credits {
-		width: min(100% - var(--landing-gutter) * 2, 76rem);
+		width: min(100% - var(--footer-gutter) * 2, 76rem);
 		margin-inline: auto;
 	}
 	.footer-content {
@@ -208,7 +218,7 @@
 		min-height: 1.875rem;
 		align-items: center;
 	}
-	.landing-footer :global(a:focus-visible) {
+	.grouped-footer :global(a:focus-visible) {
 		outline: 2px solid var(--ring);
 		outline-offset: 0.2rem;
 		border-radius: 2px;
@@ -222,9 +232,13 @@
 		color: var(--muted-foreground);
 		font-size: 0.75rem;
 	}
+	.footer-divider {
+		margin-top: clamp(2rem, 5vw, 4rem);
+		border-top: 1px solid var(--border);
+	}
 	.footer-wordmark {
 		margin-top: clamp(2rem, 5vw, 5rem);
-		margin-inline: calc(var(--landing-gutter) / 2);
+		margin-inline: calc(var(--footer-gutter) / 2);
 		color: color-mix(in srgb, var(--foreground) 34%, var(--background));
 		mask-image: linear-gradient(
 			to bottom,
@@ -242,6 +256,10 @@
 	@media (max-width: 800px) {
 		.footer-grid {
 			grid-template-columns: 1fr;
+		}
+		.footer-credits {
+			flex-direction: column;
+			text-align: center;
 		}
 	}
 	@media (max-width: 480px) {

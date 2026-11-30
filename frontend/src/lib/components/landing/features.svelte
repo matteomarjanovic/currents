@@ -101,10 +101,30 @@
 				<h3>Related images</h3>
 				<p>See where a visual resemblance takes you.</p>
 			</div>
-			{@render imageStrip(
-				['related-fern', 'related-pattern', 'related-fiddlehead'],
-				'related-study'
-			)}
+			<div class="related-study">
+				<span class="related-label">Starting image</span>
+				<span class="related-label">Related matches</span>
+				<LandingImage id="related-fern" />
+				<svg
+					class="related-branch"
+					viewBox="0 0 40 100"
+					preserveAspectRatio="none"
+					aria-hidden="true"
+				>
+					<path
+						d="M2 50 H11 C23 50 20 24 32 24 H38 M11 50 C23 50 20 76 32 76 H38 M33 20 L38 24 L33 28 M33 72 L38 76 L33 80"
+						fill="none"
+						stroke="currentColor"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						vector-effect="non-scaling-stroke"
+					/>
+				</svg>
+				<div class="related-matches">
+					<LandingImage id="related-pattern" />
+					<LandingImage id="related-fiddlehead" />
+				</div>
+			</div>
 		</article>
 
 		<article class="personal">
@@ -295,8 +315,34 @@
 		height: clamp(7rem, 13vw, 11.5rem);
 	}
 	.related-study {
-		height: 7rem;
-		grid-template-columns: 1.45fr 1fr 1fr;
+		align-self: end;
+		display: grid;
+		grid-template-columns: minmax(0, 1.45fr) clamp(1.25rem, 3vw, 2.5rem) minmax(0, 1fr);
+		grid-template-rows: auto clamp(7.25rem, 13vw, 9rem);
+		row-gap: 0.375rem;
+	}
+	.related-label {
+		color: var(--landing-ink);
+		font-size: 0.75rem;
+	}
+	.related-label:nth-child(2) {
+		grid-column: 3;
+	}
+	.related-branch {
+		align-self: stretch;
+		width: 100%;
+		height: 100%;
+		color: color-mix(in srgb, var(--foreground) 48%, transparent);
+	}
+	.related-matches {
+		display: grid;
+		grid-template-rows: repeat(2, minmax(0, 1fr));
+		gap: 0.375rem;
+	}
+	.related-study :global(img) {
+		height: 100%;
+		min-height: 0;
+		border-radius: var(--radius);
 	}
 
 	.color {
@@ -379,9 +425,6 @@
 				'personal saving'
 				'library library';
 		}
-		.related-study {
-			height: auto;
-		}
 		.color-study {
 			height: 9rem;
 		}
@@ -400,9 +443,6 @@
 		}
 		.wide .tile-copy p {
 			max-width: none;
-		}
-		.related-study {
-			height: 7rem;
 		}
 	}
 </style>

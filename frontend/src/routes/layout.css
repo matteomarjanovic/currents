@@ -24,8 +24,11 @@ html[data-explore-feed-return]::view-transition-new(root) {
 }
 /* Naming the wrapper permanently isolates its children's backdrop blur. Only
    separate it from the page snapshot during the actual handoff. */
-html[data-explore-feed-return] [data-mode-tabs] {
+html[data-explore-feed-return]:not([data-explore-feed-return='site']) [data-mode-tabs] {
 	view-transition-name: var(--mode-transition-name, none);
+}
+html[data-explore-feed-return='site'] [data-mode-tabs] {
+	opacity: 0;
 }
 /* The persistent switcher stays live above the held page snapshot. */
 html[data-explore-feed-return]::view-transition-group(mode-switcher) {

@@ -8,7 +8,7 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { cubicOut } from 'svelte/easing';
 	import { apiFetch } from '$lib/api';
-	import Logo from '$lib/assets/logo.svelte';
+	import CurrentsLogoPill from '$lib/components/currents-logo-pill.svelte';
 	import { detailNavigation } from '$lib/save-detail-navigation.svelte';
 	import ModeTabs from '$lib/components/mode-tabs.svelte';
 	import TopBar from '$lib/components/top-bar.svelte';
@@ -1081,7 +1081,7 @@
 			style="padding-top: calc(env(safe-area-inset-top) + 1rem)"
 		>
 			<div bind:this={topControls} class="flex items-center gap-2">
-				<Button variant="ghost" size="icon-sm" onclick={goBack} aria-label="Go back">
+				<Button variant="glass" size="icon-sm" onclick={goBack} aria-label="Go back">
 					<ArrowLeft class="size-4" />
 				</Button>
 			</div>
@@ -1187,16 +1187,11 @@
 	{/if}
 
 	<!-- Mobile floating home button: full wordmark, pinned at top center. -->
-	<a
-		href={resolve('')}
-		aria-label="Go to home"
-		class="fixed left-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-transparent bg-primary-foreground/80 bg-clip-padding px-4 py-2.5 text-foreground shadow-sm backdrop-blur-sm md:hidden"
+	<CurrentsLogoPill
+		compact
+		class="fixed left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 md:hidden"
 		style="top: calc(env(safe-area-inset-top) + 2rem)"
-	>
-		<span class="block h-5">
-			<Logo />
-		</span>
-	</a>
+	/>
 
 	{#if !scrollRoot}
 		<ModeTabs detail={active} />
@@ -1251,7 +1246,7 @@
 			<Button
 				variant="glass"
 				size="lg"
-				class="hidden h-11 rounded-full border-border px-5 shadow-none md:inline-flex"
+				class="hidden h-11 rounded-full px-5 md:inline-flex"
 				onclick={scrollToTop}
 				aria-label="Go to top"
 			>

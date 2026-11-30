@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { ModeWatcher } from 'mode-watcher';
+	import TopBar from '$lib/components/top-bar.svelte';
 	import LoginDialog from '$lib/components/login-dialog.svelte';
 	import SaveDetailNavigation from '$lib/components/save-detail-navigation.svelte';
 	import SaveDetailOverlay from '$lib/components/save-detail-overlay.svelte';
@@ -20,6 +21,9 @@
 	let { data, children }: { data: LayoutData; children: import('svelte').Snippet } = $props();
 
 	const native = isNative();
+	const infoPage = $derived(
+		['/privacy', '/terms', '/refunds', '/support'].includes(page.url.pathname)
+	);
 
 	let user: { did: string; handle: string; displayName?: string; avatar?: string } | null = $state(
 		untrack(() => data.viewer)
@@ -28,10 +32,7 @@
 	const isPublic = $derived(
 		page.url.pathname.startsWith('/login') ||
 			page.url.pathname.startsWith('/register') ||
-			page.url.pathname === '/terms' ||
-			page.url.pathname === '/privacy' ||
-			page.url.pathname === '/refunds' ||
-			page.url.pathname === '/support' ||
+			infoPage ||
 			page.url.pathname === '/' ||
 			page.url.pathname === '/explore' ||
 			// Single-image pages are public. Per-label moderation still applies, but viewing a shared
@@ -77,6 +78,9 @@
 {:else if page.url.pathname === '/'}
 	{@render children()}
 {:else}
+	{#if infoPage && !native}
+		<TopBar {user} site authPending={!checked} fadeContent />
+	{/if}
 	<main>
 		{@render children()}
 	</main>

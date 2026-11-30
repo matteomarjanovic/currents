@@ -101,13 +101,23 @@ test('search and login stay in place when a guest opens Explore', async ({ page 
 		await expect(theme).toHaveCount(0);
 		await page.getByRole('main').getByRole('link', { name: 'Explore Currents' }).first().click();
 		await expect(page).toHaveURL('/explore/general');
-		await expect(theme).toBeVisible();
 		await expect.poll(measures).toEqual(before);
-		const themeBox = await theme.boundingBox();
 		const [searchBefore, loginBefore] = before;
 		expect(searchBefore.box!.height).toBe(loginBefore.box!.height);
-		expect(themeBox!.height).toBe(loginBefore.box!.height);
-		expect(themeBox!.x).toBeLessThan(searchBefore.box!.x);
+		expect(searchBefore.shadow).toBe(loginBefore.shadow);
+		expect(searchBefore.shadow).not.toBe('none');
+		const border = await search.evaluate((el) => getComputedStyle(el).borderTopColor);
+		expect(border).not.toBe('rgba(0, 0, 0, 0)');
+		await expect(login).toHaveCSS('border-top-color', border);
+		if (width < 768) {
+			await expect(theme).toBeHidden();
+			await expect(page.getByRole('button', { name: 'Adjust personalization' })).toBeHidden();
+		} else {
+			await expect(theme).toBeVisible();
+			const themeBox = await theme.boundingBox();
+			expect(themeBox!.height).toBe(loginBefore.box!.height);
+			expect(themeBox!.x).toBeLessThan(searchBefore.box!.x);
+		}
 		expect(searchBefore.box!.x).toBeLessThan(loginBefore.box!.x);
 	}
 });
