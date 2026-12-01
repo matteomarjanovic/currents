@@ -62,7 +62,6 @@
 		onFindSimilar,
 		selectMode = $bindable(false),
 		selected,
-		// eslint-disable-next-line no-useless-assignment -- Svelte writes this binding to the parent.
 		bulk = $bindable(null),
 		ownContext = true,
 		search = null,
@@ -528,7 +527,6 @@
 
 	// Hand the bulk API up once, as getters — the values behind them are $derived,
 	// so the object stays live without an effect re-assigning it.
-	// eslint-disable-next-line no-useless-assignment -- Svelte writes this binding to the parent.
 	bulk = {
 		get saves() {
 			return selectedList;

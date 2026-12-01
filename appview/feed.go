@@ -45,11 +45,9 @@ type feedCursor struct {
 	Seeds        []feedCursorSeed       `json:"s,omitempty"`
 	GlobalOffset int                    `json:"g,omitempty"`
 	SnapshotID   int64                  `json:"f,omitempty"`
-	// Seed drives per-request variety in the personalized/serendipity feeds
-	// (collection sampling + per-pool start offsets + pool interleaving). Minted
-	// on the first page and carried across pages so pagination stays stable within
-	// a scroll session while a fresh load (new seed) reshuffles. Unused (0) for the
-	// global feed, which carries its own shared ranking version.
+	// Seed controls source sampling, pool start offsets and interleaving in
+	// Personal, New worlds and collection feeds. It is minted on the first page
+	// and reused on continuation. General uses its shared ranking version instead.
 	Seed int64 `json:"r,omitempty"`
 }
 
