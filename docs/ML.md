@@ -44,6 +44,10 @@ The account's **default feed** preference only controls which of these modes ope
 
 The feed is implemented as a small set of candidate pools, mixed together with weights derived from `abs(personalized)`. Search does not currently use this signed feed behavior.
 
+### Collection-based feed
+
+The `collection` parameter tunes the feed to one collection owned or favourited by the signed-in viewer. Each refresh takes its medoid and samples up to two other distinct embedded images from that same collection. The medoid's pool has weight 3, and each sampled pool has weight 1. As in Personal, each pool starts at a seeded offset, bounded to retain enough candidates on the first page. The cursor holds the chosen collection, sample identities, seed, and per-pool offsets so pagination continues the same mix. Retrieval uses the same cosine-distance index, viewer exclusions, and moderation as Personal. Collections without a canonical embedding return an empty feed. Explore shows Personal, General, and Collection based. Negative personalization remains available through the API.
+
 ### Global pool (`personalized = 0`)
 
 The global pool is a single query over all visual identities, ranked by a **time-decayed popularity score**:

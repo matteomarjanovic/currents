@@ -83,8 +83,8 @@ test('Feed settings load, search, and persist excluded collections', async ({ pa
 		'aria-checked',
 		'true'
 	);
-	await defaultFeed.getByRole('radio', { name: 'New worlds' }).click();
-	await expect.poll(() => writes.at(-1)?.defaultFeed).toBe('new-worlds');
+	await defaultFeed.getByRole('radio', { name: 'General' }).click();
+	await expect.poll(() => writes.at(-1)?.defaultFeed).toBe('general');
 	const quickSave = page.getByRole('radiogroup', { name: 'Quick Save destination' });
 	await expect(
 		quickSave.getByRole('radio', { name: /Match, then follow my choice/ })
@@ -107,18 +107,19 @@ test('Feed settings load, search, and persist excluded collections', async ({ pa
 
 	await combobox.click();
 	const search = page.getByPlaceholder('Search collections…');
+	const suggestions = page.getByRole('listbox', { name: 'Suggestions...' });
 	await search.fill('Architecture');
-	await expect(page.getByText('Architecture', { exact: true })).toBeVisible();
-	await expect(page.getByText('Nature', { exact: true })).toBeHidden();
+	await expect(suggestions.getByText('Architecture', { exact: true })).toBeVisible();
+	await expect(suggestions.getByText('Nature', { exact: true })).toBeHidden();
 
-	await page.getByText('Architecture', { exact: true }).click();
+	await suggestions.getByText('Architecture', { exact: true }).click();
 	await expect(combobox).toContainText('2 collections excluded');
 	await expect
 		.poll(() => writes.at(-1)?.excludedCollections)
 		.toEqual([ownCollections[1].uri, ownCollections[0].uri]);
 
 	await search.fill('Nature');
-	await page.getByText('Nature', { exact: true }).click();
+	await suggestions.getByText('Nature', { exact: true }).click();
 	await expect(combobox).toContainText('1 collection excluded');
 	await expect.poll(() => writes.at(-1)?.excludedCollections).toEqual([ownCollections[0].uri]);
 });

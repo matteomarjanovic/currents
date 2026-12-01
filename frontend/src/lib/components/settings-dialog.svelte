@@ -120,7 +120,6 @@
 
 	const DEFAULT_FEED_OPTIONS: { value: FeedLevelSlug; label: string }[] = [
 		{ value: 'general', label: 'General' },
-		{ value: 'new-worlds', label: 'New worlds' },
 		{ value: 'personal', label: 'Personal' }
 	];
 

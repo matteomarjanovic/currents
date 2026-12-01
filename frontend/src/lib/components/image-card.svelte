@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { fade } from 'svelte/transition';
-	import { prefersReducedMotion } from 'svelte/motion';
 	import { pushState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getImageContent, type SaveView } from '$lib/types';
@@ -213,13 +211,12 @@
 			{#snippet overlay()}
 				{#if auth.user && collections.loaded && desktopControlsMounted}
 					<div
-						in:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}
-						class="pointer-events-none absolute inset-0 hidden flex-col justify-end bg-black/20 p-2 transition-opacity duration-300 md:flex {dropdownOpen
+						class="desktop-save-overlay pointer-events-none absolute inset-0 hidden flex-col justify-end bg-black/20 p-2 transition-opacity duration-300 motion-reduce:transition-none md:flex {dropdownOpen
 							? 'opacity-100'
 							: 'opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100'}"
 					>
 						<div
-							class="transition-transform duration-300 {dropdownOpen
+							class="desktop-save-actions transition-transform duration-300 motion-reduce:transition-none {dropdownOpen
 								? 'pointer-events-auto translate-y-0'
 								: 'pointer-events-none translate-y-2 group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0'}"
 						>
@@ -234,10 +231,10 @@
 					</div>
 				{:else if auth.checked && !auth.user && desktopControlsMounted}
 					<div
-						class="pointer-events-none absolute inset-0 flex flex-col justify-end bg-black/20 p-2 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"
+						class="desktop-save-overlay pointer-events-none absolute inset-0 flex flex-col justify-end bg-black/20 p-2 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
 					>
 						<div
-							class="pointer-events-none flex translate-y-2 items-center justify-end gap-1.5 transition-transform duration-300 group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0"
+							class="desktop-save-actions pointer-events-none flex translate-y-2 items-center justify-end gap-1.5 transition-transform duration-300 group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0 motion-reduce:transition-none"
 						>
 							<Button size="sm" variant="default" onclick={promptLogin}>Save</Button>
 						</div>
@@ -276,3 +273,15 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	/* First hover mounts the controls in their revealed state. Start the same transition as re-entry. */
+	@starting-style {
+		.desktop-save-overlay {
+			opacity: 0;
+		}
+		.desktop-save-actions {
+			translate: 0 0.5rem;
+		}
+	}
+</style>

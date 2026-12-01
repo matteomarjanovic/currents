@@ -1740,19 +1740,35 @@ func (s *Server) XRPCGetFeed(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestedMode := requestedFeedCursorMode(alpha)
-	cursorState := feedCursor{Version: 1, Mode: requestedMode}
 	writeInvalidRequest := func(message string) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "InvalidRequest", "message": message})
 	}
+	collectionURI := r.URL.Query().Get("collection")
+	if collectionURI != "" {
+		if viewerDID == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "AuthRequired", "message": "Sign in to use a collection feed."})
+			return
+		}
+		uri, err := syntax.ParseATURI(collectionURI)
+		if err != nil || uri.Collection().String() != "is.currents.feed.collection" || uri.RecordKey().String() == "" || alpha != 0 {
+			writeInvalidRequest("invalid collection feed parameters")
+			return
+		}
+		requestedMode = feedCursorModeCollection
+	}
+	cursorState := feedCursor{Version: 1, Mode: requestedMode}
 	if c := r.URL.Query().Get("cursor"); c != "" {
 		decoded, err := decodeFeedCursor(c)
 		if err != nil {
 			writeInvalidRequest("invalid cursor")
 			return
 		}
-		if err := decoded.validateForMode(requestedMode); err != nil {
+		if err := decoded.validateForMode(requestedMode); err != nil ||
+			(requestedMode == feedCursorModeCollection && decoded.Collections[0].URI != collectionURI) {
 			writeInvalidRequest("invalid cursor")
 			return
 		}
@@ -1805,7 +1821,14 @@ func (s *Server) XRPCGetFeed(w http.ResponseWriter, r *http.Request) {
 		personalizedWeight = -personalizedWeight
 	}
 
-	if requestedMode != feedCursorModeGlobal {
+	if requestedMode == feedCursorModeCollection {
+		saveRows, nextCursor, err = s.Store.collectionFeedPage(r.Context(), collectionURI, viewerStr, excludeSaved, limit, cursorState)
+		if err != nil {
+			slog.Error("collection feed", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+	} else if requestedMode != feedCursorModeGlobal {
 		strictPersonalized := personalizedWeight >= 1.0
 		fetchLimit := feedPoolFetchLimit(limit)
 		personalizedPools := make([]*feedCandidatePool, 0, feedPersonalizedPoolCount)

@@ -4,8 +4,7 @@
 // viewer to rank against.
 export const FEED_LEVELS = [
 	{ slug: 'personal', value: 1, label: 'Personal', noiseIntensity: 0.5 },
-	{ slug: 'general', value: 0, label: 'General', noiseIntensity: 3 },
-	{ slug: 'new-worlds', value: -1, label: 'New worlds', noiseIntensity: 7 }
+	{ slug: 'general', value: 0, label: 'General', noiseIntensity: 3 }
 ] as const;
 
 export type FeedLevel = (typeof FEED_LEVELS)[number];

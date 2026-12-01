@@ -11,11 +11,17 @@ export const favouriteCollections = $state({
 });
 
 export async function loadFavouriteCollections(did: string) {
-	const res = await apiFetch(
-		`/xrpc/is.currents.graph.getFavouriteCollections?actor=${encodeURIComponent(did)}&limit=100`
-	);
-	if (!res.ok) return;
-	const data = await res.json();
-	favouriteCollections.items = data.collections ?? [];
+	const items: CollectionView[] = [];
+	const params = new URLSearchParams({ actor: did, limit: '100' });
+	let cursor: string | undefined;
+	do {
+		if (cursor) params.set('cursor', cursor);
+		const res = await apiFetch(`/xrpc/is.currents.graph.getFavouriteCollections?${params}`);
+		if (!res.ok) return;
+		const data = await res.json();
+		items.push(...(data.collections ?? []));
+		cursor = data.cursor;
+	} while (cursor);
+	favouriteCollections.items = items;
 	favouriteCollections.loaded = true;
 }

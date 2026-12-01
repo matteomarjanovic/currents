@@ -40,8 +40,8 @@ test('the public landing page previews modes, colors and feeds', async ({ page }
 	).toBeVisible();
 
 	await page.getByRole('button', { name: 'Choose an example feed' }).click();
-	await page.getByRole('menuitemradio', { name: 'New worlds' }).click();
-	await expect(page.getByText('Unexplored interests near the things you save.')).toBeVisible();
+	await page.getByRole('menuitemradio', { name: 'Personal' }).click();
+	await expect(page.getByText('Closer to the things you already save.')).toBeVisible();
 	await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
 	expect(await banner.evaluate((el) => el.getBoundingClientRect().top)).toBe(0);
 	await expect(banner.getByRole('link', { name: 'Log in' })).toBeInViewport();
@@ -111,7 +111,6 @@ test('search and login stay in place when a guest opens Explore', async ({ page 
 		await expect(login).toHaveCSS('border-top-color', border);
 		if (width < 768) {
 			await expect(theme).toBeHidden();
-			await expect(page.getByRole('button', { name: 'Adjust personalization' })).toBeHidden();
 		} else {
 			await expect(theme).toBeVisible();
 			const themeBox = await theme.boundingBox();

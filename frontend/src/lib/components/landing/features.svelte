@@ -29,10 +29,6 @@
 		general: {
 			description: 'Discover popular recent saves in a shared feed.',
 			images: ['feed-stair', 'feed-blossoms', 'feed-coast']
-		},
-		'new-worlds': {
-			description: 'Unexplored interests near the things you save.',
-			images: ['feed-bowls', 'feed-canyon', 'feed-lamps']
 		}
 	};
 	let feedLevel = $state<FeedLevelSlug>('general');

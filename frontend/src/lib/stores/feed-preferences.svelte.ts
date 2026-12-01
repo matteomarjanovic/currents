@@ -20,13 +20,7 @@ export async function loadFeedPreferences() {
 		if (Array.isArray(data.excludedCollections)) {
 			feedPreferences.excludedCollections = data.excludedCollections;
 		}
-		if (
-			data.defaultFeed === 'general' ||
-			data.defaultFeed === 'new-worlds' ||
-			data.defaultFeed === 'personal'
-		) {
-			feedPreferences.defaultFeed = data.defaultFeed;
-		}
+		feedPreferences.defaultFeed = data.defaultFeed === 'general' ? 'general' : 'personal';
 		feedPreferencesLoaded.value = true;
 	} catch {
 		// Best-effort; retry the next time settings opens.

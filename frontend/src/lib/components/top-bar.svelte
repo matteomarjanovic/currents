@@ -41,7 +41,7 @@
 	import InstallAppDialog from '$lib/components/install-app-dialog.svelte';
 	import NotificationsDialog from '$lib/components/notifications-dialog.svelte';
 	import ModeSwitcher from '$lib/components/mode-switcher.svelte';
-	import PersonalizationButton from '$lib/components/personalization-button-v3.svelte';
+	import ExploreFeedNav from '$lib/components/explore-feed-nav.svelte';
 	import SearchCommand from '$lib/components/search-command.svelte';
 	import { addCollection } from '$lib/stores/collections.svelte';
 	import { notifications, refreshNotifications } from '$lib/stores/notifications.svelte';
@@ -111,13 +111,12 @@
 	}
 	// The mobile bottom bar; its menus anchor to it (centered) instead of to their buttons.
 	let bottomBarEl = $state<HTMLElement | undefined>();
-	let showFlowField = $derived(page.route.id === '/(with-navbar)/explore/[level]');
-	const showMobileFeedSelector = $derived(!!user && showFlowField);
+	let isExploreFeed = $derived(page.route.id === '/(with-navbar)/explore/[level]');
 	const guestExplore = $derived(
 		!actionsOnly &&
 			!isNative() &&
 			!user &&
-			(showFlowField || page.route.id === '/(with-navbar)/explore')
+			(isExploreFeed || page.route.id === '/(with-navbar)/explore')
 	);
 
 	// Only items the user hasn't acted on yet count toward the unread indicator —
@@ -615,9 +614,11 @@
 		data-scrolled={fadeContent && (scrollY.current ?? 0) > 10 ? '' : undefined}
 		data-guest-explore={guestExplore ? '' : undefined}
 		class={[
-			'pointer-events-none sticky top-0 z-10 min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
+			'sticky top-0 z-10 min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
+			isExploreFeed ? 'pointer-events-auto' : 'pointer-events-none',
 			fadeContent && 'explore-top-bar',
 			'flex max-[360px]:gap-1',
+			isExploreFeed && 'max-md:flex-wrap max-md:gap-y-0',
 			site || guestExplore ? 'px-3' : 'px-2',
 			desktopWordmark ? 'md:px-6' : 'md:px-4'
 		]}
@@ -627,7 +628,8 @@
 				class={[
 					'shrink-0',
 					!desktopWordmark && 'md:hidden',
-					!site && !guestExplore && 'max-md:fixed max-md:left-1/2 max-md:-translate-x-1/2'
+					!site && !guestExplore && 'max-md:fixed max-md:left-1/2 max-md:-translate-x-1/2',
+					isExploreFeed && user && 'max-md:top-[calc(env(safe-area-inset-top)+0.75rem)]'
 				]}
 			>
 				<CurrentsLogoPill
@@ -667,7 +669,7 @@
 				</Button>
 			</div>
 		{/if}
-		<div class="flex-1"></div>
+		<div class={['flex-1', isExploreFeed && user && 'max-md:min-h-10']}></div>
 		{#if user}
 			{@render desktopActions()}
 			{#if site}
@@ -688,6 +690,9 @@
 				<ThemeToggle class={floatingTheme} />
 				{@render loginButton('lg')}
 			</div>
+		{/if}
+		{#if isExploreFeed}
+			<ExploreFeedNav />
 		{/if}
 	</header>
 {/if}
@@ -762,15 +767,6 @@
 				{@render loginButton('default')}
 			{/if}
 			{@render searchButton('ghost', '', false)}
-			<div
-				inert={!showMobileFeedSelector}
-				aria-hidden={!showMobileFeedSelector}
-				class="flex h-11 shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,transform] duration-200 ease-out {showMobileFeedSelector
-					? 'w-11 scale-100 opacity-100'
-					: 'pointer-events-none w-0 scale-75 opacity-0'}"
-			>
-				<PersonalizationButton mobileBar />
-			</div>
 		</div>
 	</div>
 {/if}

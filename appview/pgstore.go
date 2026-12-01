@@ -3193,6 +3193,57 @@ func (m *PgStore) GetCollectionsByImportance(ctx context.Context, viewerDID stri
 	return result, rows.Err()
 }
 
+func (m *PgStore) GetCollectionFeedEmbedding(ctx context.Context, uri, viewerDID string) ([]float32, error) {
+	var embedding pgvector.Vector
+	err := m.pool.QueryRow(ctx, `
+		SELECT c.canonical_embedding
+		FROM collection c
+		WHERE c.uri = $1 AND c.cid IS NOT NULL AND c.canonical_embedding IS NOT NULL
+		  AND (c.author_did = $2 OR EXISTS (
+		    SELECT 1 FROM favourite_collection f WHERE f.viewer_did = $2 AND f.collection_uri = c.uri
+		  ))
+	`, uri, viewerDID).Scan(&embedding)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return embedding.Slice(), err
+}
+
+// On continuation, resolve only the sampled identities that are still in the collection.
+func (m *PgStore) GetCollectionFeedSamples(ctx context.Context, uri string, canonical []float32, seed int64, ids []string) ([]VisualIdentityEmbedding, error) {
+	rows, err := m.pool.Query(ctx, `
+		WITH candidates AS (
+			SELECT DISTINCT s.visual_identity_id AS id
+			FROM save s
+			WHERE s.collection_uri = $1 AND s.visual_identity_id IS NOT NULL
+			  AND ($4::text[] IS NULL OR s.visual_identity_id::text = ANY($4))
+			  AND NOT EXISTS (
+			    SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked'
+			  )
+		)
+		SELECT vi.id, vi.embedding
+		FROM candidates c JOIN visual_identity vi ON vi.id = c.id
+		WHERE vi.embedding IS NOT NULL AND vi.embedding <> $2
+		ORDER BY hashtextextended(vi.id::text, $3), vi.id
+		LIMIT 2
+	`, uri, pgvector.NewVector(canonical), seed, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var samples []VisualIdentityEmbedding
+	for rows.Next() {
+		var sample VisualIdentityEmbedding
+		var embedding pgvector.Vector
+		if err := rows.Scan(&sample.ID, &embedding); err != nil {
+			return nil, err
+		}
+		sample.Embedding = embedding.Slice()
+		samples = append(samples, sample)
+	}
+	return samples, rows.Err()
+}
+
 func (m *PgStore) GetCollectionsByURIs(ctx context.Context, uris []string) ([]CollectionImportance, error) {
 	if len(uris) == 0 {
 		return nil, nil

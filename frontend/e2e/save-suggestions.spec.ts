@@ -36,7 +36,11 @@ const saves = [1, 2, 3].map((n) => ({
 	viewer: { saves: [] }
 }));
 
-async function mockApi(page: Page, resaves: { saveUri: string; collectionUri: string }[]) {
+async function mockApi(
+	page: Page,
+	resaves: { saveUri: string; collectionUri: string }[],
+	signedIn = true
+) {
 	await page.route(`${APPVIEW}/**`, (route) => {
 		const request = route.request();
 		const url = request.url();
@@ -75,7 +79,7 @@ async function mockApi(page: Page, resaves: { saveUri: string; collectionUri: st
 			});
 		}
 		if (url.includes('/api/me/role')) return json({ role: 'user' });
-		if (url.includes('/api/me')) return json(me);
+		if (url.includes('/api/me')) return signedIn ? json(me) : route.fulfill({ status: 401 });
 		if (url.includes('getActorCollections')) return json({ collections });
 		if (url.includes('getFeed')) return json({ feed: saves, cursor: null });
 		if (url.includes('getLibrarySaves')) return json({ saves: [], cursor: null });
@@ -284,6 +288,43 @@ test('Explore hover controls hide after a pointer save and collection menu dismi
 	await expect(page.locator('[data-slot="popover-content"]:visible')).toHaveCount(0);
 	await expect(overlay).toHaveCSS('opacity', '0');
 });
+
+for (const signedIn of [true, false]) {
+	test(`first and repeat hovers animate identically when signed ${signedIn ? 'in' : 'out'}`, async ({
+		page
+	}) => {
+		await mockApi(page, [], signedIn);
+		await page.emulateMedia({ reducedMotion: 'no-preference' });
+		await page.addInitScript(() => {
+			document.addEventListener('transitionrun', (event) => {
+				if (!(event.target instanceof Element)) return;
+				if (!event.target.matches('.desktop-save-overlay, .desktop-save-actions')) return;
+				const root = document.documentElement;
+				root.dataset.testTransitions = `${root.dataset.testTransitions ?? ''} ${event.propertyName}`;
+			});
+		});
+		await page.goto('/explore/general');
+		const first = card(page, 1);
+		const overlay = first.locator('.desktop-save-overlay');
+		const transitions = () =>
+			page.evaluate(() =>
+				(document.documentElement.dataset.testTransitions ?? '').trim().split(/\s+/).sort()
+			);
+		await expect(overlay).toHaveCount(0);
+		await first.hover();
+		await expect.poll(transitions).toEqual(['opacity', 'translate']);
+		await expect(overlay).toHaveCSS('opacity', '1');
+
+		await page.mouse.move(1250, 750);
+		await expect(overlay).toHaveCSS('opacity', '0');
+		await page.evaluate(() => {
+			delete document.documentElement.dataset.testTransitions;
+		});
+		await first.hover();
+		await expect.poll(transitions).toEqual(['opacity', 'translate']);
+		await expect(overlay).toHaveCSS('opacity', '1');
+	});
+}
 
 test('Explore hover controls remain available to keyboard users', async ({ page }) => {
 	await mockApi(page, []);

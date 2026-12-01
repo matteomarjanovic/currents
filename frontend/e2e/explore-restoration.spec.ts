@@ -100,8 +100,10 @@ async function expectPosition(page: Page, saved: Awaited<ReturnType<typeof posit
 }
 
 async function switchLevel(page: Page, name: string) {
-	await page.getByRole('button', { name: 'Adjust personalization' }).click();
-	await page.getByRole('menuitemradio', { name, exact: true }).click();
+	await page
+		.getByRole('navigation', { name: 'Explore feeds' })
+		.getByRole('link', { name, exact: true })
+		.click();
 }
 
 async function recordPageHandoffs(page: Page, outgoingSelector: string) {
@@ -347,7 +349,7 @@ test.describe('desktop Explore restoration', () => {
 		page
 	}) => {
 		const { calls } = await mockApi(page);
-		await page.goto('/explore/new-worlds');
+		await page.goto('/explore/personal');
 		const saved = await position(page, 2100);
 		await expect.poll(() => calls.length).toBe(2);
 		await expect(page.locator('[data-save-uri]')).toHaveCount(70);
@@ -355,13 +357,13 @@ test.describe('desktop Explore restoration', () => {
 		await expect(page).toHaveURL('/organize');
 		await recordPageHandoffs(page, '[data-slot="sidebar-wrapper"]');
 		await page.getByRole('tab', { name: 'Explore', exact: true }).click();
-		await expect(page).toHaveURL('/explore/new-worlds');
+		await expect(page).toHaveURL('/explore/personal');
 		await expectPosition(page, saved);
-		await expectPageHandoff(page, '/organize', '/explore/new-worlds', saved.y);
+		await expectPageHandoff(page, '/organize', '/explore/personal', saved.y);
 		await expect(page.locator('[data-save-uri]')).toHaveCount(70);
 		expect(calls).toEqual([
-			{ level: '-1', cursor: null },
-			{ level: '-1', cursor: '-1:1:next' }
+			{ level: '1', cursor: null },
+			{ level: '1', cursor: '1:1:next' }
 		]);
 	});
 
