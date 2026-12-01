@@ -42,7 +42,15 @@ final class LibraryTestFixture: URLProtocol {
                 }
                 collections.append(["uri": root + "section", "name": "Interiors", "parentUri": root + "0"])
                 payload = ["collections": collections]
-            case "is.currents.feed.getFeed": payload = ["feed": [Self.image]]
+            case "is.currents.feed.getFeed":
+                let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first(where: { $0.name == "personalized" })?.value
+                let name = value == "1" ? "Personal" : value == "-1" ? "New worlds" : "General"
+                var image = Self.image
+                var content = image["content"] as? [String: Any] ?? [:]
+                content["alt"] = name + " poster"
+                image["content"] = content
+                payload = ["feed": [image]]
             case "is.currents.feed.getLibrarySaves": payload = ["saves": [Self.image]]
             case "is.currents.feed.getSaves": payload = ["saves": [Self.image]] // TAP has yet to index the new memberships.
             case "save-suggestions": payload = ["suggestions": [Self.image["uri"] as! String: Self.root + "1"]]

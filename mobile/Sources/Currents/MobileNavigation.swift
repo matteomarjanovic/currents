@@ -138,6 +138,7 @@ struct MobileStack<Content: View>: View {
 struct ContentView: View {
     @Bindable var nav: MobileNavigation
     @Environment(Session.self) private var session
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var panel = ""
     @State private var feedControlVisible = true
     @State private var choseFeed = false
@@ -192,12 +193,9 @@ struct ContentView: View {
 
     private var explore: some View {
         MobileStack(tab: MobileTab.explore) {
-            Gallery(endpoint: "getFeed", query: [URLQueryItem(name: "personalized", value: nav.level.value)],
-                    empty: "No images in this feed yet.", onScrollDirection: { visible in
-                        if feedControlVisible != visible { feedControlVisible = visible }
-                    })
-                .id(nav.level)
+            feedPages
                 .onAppear { feedControlVisible = true }
+                .onChange(of: nav.level) { _, _ in feedControlVisible = true }
                 .navigationTitle("")
                 .inlineTitle()
                 .toolbar { ToolbarItem(placement: .principal) { feedSelector } }
@@ -227,16 +225,90 @@ struct ContentView: View {
         MobileStack(tab: MobileTab.search) { SearchPage { panel = "Login" } }
     }
 
-    private var feedSelector: some View {
-        Picker("Feed", selection: Binding(get: { nav.level }, set: { level in
-            if session.viewer == nil && level != .general { panel = "Login" }
-            else { choseFeed = true; nav.level = level }
-        })) {
-            ForEach(FeedLevel.allCases, id: \.self) { level in Text(level.rawValue).tag(level) }
+    @ViewBuilder private var feedPages: some View {
+        #if SKIP
+        if session.viewer != nil {
+            TabView(selection: Binding(get: { nav.level }, set: { selectFeed($0) })) {
+                ForEach(FeedLevel.allCases, id: \.self) { level in
+                    feed(level).tag(level)
+                }
+            }.tabViewStyle(.page(indexDisplayMode: .never))
+        } else {
+            feed(FeedLevel.general).simultaneousGesture(feedSwipe)
         }
-        .pickerStyle(.segmented)
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityIdentifier("feedTabs")
+        #else
+        // Keep the grid's vertical scroll view directly under the system bars
+        // so iOS can draw their native scroll-edge effects over the images.
+        feed(nav.level).id(nav.level).simultaneousGesture(feedSwipe)
+        #endif
+    }
+
+    private func feed(_ level: FeedLevel) -> some View {
+        Gallery(endpoint: "getFeed", query: [URLQueryItem(name: "personalized", value: level.value)],
+                empty: "No images in this feed yet.", onScrollDirection: { visible in
+                    if nav.level == level { feedControlVisible = visible }
+                })
+    }
+
+    private func selectFeed(_ level: FeedLevel) {
+        guard nav.level != level else { return }
+        if session.viewer == nil && level != .general { panel = "Login" }
+        else { choseFeed = true; nav.level = level }
+    }
+
+    private var feedSwipe: some Gesture {
+        DragGesture(minimumDistance: 24).onEnded { value in
+            let x = value.translation.width
+            let y = value.translation.height
+            guard abs(x) > abs(y) else { return }
+            let towardNext = layoutDirection == .rightToLeft ? x > 0 : x < 0
+            if let level = nav.level.neighbor(towardNext ? 1 : -1) { selectFeed(level) }
+        }
+    }
+
+    private var feedSelector: some View {
+        HStack(spacing: 0) {
+            feedArrow(previous: true)
+            Text(nav.level.rawValue)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(minWidth: 86, minHeight: 44)
+                #if !SKIP
+                .contentShape(Rectangle())
+                #endif
+                .gesture(feedSwipe)
+                .accessibilityLabel("Current feed")
+                .accessibilityValue(nav.level.rawValue)
+                .accessibilityIdentifier("feedSelection")
+            feedArrow(previous: false)
+        }
+        .feedSelectorMaterial()
+    }
+
+    private func feedArrow(previous: Bool) -> some View {
+        let neighbor = nav.level.neighbor(previous ? -1 : 1)
+        #if SKIP
+        let pointsLeft = layoutDirection == .rightToLeft ? !previous : previous
+        let symbol = pointsLeft ? "chevron.left" : "chevron.right"
+        #else
+        let symbol = previous ? "chevron.backward" : "chevron.forward"
+        #endif
+        return Button {
+            if let neighbor { selectFeed(neighbor) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .frame(width: 44, height: 44)
+                #if !SKIP
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.plain)
+        .disabled(neighbor == nil)
+        .opacity(neighbor == nil ? 0.3 : 1.0)
+        .accessibilityLabel(previous ? "Previous feed" : "Next feed")
+        .accessibilityHint(neighbor?.rawValue ?? "")
     }
 
     @ViewBuilder private var profileActions: some View {

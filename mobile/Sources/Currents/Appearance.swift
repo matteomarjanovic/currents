@@ -25,6 +25,12 @@ enum FeedLevel: String, CaseIterable {
         }
     }
 
+    func neighbor(_ offset: Int) -> FeedLevel? {
+        let levels = FeedLevel.allCases
+        guard let index = levels.firstIndex(of: self) else { return nil }
+        let next = index + offset
+        return levels.indices.contains(next) ? levels[next] : nil
+    }
 }
 
 struct SolidPill: View {
@@ -37,6 +43,18 @@ struct SolidPill: View {
 }
 
 extension View {
+    @ViewBuilder func feedSelectorMaterial() -> some View {
+        #if os(iOS)
+        if #available(iOS 26, *) {
+            glassEffect(.regular, in: Capsule())
+        } else {
+            background(.regularMaterial, in: Capsule())
+        }
+        #else
+        background(CurrentsStyle.surface, in: Capsule())
+        #endif
+    }
+
     func inlineTitle() -> some View {
         #if os(iOS) || SKIP
         self.navigationBarTitleDisplayMode(.inline)

@@ -7,7 +7,7 @@ final class ExploreTests: XCTestCase {
         let tile = app.buttons.matching(identifier: "saveTile").firstMatch
         guard tile.waitForExistence(timeout: 30) else { throw XCTSkip("The public Explore feed is unavailable.") }
         XCTAssertTrue(app.buttons["Search"].exists)
-        XCTAssertTrue(app.segmentedControls["feedTabs"].exists)
+        XCTAssertTrue(app.staticTexts["feedSelection"].exists)
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             self.hasLoadedPhoto(tile.screenshot().image)
         }, object: nil)
@@ -30,7 +30,7 @@ final class ExploreTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons[firstHistory].waitForExistence(timeout: 8))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.segmentedControls["feedTabs"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["feedSelection"].waitForExistence(timeout: 8))
         tab("Search", in: app).tap()
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
     }
@@ -115,12 +115,11 @@ final class ExploreTests: XCTestCase {
         let search = tab("Search", in: app)
         XCTAssertTrue(profile.waitForExistence(timeout: 20))
         XCTAssertFalse(tabs.buttons["Add"].exists)
-        let selector = app.segmentedControls["feedTabs"]
+        let selector = app.staticTexts["feedSelection"]
         XCTAssertEqual(selector.frame.midX, app.frame.midX, accuracy: 4)
         XCTAssertFalse(app.buttons["Go to home"].exists)
-        for name in ["Personal", "General", "New worlds"] { XCTAssertTrue(selector.buttons[name].exists) }
-        selector.buttons["General"].tap()
-        XCTAssertTrue(selector.buttons["General"].isSelected)
+        XCTAssertTrue(app.buttons["Previous feed"].exists)
+        XCTAssertTrue(app.buttons["Next feed"].exists)
 
         // Scrub the selected tab to its neighbor using the system tab bar.
         if UIDevice.current.userInterfaceIdiom == .phone {
@@ -158,14 +157,43 @@ final class ExploreTests: XCTestCase {
     @MainActor func testExploreSelectorTracksScrollDirection() throws {
         let app = XCUIApplication()
         app.launch()
-        let selector = app.segmentedControls["feedTabs"]
+        let selector = app.staticTexts["feedSelection"]
         XCTAssertTrue(selector.waitForExistence(timeout: 20))
-        selector.buttons["General"].tap()
         guard app.buttons["saveTile"].firstMatch.waitForExistence(timeout: 25) else { throw XCTSkip("Public feed unavailable") }
         app.swipeUp()
         XCTAssertTrue(selector.waitForNonExistence(timeout: 4))
         app.swipeDown()
         XCTAssertTrue(selector.waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testSwipeBetweenExploreFeeds() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--test-library")
+        app.launch()
+        let feed = app.staticTexts["feedSelection"]
+        XCTAssertTrue(feed.waitForExistence(timeout: 20))
+        let general = app.buttons.matching(NSPredicate(format: "label == %@", "General poster")).firstMatch
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        XCTAssertEqual(feed.value as? String, "General")
+
+        app.swipeLeft()
+        let newWorlds = app.buttons.matching(NSPredicate(format: "label == %@", "New worlds poster")).firstMatch
+        XCTAssertTrue(newWorlds.waitForExistence(timeout: 10))
+        XCTAssertEqual(feed.value as? String, "New worlds")
+        XCTAssertFalse(app.buttons["Next feed"].isEnabled)
+
+        app.buttons["Previous feed"].tap()
+        XCTAssertEqual(feed.value as? String, "General")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            feed.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: feed.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        } else {
+            app.swipeRight()
+        }
+        let personal = app.buttons.matching(NSPredicate(format: "label == %@", "Personal poster")).firstMatch
+        XCTAssertTrue(personal.waitForExistence(timeout: 10))
+        XCTAssertEqual(feed.value as? String, "Personal")
+        XCTAssertFalse(app.buttons["Previous feed"].isEnabled)
     }
 
     @MainActor func testProfileCoversAndAdaptiveOrganize() throws {
