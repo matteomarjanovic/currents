@@ -7,7 +7,6 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { cubicOut } from 'svelte/easing';
 	import { apiFetch } from '$lib/api';
-	import CurrentsLogoPill from '$lib/components/currents-logo-pill.svelte';
 	import { detailNavigation } from '$lib/save-detail-navigation.svelte';
 	import ModeTabs from '$lib/components/mode-tabs.svelte';
 	import TopBar from '$lib/components/top-bar.svelte';
@@ -1184,13 +1183,6 @@
 			style:right="{scrollbarInset}px"
 		></div>
 	{/if}
-
-	<!-- Mobile floating home button: full wordmark, pinned at top center. -->
-	<CurrentsLogoPill
-		compact
-		class="fixed left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 md:hidden"
-		style="top: calc(env(safe-area-inset-top) + 2rem)"
-	/>
 
 	{#if !scrollRoot}
 		<ModeTabs detail={active} />

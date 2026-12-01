@@ -111,6 +111,7 @@ test('search and login stay in place when a guest opens Explore', async ({ page 
 		await expect(login).toHaveCSS('border-top-color', border);
 		if (width < 768) {
 			await expect(theme).toBeHidden();
+			await expect(banner.getByRole('link', { name: 'Go to home' })).toBeHidden();
 		} else {
 			await expect(theme).toBeVisible();
 			const themeBox = await theme.boundingBox();

@@ -230,6 +230,9 @@ test('desktop related scrolling shows a larger centered Go to top without a floa
 
 test('swiping moves to the next and previous image of the grid', async ({ page }) => {
 	await openFirstSave(page);
+	await expect(
+		page.locator('[data-save-detail-overlay]').getByRole('link', { name: 'Go to home' })
+	).toBeHidden();
 
 	await drag(page, -140, 0);
 	await expectSaveReady(page, 's2');

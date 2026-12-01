@@ -623,33 +623,17 @@
 			desktopWordmark ? 'md:px-6' : 'md:px-4'
 		]}
 	>
-		{#if desktopWordmark || !native}
-			<div
-				class={[
-					'shrink-0',
-					!desktopWordmark && 'md:hidden',
-					!site && !guestExplore && 'max-md:fixed max-md:left-1/2 max-md:-translate-x-1/2',
-					isExploreFeed && user && 'max-md:top-[calc(env(safe-area-inset-top)+0.75rem)]'
-				]}
-			>
+		{#if desktopWordmark}
+			<div class={site ? 'shrink-0' : 'hidden shrink-0 md:block'}>
 				<CurrentsLogoPill
 					destination={site && user ? 'explore' : ''}
 					label={site && user ? 'Go to Explore' : 'Go to home'}
-					compact={!site && !guestExplore}
 				/>
 			</div>
-		{/if}
-		{#if !desktopWordmark}
+		{:else}
 			<div class="hidden shrink-0 md:block">
 				<div class="h-[46px] {user ? 'w-56' : 'w-[46px]'}" aria-hidden="true"></div>
 			</div>
-			{#if native}
-				<CurrentsLogoPill
-					compact
-					class="fixed left-1/2 -translate-x-1/2 -translate-y-1/2 md:hidden"
-					style="top: calc(env(safe-area-inset-top) + 2rem)"
-				/>
-			{/if}
 		{/if}
 		{#if showBack && !site}
 			<!-- The positioning translate lives on a wrapper: on the button itself the
@@ -669,7 +653,7 @@
 				</Button>
 			</div>
 		{/if}
-		<div class={['flex-1', isExploreFeed && user && 'max-md:min-h-10']}></div>
+		<div class={['flex-1', isExploreFeed && user && 'max-md:hidden']}></div>
 		{#if user}
 			{@render desktopActions()}
 			{#if site}
