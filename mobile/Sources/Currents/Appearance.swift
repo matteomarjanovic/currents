@@ -14,6 +14,22 @@ enum CurrentsStyle {
     }
 }
 
+#if os(iOS)
+struct NativeBarBehavior: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .scrollEdgeEffectStyle(.automatic, for: .top)
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
+                .toolbarBackground(CurrentsStyle.surface.opacity(0.9), for: .navigationBar, .tabBar)
+                .toolbarBackground(.visible, for: .navigationBar, .tabBar)
+        }
+    }
+}
+#endif
+
 enum FeedLevel: String, CaseIterable {
     case personal = "Personal", general = "General", newWorlds = "New worlds"
 

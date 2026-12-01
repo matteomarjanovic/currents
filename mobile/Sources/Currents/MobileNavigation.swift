@@ -120,18 +120,16 @@ struct MobileStack<Content: View>: View {
 
     var body: some View {
         NavigationStack(path: nav.binding(for: tab)) {
-            content()
-                #if os(iOS)
-                .toolbarBackground(CurrentsStyle.surface.opacity(0.9), for: .tabBar)
-                .toolbarBackground(.visible, for: .tabBar)
-                #endif
-                .navigationDestination(for: String.self) { key in
+            content().navigationDestination(for: String.self) { key in
                 if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
                 else if let collection = nav.collections[key] { CollectionScreen(item: collection) }
                 else if let actor = nav.actors[key] { ActorLibrary(actor: actor) }
                 else if let source = nav.librarySources[key], let viewer = session.viewer { LibraryCanvas(viewer: viewer, source: source) }
             }
         }
+        #if os(iOS)
+        .modifier(NativeBarBehavior())
+        #endif
     }
 }
 
@@ -225,22 +223,13 @@ struct ContentView: View {
         MobileStack(tab: MobileTab.search) { SearchPage { panel = "Login" } }
     }
 
-    @ViewBuilder private var feedPages: some View {
-        #if SKIP
-        if session.viewer != nil {
-            TabView(selection: Binding(get: { nav.level }, set: { selectFeed($0) })) {
-                ForEach(FeedLevel.allCases, id: \.self) { level in
-                    feed(level).tag(level)
-                }
-            }.tabViewStyle(.page(indexDisplayMode: .never))
-        } else {
-            feed(FeedLevel.general).simultaneousGesture(feedSwipe)
+    private var feedPages: some View {
+        TabView(selection: Binding(get: { nav.level }, set: { selectFeed($0) })) {
+            ForEach(FeedLevel.allCases, id: \.self) { level in
+                feed(level).tag(level)
+            }
         }
-        #else
-        // Keep the grid's vertical scroll view directly under the system bars
-        // so iOS can draw their native scroll-edge effects over the images.
-        feed(nav.level).id(nav.level).simultaneousGesture(feedSwipe)
-        #endif
+        .tabViewStyle(.page(indexDisplayMode: .never))
     }
 
     private func feed(_ level: FeedLevel) -> some View {
