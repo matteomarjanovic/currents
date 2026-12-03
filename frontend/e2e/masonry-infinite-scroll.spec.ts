@@ -258,7 +258,7 @@ test('a signed-in page append keeps the feed interactive and suggestions batched
 		return max;
 	});
 
-	await page.getByRole('button', { name: 'Adjust personalization', exact: true }).click();
+	await page.getByRole('button', { name: 'Profile menu', exact: true }).click();
 	await expect(page.getByRole('menu')).toBeVisible();
 	await expect(page.locator('[data-menu-dismiss-surface]')).toHaveCount(1);
 	await page.keyboard.press('Escape');

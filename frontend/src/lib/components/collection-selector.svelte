@@ -10,12 +10,15 @@
 		addCollection
 	} from '$lib/stores/collections.svelte';
 	import { promptLogin } from '$lib/stores/login-prompt.svelte';
+	import { favouriteCollections } from '$lib/stores/favourites.svelte';
 	import { emitSaveRemoved } from '$lib/stores/save-events.svelte';
 	import { RATE_LIMIT_MESSAGE } from '$lib/rate-limit';
 	import { Button, type ButtonVariant } from '$lib/components/ui/button';
 	import { Toggle } from '$lib/components/ui/toggle';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Drawer from '$lib/components/ui/drawer';
+	import * as Command from '$lib/components/ui/command';
+	import * as Tabs from '$lib/components/ui/tabs';
 	import Check from '@lucide/svelte/icons/check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -43,6 +46,7 @@
 
 	interface Props {
 		item?: SaveView;
+		feedPicker?: boolean;
 		// `inline` renders only the collection list (no trigger/wrapper) — for embedding
 		// in a context-menu submenu or a custom drawer.
 		variant?: 'popover' | 'drawer' | 'inline' | 'quick';
@@ -72,6 +76,7 @@
 
 	let {
 		item,
+		feedPicker = false,
 		variant = 'popover',
 		triggerVariant = 'glass',
 		trigger,
@@ -162,13 +167,18 @@
 	let createParent = $state<CollectionView | null>(null);
 	// When set, the list shows this collection's sections instead of the roots.
 	let drillParent = $state<CollectionView | null>(null);
+	let feedQuery = $state('');
+	let feedTab = $state('own');
 	$effect(() => {
 		onOpenChange?.(open);
 		onBusyChange?.(open || createOpen || localSaves.some((s) => s.saveUri === OPTIMISTIC_URI));
 	});
 	// Always start back at the top level when the picker reopens.
 	$effect(() => {
-		if (!open) drillParent = null;
+		if (!open) {
+			drillParent = null;
+			feedQuery = '';
+		}
 	});
 
 	const OPTIMISTIC_URI = 'optimistic';
@@ -350,7 +360,7 @@
 	function toggleCollection(uri: string) {
 		if (pickerMode) {
 			onSelect?.(uri);
-			if (uri !== UNSORTED_URI) setLastUsedCollection(uri);
+			if (!feedPicker && uri !== UNSORTED_URI) setLastUsedCollection(uri);
 			open = false;
 			return;
 		}
@@ -417,7 +427,9 @@
 		{@render preview(col)}
 		<span class="flex flex-1 flex-col items-start truncate">
 			<span class="truncate {bold ? 'font-medium' : ''}">{col.name}</span>
-			<span class="text-xs text-muted-foreground">{subtitle}</span>
+			{#if subtitle}
+				<span class="text-xs text-muted-foreground">{subtitle}</span>
+			{/if}
 		</span>
 		{#if showRowCheck(col.uri)}
 			<Check class="size-4 shrink-0" />
@@ -447,8 +459,95 @@
 	</button>
 {/snippet}
 
+{#snippet feedOption(col: CollectionView, subtitle: string)}
+	<Command.Item
+		value={col.uri}
+		keywords={[col.name, subtitle]}
+		data-checked={showRowCheck(col.uri)}
+		class="gap-2.5 rounded-2xl hover:bg-foreground/10 data-selected:bg-foreground/10"
+		onSelect={() => toggleCollection(col.uri)}
+	>
+		{@render preview(col)}
+		<span class="flex min-w-0 flex-1 flex-col">
+			<span class="truncate">{col.name}</span>
+			{#if subtitle}<span class="truncate text-xs text-muted-foreground">{subtitle}</span>{/if}
+		</span>
+	</Command.Item>
+{/snippet}
+
+{#snippet feedCollectionList(items: CollectionView[], favourites: boolean)}
+	<Command.Root
+		class="h-auto min-h-0 flex-1 gap-2 overflow-visible bg-transparent p-0"
+		disableInitialScroll
+		filter={(_, query, keywords) =>
+			keywords?.some((text) => text.toLowerCase().includes(query.trim().toLowerCase())) ? 1 : 0}
+	>
+		<div
+			class="shrink-0 [&_[data-slot=command-input-wrapper]]:p-0 [&_[data-slot=input-group]]:border-border [&_[data-slot=input-group]]:bg-foreground/10"
+		>
+			<Command.Input
+				bind:value={feedQuery}
+				aria-label="Search collections"
+				placeholder="Search collections…"
+				class="max-md:text-base"
+			/>
+		</div>
+		<div
+			class="scrollbar-hide min-h-0 touch-auto overflow-y-auto overscroll-contain {variant ===
+			'drawer'
+				? 'max-h-[45dvh]'
+				: ''}"
+			use:drawerScrollSwipe={() => (open = false)}
+		>
+			<Command.List class="max-h-none overflow-visible">
+				<Command.Empty>No collections found.</Command.Empty>
+				{#each items as col (col.uri)}
+					{@render feedOption(
+						col,
+						favourites
+							? col.author?.displayName || col.author?.handle || ''
+							: col.parentUri
+								? sectionSubtitle(col)
+								: ''
+					)}
+				{/each}
+			</Command.List>
+		</div>
+	</Command.Root>
+{/snippet}
+
+{#snippet feedCollectionTabs()}
+	{@const tabStyle =
+		'h-full hover:bg-foreground/8 data-active:bg-primary data-active:text-primary-foreground data-active:shadow-sm data-active:hover:bg-primary data-active:hover:text-primary-foreground dark:data-active:bg-primary dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground'}
+	<Tabs.Root
+		bind:value={feedTab}
+		onValueChange={() => (feedQuery = '')}
+		class="min-h-0 gap-2 p-1.5 {variant === 'popover' ? 'max-h-[40dvh]' : ''}"
+	>
+		<Tabs.List
+			aria-label="Collection sources"
+			class="w-full shrink-0 gap-1 border border-border bg-foreground/10"
+		>
+			<Tabs.Trigger value="own" class={tabStyle}>My collections</Tabs.Trigger>
+			<Tabs.Trigger value="favourites" class={tabStyle}>Favourites</Tabs.Trigger>
+		</Tabs.List>
+		<Tabs.Content value="own" class="min-h-0 flex-col data-[state=active]:flex">
+			{#if feedTab === 'own'}
+				{@render feedCollectionList(collections.items, false)}
+			{/if}
+		</Tabs.Content>
+		<Tabs.Content value="favourites" class="min-h-0 flex-col data-[state=active]:flex">
+			{#if feedTab === 'favourites'}
+				{@render feedCollectionList(favouriteCollections.items, true)}
+			{/if}
+		</Tabs.Content>
+	</Tabs.Root>
+{/snippet}
+
 {#snippet collectionList()}
-	{#if drillParent}
+	{#if feedPicker}
+		{@render feedCollectionTabs()}
+	{:else if drillParent}
 		{@const dp = drillParent}
 		<button
 			class="flex w-full items-center gap-1.5 rounded-2xl px-2 py-1.5 text-sm font-medium hover:bg-foreground/10"
@@ -512,7 +611,7 @@
 {/snippet}
 
 {#if variant === 'popover'}
-	<div class="flex items-center gap-1.5">
+	<div class="flex items-center gap-1.5" class:min-w-0={feedPicker}>
 		<Popover.Root bind:open>
 			<Popover.Trigger>
 				{#snippet child({ props })}
@@ -533,7 +632,11 @@
 			</Popover.Trigger>
 			<Popover.Content
 				align="start"
-				class="scrollbar-hide max-h-[40vh] gap-0 overflow-y-auto bg-popover/70 p-1.5 backdrop-blur-2xl backdrop-saturate-150"
+				role={feedPicker ? 'dialog' : undefined}
+				aria-label={feedPicker ? 'Choose a collection' : undefined}
+				class="scrollbar-hide gap-0 bg-popover/70 backdrop-blur-2xl backdrop-saturate-150 {feedPicker
+					? 'overflow-hidden p-0'
+					: 'max-h-[40vh] overflow-y-auto p-1.5'}"
 			>
 				{@render collectionList()}
 			</Popover.Content>
@@ -609,7 +712,11 @@
 				{/if}
 			{/snippet}
 		</Drawer.Trigger>
-		<Drawer.Content>
+		<Drawer.Content
+			class={feedPicker
+				? 'before:bg-popover/75 before:backdrop-blur-2xl before:backdrop-saturate-150'
+				: undefined}
+		>
 			<Drawer.Header>
 				<Drawer.Title>
 					{#if drillParent}
@@ -623,6 +730,8 @@
 				<Drawer.Description>
 					{#if drillParent}
 						Choose a section, or save to the whole collection.
+					{:else if feedPicker}
+						Choose a collection to tune this feed.
 					{:else if pickerMode}
 						Choose a collection for the uploads.
 					{:else if anySaved}
@@ -632,12 +741,16 @@
 					{/if}
 				</Drawer.Description>
 			</Drawer.Header>
-			<div
-				class="max-h-[60vh] touch-auto overflow-y-auto overscroll-contain p-1.5"
-				use:drawerScrollSwipe={() => (open = false)}
-			>
-				{@render collectionList()}
-			</div>
+			{#if feedPicker}
+				{@render feedCollectionTabs()}
+			{:else}
+				<div
+					class="max-h-[60vh] touch-auto overflow-y-auto overscroll-contain p-1.5"
+					use:drawerScrollSwipe={() => (open = false)}
+				>
+					{@render collectionList()}
+				</div>
+			{/if}
 			<Drawer.Footer>
 				<Drawer.Close>
 					{#snippet child({ props })}
@@ -649,9 +762,11 @@
 	</Drawer.Root>
 {/if}
 
-<CollectionCreateDialog
-	bind:open={createOpen}
-	parent={createParent?.uri}
-	parentName={createParent?.name}
-	onCreated={handleCreated}
-/>
+{#if !feedPicker}
+	<CollectionCreateDialog
+		bind:open={createOpen}
+		parent={createParent?.uri}
+		parentName={createParent?.name}
+		onCreated={handleCreated}
+	/>
+{/if}

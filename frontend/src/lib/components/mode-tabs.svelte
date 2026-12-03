@@ -9,6 +9,7 @@
 	import LogoIcon from '$lib/assets/logo-icon.svelte';
 	import { modeTabsState } from '$lib/mode-tabs.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
+	import { isNative } from '$lib/platform';
 	import {
 		features,
 		isFeatureSeen,
@@ -34,9 +35,14 @@
 			(page.route.id?.startsWith('/(with-navbar)') && page.route.id !== '/(with-navbar)')
 	);
 	let detailOpen = $derived(!!page.state.save || (page.state.saveStack?.length ?? 0) > 0);
+	const native = isNative();
+	let viewer = $derived(
+		auth.checked || detail || routeMode === 'organize' ? auth.user : page.data.viewer
+	);
+	let showAppTabs = $derived(supportedRoute && (native || routeMode === 'organize' || !!viewer));
 	let visible = $derived(
 		detail ||
-			(supportedRoute &&
+			(showAppTabs &&
 				!detailOpen &&
 				(routeMode !== 'organize' || modeTabsState.organizeSidebarOpen))
 	);
@@ -63,9 +69,11 @@
 <div
 	aria-hidden={!visible}
 	inert={!visible}
-	class="fixed left-4 z-30 hidden h-[46px] items-center gap-2 transition-opacity duration-150 md:flex {visible
-		? 'opacity-100'
-		: 'pointer-events-none opacity-0'}"
+	class={[
+		'fixed left-4 z-30 hidden h-[46px] items-center gap-2 transition-opacity duration-150 motion-reduce:transition-none md:flex',
+		visible ? 'opacity-100' : 'pointer-events-none opacity-0',
+		!detail && !showAppTabs && 'invisible'
+	]}
 	style="top: calc(env(safe-area-inset-top) + 0.75rem)"
 	data-mode-tabs
 	style:--mode-transition-name={viewTransitionName}
@@ -78,7 +86,7 @@
 		<span class="flex size-[34px] items-center justify-center"><LogoIcon /></span>
 	</a>
 
-	{#if auth.user}
+	{#if viewer}
 		<Tabs.Root {value} onValueChange={switchMode} animated={false} class="gap-0">
 			<Tabs.List
 				aria-label="Currents mode"

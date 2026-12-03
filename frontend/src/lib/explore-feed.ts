@@ -1,4 +1,4 @@
-import type { FeedLevelSlug } from './feed-levels';
+import { findFeedLevel, type FeedLevelSlug } from './feed-levels';
 import type { SaveView } from './types';
 
 export interface FeedPosition {
@@ -14,9 +14,21 @@ export interface ExploreFeedState {
 }
 
 // Client navigation state only: a reload deliberately starts a fresh feed.
-const feeds = new Map<FeedLevelSlug, ExploreFeedState>();
+export type ExploreFeedKey = FeedLevelSlug | `collection:${string}`;
+export const exploreFeedRefresh = new EventTarget();
+const feeds = new Map<ExploreFeedKey, ExploreFeedState>();
 let scope: string | undefined;
-let lastLevel: FeedLevelSlug | undefined;
+let lastLevel: ExploreFeedKey | undefined;
+
+export function exploreFeedKey(level: string | undefined, collection: string | null) {
+	if (level === 'collection' && collection) return `collection:${collection}` as const;
+	return findFeedLevel(level)?.slug;
+}
+
+export function exploreFeedPath(key: ExploreFeedKey) {
+	if (key === 'general' || key === 'personal') return `/explore/${key}`;
+	return `/explore/collection?${new URLSearchParams({ collection: key.slice('collection:'.length) })}`;
+}
 
 export function exploreFeedScope(viewerDID: string, excludedCollections: string[]): string {
 	return JSON.stringify([viewerDID, [...excludedCollections].sort()]);
@@ -29,19 +41,19 @@ function useScope(next: string) {
 	lastLevel = undefined;
 }
 
-export function resumeExploreFeed(nextScope: string, level: FeedLevelSlug) {
+export function resumeExploreFeed(nextScope: string, level: ExploreFeedKey) {
 	useScope(nextScope);
 	lastLevel = level;
 	return feeds.get(level);
 }
 
-export function peekExploreFeed(nextScope: string, level: FeedLevelSlug) {
+export function peekExploreFeed(nextScope: string, level: ExploreFeedKey) {
 	return scope === nextScope ? feeds.get(level) : undefined;
 }
 
 export function rememberExploreFeed(
 	nextScope: string,
-	level: FeedLevelSlug,
+	level: ExploreFeedKey,
 	state: ExploreFeedState
 ) {
 	useScope(nextScope);
@@ -54,7 +66,7 @@ export function lastExploreFeed(nextScope: string) {
 	return lastLevel;
 }
 
-export function forgetExploreFeed(nextScope: string, level: FeedLevelSlug) {
+export function forgetExploreFeed(nextScope: string, level: ExploreFeedKey) {
 	useScope(nextScope);
 	feeds.delete(level);
 }

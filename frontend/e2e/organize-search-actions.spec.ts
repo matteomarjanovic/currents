@@ -166,33 +166,49 @@ for (const menu of ['context', 'options'] as const) {
 	}
 }
 
-test('desktop bulk actions stay on one line and fade the scroll edges', async ({ page }) => {
+test('desktop bulk actions move into More as the panel narrows', async ({ page }) => {
 	const calls: Calls = { resave: [], deleted: [] };
 	await mockApi(page, calls, [{ collectionUri: INTERIORS, saveUri: saveUri('interiors') }]);
-	await page.setViewportSize({ width: 800, height: 800 });
+	await page.setViewportSize({ width: 1440, height: 800 });
 	await page.goto('/organize');
 	await search(page, [INTERIORS]);
 
 	await page.getByRole('button', { name: 'Select' }).click();
 	await page.locator('[data-uri]').first().click();
 	const bar = page.locator('[data-bulk-action-bar]');
-	const scroller = page.locator('[data-bulk-action-scroll]');
-	await expect(bar).toBeVisible();
-	await expect(scroller).toHaveCSS('overflow-x', 'auto');
-	await expect
-		.poll(() => scroller.evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth })))
-		.toEqual(expect.objectContaining({ scroll: expect.any(Number) }));
-	const dimensions = await scroller.evaluate((el) => ({
-		width: el.clientWidth,
-		scroll: el.scrollWidth
-	}));
-	expect(dimensions.scroll).toBeGreaterThan(dimensions.width);
-	await expect(page.locator('[data-bulk-action-fade="right"]')).toBeVisible();
+	const more = bar.getByRole('button', { name: 'More actions' });
+	const cancel = bar.getByRole('button', { name: 'Cancel', exact: true });
+	const labels = bar.getByRole('button', { name: 'Labels', exact: true });
+	await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+	await expect(labels).toBeVisible();
+	await expect(more).toBeHidden();
 
-	await scroller.evaluate((el) => {
-		el.scrollLeft = el.scrollWidth;
-		el.dispatchEvent(new Event('scroll'));
-	});
-	await expect(page.locator('[data-bulk-action-fade="left"]')).toBeVisible();
-	await expect(page.locator('[data-bulk-action-fade="right"]')).toBeHidden();
+	await page.setViewportSize({ width: 1024, height: 800 });
+	await expect(more).toBeVisible();
+	const intermediateButtonCount = await bar.getByRole('button').count();
+
+	await page.setViewportSize({ width: 800, height: 800 });
+	await expect(more).toBeInViewport();
+	await expect(cancel).toBeInViewport();
+	await expect(labels).toBeHidden();
+	await expect.poll(() => bar.getByRole('button').count()).toBeLessThan(intermediateButtonCount);
+	expect(await bar.evaluate((el) => el.scrollWidth)).toBe(
+		await bar.evaluate((el) => el.clientWidth)
+	);
+
+	await more.focus();
+	await page.keyboard.press('Enter');
+	const overflow = page.getByRole('dialog', { name: 'More actions' });
+	await overflow.getByRole('button', { name: 'Labels', exact: true }).click();
+	const back = overflow.getByRole('button', { name: 'Back to more actions' });
+	await expect(back).toBeFocused();
+	await expect(overflow.getByRole('button', { name: 'Apply to 1' })).toBeDisabled();
+	await back.click();
+	await expect(overflow.getByRole('button', { name: 'Labels', exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(overflow).toBeHidden();
+
+	await page.setViewportSize({ width: 1440, height: 800 });
+	await expect(labels).toBeVisible();
+	await expect(more).toBeHidden();
 });

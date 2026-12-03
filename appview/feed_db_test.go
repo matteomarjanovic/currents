@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -35,6 +36,128 @@ func seedFeedImage(t *testing.T, s *PgStore, i int, created time.Time) (string, 
 		t.Fatal(err)
 	}
 	return uri, vi, emb
+}
+
+func TestCollectionFeedUsesChosenMedoidAndBindsCursor(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const viewer = "did:plc:viewer"
+	const own = "at://did:plc:viewer/is.currents.feed.collection/own"
+	const other = "at://did:plc:author/is.currents.feed.collection/other"
+	first, _, firstEmbedding := seedFeedImage(t, s, 1, testBase)
+	second, _, secondEmbedding := seedFeedImage(t, s, 2, testBase)
+	seedCollection(t, s, own, viewer, "Own", "", testBase)
+	seedCollection(t, s, other, "did:plc:author", "Other", "", testBase)
+	if err := s.UpdateCollectionEmbedding(ctx, own, firstEmbedding); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateCollectionEmbedding(ctx, other, secondEmbedding); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Store: s, CookieStore: sessions.NewCookieStore([]byte("collection-feed-test"))}
+	token, err := srv.encodeSessionToken(viewer, "session", "viewer.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(uri, cursor, auth string) (int, []saveView, string) {
+		t.Helper()
+		params := url.Values{"collection": {uri}, "cursor": {cursor}, "limit": {"1"}}
+		r := httptest.NewRequest("GET", "/xrpc/is.currents.feed.getFeed?"+params.Encode(), nil)
+		if auth != "" {
+			r.Header.Set("Authorization", "Bearer "+auth)
+		}
+		w := httptest.NewRecorder()
+		srv.XRPCGetFeed(w, r)
+		var data struct {
+			Feed   []saveView `json:"feed"`
+			Cursor string     `json:"cursor"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil {
+			t.Fatal(w.Body.String(), err)
+		}
+		return w.Code, data.Feed, data.Cursor
+	}
+	if code, _, _ := request(own, "", ""); code != 401 {
+		t.Fatalf("guest collection feed returned %d", code)
+	}
+	code, rows, cursor := request(own, "", token)
+	if code != 200 || len(rows) != 1 || rows[0].URI != first || cursor == "" {
+		t.Fatalf("own collection feed returned %d, %+v, %q", code, rows, cursor)
+	}
+	if code, _, _ := request(other, cursor, token); code != 400 {
+		t.Fatalf("cursor from another collection returned %d", code)
+	}
+	if code, rows, _ := request(own, cursor, token); code != 200 || len(rows) != 1 || rows[0].URI != second {
+		t.Fatalf("collection continuation returned %d, %+v", code, rows)
+	}
+	if code, rows, _ := request(other, "", token); code != 200 || len(rows) != 0 {
+		t.Fatalf("unfavourited collection returned %d, %+v", code, rows)
+	}
+	if err := s.UpsertFavourite(ctx, "at://did:plc:viewer/is.currents.graph.favourite/test", viewer, other); err != nil {
+		t.Fatal(err)
+	}
+	if code, rows, _ := request(other, "", token); code != 200 || len(rows) != 1 || rows[0].URI != second {
+		t.Fatalf("favourited collection returned %d, %+v", code, rows)
+	}
+}
+
+func TestCollectionFeedSamplesDistinctImagesAndPreservesThemOnContinuation(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const viewer = "did:plc:viewer"
+	const collectionURI = "at://did:plc:viewer/is.currents.feed.collection/own"
+	seedCollection(t, s, collectionURI, viewer, "Own", "", testBase)
+	var canonical []float32
+	eligible := make(map[string]bool)
+	for i := range 12 {
+		uri, id, embedding := seedFeedImage(t, s, i, testBase)
+		if i == 0 {
+			canonical = embedding
+		}
+		if i < 5 {
+			if _, err := s.pool.Exec(ctx, "UPDATE save SET collection_uri = $1 WHERE uri = $2", collectionURI, uri); err != nil {
+				t.Fatal(err)
+			}
+			if i != 0 {
+				eligible[id] = true
+			}
+		}
+	}
+	if err := s.UpdateCollectionEmbedding(ctx, collectionURI, canonical); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh := feedCursor{Mode: feedCursorModeCollection}
+	first, raw, err := s.collectionFeedPage(ctx, collectionURI, viewer, false, 3, fresh)
+	if err != nil || len(first) != 3 || raw == "" {
+		t.Fatalf("first collection feed page: rows=%d, cursor=%q, err=%v", len(first), raw, err)
+	}
+	cursor, err := decodeFeedCursor(raw)
+	if err != nil || cursor.Seed == 0 || len(cursor.Seeds) != 2 {
+		t.Fatalf("sampled collection feed cursor: %+v, %v", cursor, err)
+	}
+	for _, sample := range cursor.Seeds {
+		if !eligible[sample.VisualIdentityID] {
+			t.Fatalf("unexpected or repeated sample %q", sample.VisualIdentityID)
+		}
+		delete(eligible, sample.VisualIdentityID)
+	}
+	continued, next, err := s.collectionFeedPage(ctx, collectionURI, viewer, false, 3, cursor)
+	if err != nil || len(continued) == 0 {
+		t.Fatalf("collection feed continuation: rows=%d, err=%v", len(continued), err)
+	}
+	again, againNext, err := s.collectionFeedPage(ctx, collectionURI, viewer, false, 3, cursor)
+	if err != nil || next != againNext || !reflect.DeepEqual(continued, again) {
+		t.Fatalf("same cursor did not reproduce the same page: %v", err)
+	}
+	_, refreshed, err := s.collectionFeedPage(ctx, collectionURI, viewer, false, 3, fresh)
+	if err != nil || refreshed == "" {
+		t.Fatalf("refresh collection feed: cursor=%q, err=%v", refreshed, err)
+	}
+	refreshCursor, err := decodeFeedCursor(refreshed)
+	if err != nil || refreshCursor.Seed == cursor.Seed {
+		t.Fatalf("refresh did not get a fresh seed: %+v, %v", refreshCursor, err)
+	}
 }
 
 func TestGlobalFeedMatchesOriginalRankingAndPagination(t *testing.T) {

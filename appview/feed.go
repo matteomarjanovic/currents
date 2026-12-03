@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"math/rand"
+	"sync"
 )
 
 const feedPersonalizedPoolCount = 3
@@ -29,9 +31,10 @@ const feedVarietyWindow = 60
 type feedCursorMode string
 
 const (
-	feedCursorModeGlobal   feedCursorMode = "global"
-	feedCursorModePositive feedCursorMode = "positive"
-	feedCursorModeNegative feedCursorMode = "negative"
+	feedCursorModeGlobal     feedCursorMode = "global"
+	feedCursorModePositive   feedCursorMode = "positive"
+	feedCursorModeNegative   feedCursorMode = "negative"
+	feedCursorModeCollection feedCursorMode = "collection"
 )
 
 type feedCursor struct {
@@ -42,11 +45,9 @@ type feedCursor struct {
 	Seeds        []feedCursorSeed       `json:"s,omitempty"`
 	GlobalOffset int                    `json:"g,omitempty"`
 	SnapshotID   int64                  `json:"f,omitempty"`
-	// Seed drives per-request variety in the personalized/serendipity feeds
-	// (collection sampling + per-pool start offsets + pool interleaving). Minted
-	// on the first page and carried across pages so pagination stays stable within
-	// a scroll session while a fresh load (new seed) reshuffles. Unused (0) for the
-	// global feed, which carries its own shared ranking version.
+	// Seed controls source sampling, pool start offsets and interleaving in
+	// Personal, New worlds and collection feeds. It is minted on the first page
+	// and reused on continuation. General uses its shared ranking version instead.
 	Seed int64 `json:"r,omitempty"`
 }
 
@@ -83,7 +84,7 @@ func requestedFeedCursorMode(alpha float64) feedCursorMode {
 
 func (m feedCursorMode) valid() bool {
 	switch m {
-	case feedCursorModeGlobal, feedCursorModePositive, feedCursorModeNegative:
+	case feedCursorModeGlobal, feedCursorModePositive, feedCursorModeNegative, feedCursorModeCollection:
 		return true
 	default:
 		return false
@@ -126,6 +127,10 @@ func (c feedCursor) validate() error {
 	case feedCursorModeNegative:
 		if !c.Initialized || len(c.Collections) > 0 {
 			return fmt.Errorf("invalid negative cursor")
+		}
+	case feedCursorModeCollection:
+		if len(c.Collections) != 1 || len(c.Seeds) > 2 || c.SnapshotID != 0 || c.GlobalOffset != 0 {
+			return fmt.Errorf("invalid collection feed cursor")
 		}
 	}
 
@@ -188,6 +193,94 @@ func encodeFeedCursor(cursor feedCursor) (string, error) {
 
 func feedPoolFetchLimit(limit int) int {
 	return max(limit*3, limit+25)
+}
+
+func (m *PgStore) collectionFeedPage(ctx context.Context, uri, viewer string, excludeSaved bool, limit int, cursor feedCursor) ([]SaveRow, string, error) {
+	canonical, err := m.GetCollectionFeedEmbedding(ctx, uri, viewer)
+	if err != nil || len(canonical) == 0 {
+		return nil, "", err
+	}
+
+	type source struct {
+		pool      feedCandidatePool
+		embedding []float32
+		err       error
+	}
+	sources := []source{{pool: feedCandidatePool{Key: uri, Weight: 3}, embedding: canonical}}
+	fresh := len(cursor.Collections) == 0
+	if fresh {
+		cursor.Seed = newFeedSeed()
+	} else {
+		sources[0].pool.Offset = cursor.Collections[0].Offset
+	}
+	if fresh || len(cursor.Seeds) > 0 {
+		var ids []string
+		offsets := make(map[string]int, len(cursor.Seeds))
+		for _, sample := range cursor.Seeds {
+			ids = append(ids, sample.VisualIdentityID)
+			offsets[sample.VisualIdentityID] = sample.Offset
+		}
+		samples, err := m.GetCollectionFeedSamples(ctx, uri, canonical, cursor.Seed, ids)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, sample := range samples {
+			sources = append(sources, source{
+				pool:      feedCandidatePool{Key: sample.ID, Weight: 1, Offset: offsets[sample.ID]},
+				embedding: sample.Embedding,
+			})
+		}
+	}
+
+	fetchLimit := feedPoolFetchLimit(limit)
+	var loads sync.WaitGroup
+	for i := range sources {
+		s := &sources[i]
+		loads.Go(func() {
+			readLimit := fetchLimit + 1
+			if fresh {
+				readLimit += feedVarietyWindow
+			}
+			rows, err := m.SearchSavesByEmbedding(ctx, s.embedding, viewer, excludeSaved, readLimit, s.pool.Offset)
+			if err != nil {
+				s.err = err
+				return
+			}
+			if fresh {
+				// Leave room for a full first page even in a small corpus.
+				window := min(feedVarietyWindow, max(0, len(rows)-limit))
+				s.pool.Offset = seededStartOffset(cursor.Seed, s.pool.Key, window)
+				rows = rows[s.pool.Offset:]
+			}
+			s.pool.More = len(rows) > fetchLimit
+			s.pool.Items = rows[:min(fetchLimit, len(rows))]
+		})
+	}
+	loads.Wait()
+
+	pools := make([]*feedCandidatePool, 0, len(sources))
+	for i := range sources {
+		if sources[i].err != nil {
+			return nil, "", sources[i].err
+		}
+		pools = append(pools, &sources[i].pool)
+	}
+	rows := buildFeedPage(rand.New(rand.NewSource(cursor.Seed^feedMixSeedSalt)), pools, limit)
+
+	cursor.Collections = []feedCursorCollection{{URI: uri, Offset: pools[0].nextOffset()}}
+	cursor.Seeds = nil
+	hasMore := pools[0].hasMoreAfterPage()
+	for _, pool := range pools[1:] {
+		if pool.hasMoreAfterPage() {
+			hasMore = true
+			cursor.Seeds = append(cursor.Seeds, feedCursorSeed{VisualIdentityID: pool.Key, Offset: pool.nextOffset()})
+		}
+	}
+	if !hasMore {
+		return rows, "", nil
+	}
+	next, err := encodeFeedCursor(cursor)
+	return rows, next, err
 }
 
 // feedMixSeedSalt derives the pool-interleaving RNG seed from the cursor seed so

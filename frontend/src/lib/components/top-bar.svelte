@@ -3,15 +3,13 @@
 	import { toast } from 'svelte-sonner';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { devicePixelRatio } from 'svelte/reactivity/window';
+	import { devicePixelRatio, scrollY } from 'svelte/reactivity/window';
 	import { apiFetch, logoutUrl } from '$lib/api';
 	import { clearAuthToken } from '$lib/auth-storage';
 	import { isNative, isAndroid, isIos, isMobileWeb, isStandalonePwa } from '$lib/platform';
 	import { shouldOpenExternally, openExternal } from '$lib/external';
 	import { pwaInstall, promptInstall } from '$lib/stores/pwa-install.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import * as InputGroup from '$lib/components/ui/input-group';
-	import * as Select from '$lib/components/ui/select';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { setMode, resetMode, userPrefersMode } from 'mode-watcher';
@@ -23,9 +21,7 @@
 	import Sun from '@lucide/svelte/icons/sun';
 	import Moon from '@lucide/svelte/icons/moon';
 	import Monitor from '@lucide/svelte/icons/monitor';
-	import SearchIcon from '@lucide/svelte/icons/search';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import X from '@lucide/svelte/icons/x';
 	import Plus from '@lucide/svelte/icons/plus';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import ImagePlus from '@lucide/svelte/icons/image-plus';
@@ -36,7 +32,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import Bell from '@lucide/svelte/icons/bell';
 	import Heart from '@lucide/svelte/icons/heart';
-	import Logo from '$lib/assets/logo.svelte';
+	import CurrentsLogoPill from '$lib/components/currents-logo-pill.svelte';
 	import SearchLensIcon from '$lib/components/search-lens-icon.svelte';
 	import ThemeToggle from '$lib/components/theme-toggle.svelte';
 	import { Badge } from '$lib/components/ui/badge/index.js';
@@ -45,7 +41,7 @@
 	import InstallAppDialog from '$lib/components/install-app-dialog.svelte';
 	import NotificationsDialog from '$lib/components/notifications-dialog.svelte';
 	import ModeSwitcher from '$lib/components/mode-switcher.svelte';
-	import PersonalizationButton from '$lib/components/personalization-button-v3.svelte';
+	import ExploreFeedNav from '$lib/components/explore-feed-nav.svelte';
 	import SearchCommand from '$lib/components/search-command.svelte';
 	import { addCollection } from '$lib/stores/collections.svelte';
 	import { notifications, refreshNotifications } from '$lib/stores/notifications.svelte';
@@ -70,7 +66,8 @@
 		user,
 		landing = false,
 		fadeContent = false,
-		showLogo = false,
+		site,
+		authPending = false,
 		actionsOnly = false,
 		mobileOnly = false,
 		scrollbarInset = 0
@@ -78,7 +75,8 @@
 		user: { did: string; handle: string; displayName?: string; avatar?: string } | null;
 		landing?: boolean;
 		fadeContent?: boolean;
-		showLogo?: boolean;
+		site?: boolean;
+		authPending?: boolean;
 		actionsOnly?: boolean;
 		mobileOnly?: boolean;
 		scrollbarInset?: number;
@@ -90,22 +88,16 @@
 		page.url.pathname.startsWith('/organize') ? 'organize' : 'explore'
 	);
 
-	const SEARCH_TYPES = [
-		{ value: 'saves', label: 'Images' },
-		{ value: 'collections', label: 'Collections' },
-		{ value: 'users', label: 'Users' }
-	] as const;
-	type SearchType = (typeof SEARCH_TYPES)[number]['value'];
-
-	let query = $state('');
-	let searchType = $state<SearchType>('saves');
-	let searchLabel = $derived(SEARCH_TYPES.find((t) => t.value === searchType)?.label ?? 'Images');
-	let searchOpen = $state(false);
 	let searchCommandOpen = $state(false);
 	let createCollectionOpen = $state(false);
 	let browserExtensionDialogOpen = $state(false);
 	let installAppDialogOpen = $state(false);
 	let notificationsOpen = $state(false);
+	let moderationConsent = $derived(page.url.searchParams.get('bluesky-moderation') ?? undefined);
+
+	$effect(() => {
+		if (user && moderationConsent) notificationsOpen = true;
+	});
 	// Which cluster menu is open, if any. Opening one closes the rest: a touch tap
 	// on a second trigger never reaches bits-ui's interact-outside handler, so
 	// without this the first menu stays open behind the second one on phones
@@ -119,7 +111,13 @@
 	}
 	// The mobile bottom bar; its menus anchor to it (centered) instead of to their buttons.
 	let bottomBarEl = $state<HTMLElement | undefined>();
-	let showFlowField = $derived(page.route.id === '/(with-navbar)/explore/[level]');
+	let isExploreFeed = $derived(page.route.id === '/(with-navbar)/explore/[level]');
+	const guestExplore = $derived(
+		!actionsOnly &&
+			!isNative() &&
+			!user &&
+			(isExploreFeed || page.route.id === '/(with-navbar)/explore')
+	);
 
 	// Only items the user hasn't acted on yet count toward the unread indicator —
 	// disputes are waiting on a moderator, not on the author.
@@ -196,6 +194,7 @@
 	}
 
 	const native = isNative();
+	const desktopWordmark = $derived(site || (!user && !native));
 	// On mobile web, offer "Install app" (PWA) instead of the browser-extension item, which is
 	// desktop-only. Hide both inside the native shell and once running as an installed PWA.
 	const mobileWeb = !native && isMobileWeb();
@@ -276,77 +275,12 @@
 		else goto(resolve('support-us'));
 	}
 
-	$effect(() => {
-		if (page.url.pathname.startsWith('/explore') || page.url.pathname === '/') query = '';
-		else if (page.params.query) query = page.params.query;
-		const t = page.params.type;
-		if (t === 'collections' || t === 'users' || t === 'saves') searchType = t;
-	});
-
-	function onsubmit(e: Event) {
-		e.preventDefault();
-		const trimmed = query.trim();
-		if (!trimmed) return;
-		goto(
-			resolve('/(with-navbar)/search/[type]/[query]', {
-				type: searchType,
-				query: encodeURIComponent(trimmed)
-			})
-		);
-	}
-
 	// Shared shell for the floating button clusters (add display per instance).
 	const glassGroup =
 		'pointer-events-auto shrink-0 items-center gap-0.5 rounded-full border bg-primary-foreground/80 bg-clip-padding p-1 backdrop-blur-sm';
+	const floatingTheme =
+		'pointer-events-auto hidden size-10 shrink-0 rounded-full border-border bg-primary-foreground/80 text-foreground shadow-md shadow-black/15 backdrop-blur-sm hover:bg-primary-foreground aria-expanded:bg-primary-foreground md:inline-flex';
 </script>
-
-{#snippet searchBar(autofocus: boolean, compact: boolean)}
-	<InputGroup.Root
-		class="{landing
-			? 'bg-accent/50 backdrop-blur-sm'
-			: 'bg-primary-foreground/80 shadow-sm backdrop-blur-sm'} {compact
-			? 'h-9'
-			: 'h-11'} w-full rounded-full"
-	>
-		<InputGroup.Addon align="inline-start">
-			<InputGroup.Button
-				size="icon-sm"
-				aria-label="Search"
-				disabled
-				class="rounded-full text-muted-foreground"
-			>
-				<SearchIcon class="size-4" />
-			</InputGroup.Button>
-		</InputGroup.Addon>
-
-		<InputGroup.Input
-			type="search"
-			placeholder="Search..."
-			bind:value={query}
-			{autofocus}
-			autocorrect="off"
-			autocapitalize="off"
-			autocomplete="off"
-			spellcheck={false}
-			class={landing ? 'placeholder:text-white/70' : ''}
-		/>
-
-		<InputGroup.Addon align="inline-end">
-			<Select.Root type="single" bind:value={searchType}>
-				<Select.Trigger
-					class="h-8 gap-1 rounded-full border-0 bg-transparent px-2.5 text-muted-foreground shadow-none hover:bg-accent focus-visible:ring-0"
-				>
-					{searchLabel}
-				</Select.Trigger>
-				<Select.Content align="end" class="rounded-2xl">
-					{#each SEARCH_TYPES as t (t.value)}
-						<Select.Item value={t.value} label={t.label}>{t.label}</Select.Item>
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</InputGroup.Addon>
-	</InputGroup.Root>
-{/snippet}
 
 {#snippet searchQuery()}
 	{#if activeSearch?.text}
@@ -389,10 +323,25 @@
 	</Button>
 {/snippet}
 
-{#snippet loginButton(size: 'default' | 'lg')}
-	<a href={resolve('login')} class="pointer-events-auto shrink-0">
-		<Button variant="default" {size} class="rounded-full px-5">Log in</Button>
-	</a>
+{#snippet loginButton(size: 'default' | 'lg', extraClass = '')}
+	<Button
+		href={resolve('login')}
+		{size}
+		class="pointer-events-auto shrink-0 rounded-full px-5 {extraClass}"
+	>
+		Log in
+	</Button>
+{/snippet}
+
+{#snippet guestActions(showTheme: boolean, labelled = false)}
+	<div class="pointer-events-auto flex h-12 shrink-0 items-center gap-2 max-[360px]:gap-1 sm:h-13">
+		{#if showTheme}<ThemeToggle class={floatingTheme} />{/if}
+		{@render searchButton('glass', 'size-10', labelled)}
+		{@render loginButton(
+			'lg',
+			`border-border shadow-md shadow-black/15 max-[360px]:px-3 ${authPending ? 'invisible' : ''}`
+		)}
+	</div>
 {/snippet}
 
 {#snippet burgerIcon(open: boolean, mobile = false)}
@@ -653,149 +602,93 @@
 		<div class="flex-1"></div>
 		{#if user}{@render desktopActions()}{/if}
 	</header>
+{:else if landing}
+	<header
+		class="explore-top-bar landing-top-bar pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 md:px-6"
+	>
+		<CurrentsLogoPill label="Currents home" />
+		{@render guestActions(false)}
+	</header>
 {:else if !actionsOnly}
 	<header
-		class="{landing ? 'fixed' : 'sticky'} {fadeContent
-			? 'explore-top-bar'
-			: ''} pointer-events-none top-0 z-10 flex min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent px-2 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 md:px-4"
+		data-scrolled={fadeContent && (scrollY.current ?? 0) > 10 ? '' : undefined}
+		data-guest-explore={guestExplore ? '' : undefined}
+		class={[
+			'sticky top-0 z-10 min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
+			isExploreFeed ? 'pointer-events-auto' : 'pointer-events-none',
+			fadeContent && 'explore-top-bar',
+			'flex max-[360px]:gap-1',
+			isExploreFeed && 'max-md:flex-wrap max-md:gap-y-0',
+			site || guestExplore ? 'px-3' : 'px-2',
+			desktopWordmark ? 'md:px-6' : 'md:px-4'
+		]}
 	>
-		{#if !searchOpen}
-			{#if landing}
-				<a
-					in:fade={{ duration: 250, easing: cubicOut }}
-					href={resolve('')}
-					class="pointer-events-auto h-5 shrink-0 text-lg font-semibold text-foreground"><Logo /></a
-				>
-			{:else}
-				{#if showLogo}
-					<a
-						in:fade={{ duration: 250, easing: cubicOut }}
-						href={resolve('')}
-						aria-label="Go to home"
-						class="pointer-events-auto hidden h-5 shrink-0 text-lg font-semibold text-foreground md:block"
-						><Logo /></a
-					>
-				{:else}
-					<div
-						in:fade={{ duration: 250, easing: cubicOut }}
-						class="pointer-events-auto hidden shrink-0 items-center gap-2 md:flex"
-					>
-						<div class="h-[46px] {user ? 'w-56' : 'w-[46px]'} shrink-0" aria-hidden="true"></div>
-					</div>
-				{/if}
-				<!-- Mobile: the logo floats centered on its own (same box and position as the
-			     save-detail home button, so it doesn't jump between views); the buttons
-			     live in the bottom cluster instead. -->
-				<a
-					in:fade={{ duration: 250, easing: cubicOut }}
-					href={resolve('')}
-					aria-label="Go to home"
-					class="pointer-events-auto fixed left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-transparent bg-primary-foreground/80 bg-clip-padding px-4 py-2.5 text-foreground shadow-sm backdrop-blur-sm md:hidden"
-					style="top: calc(env(safe-area-inset-top) + 2rem)"
-				>
-					<span class="block h-5"><Logo /></span>
-				</a>
-				{#if showBack}
-					<!-- The positioning translate lives on a wrapper: on the button itself the
-				     pressed-state translate-y-px would override it and jump the button down. -->
-					<div
-						class="pointer-events-auto fixed left-2 -translate-y-1/2 md:hidden"
-						style="top: calc(env(safe-area-inset-top) + 2rem)"
-					>
-						<Button
-							variant="glass"
-							size="icon-lg"
-							class="size-11 rounded-full"
-							onclick={goBack}
-							aria-label="Go back"
-						>
-							<ArrowLeft class="size-5" />
-						</Button>
-					</div>
-				{/if}
-			{/if}
-		{/if}
-
-		{#if landing}
-			<!-- The landing hero keeps the prominent search bar; everywhere else search
-		     lives behind an icon button that opens the search command. -->
-			<div
-				class="pointer-events-auto absolute inset-y-0 left-1/2 hidden w-full -translate-x-1/2 items-center justify-center md:flex md:max-w-sm lg:max-w-md"
-			>
-				<form {onsubmit} class="w-full md:max-w-xs lg:max-w-sm">
-					{@render searchBar(false, false)}
-				</form>
+		{#if desktopWordmark}
+			<div class={site ? 'shrink-0' : 'hidden shrink-0 md:block'}>
+				<CurrentsLogoPill
+					destination={site && user ? 'explore' : ''}
+					label={site && user ? 'Go to Explore' : 'Go to home'}
+				/>
+			</div>
+		{:else}
+			<div class="hidden shrink-0 md:block">
+				<div class="h-[46px] {user ? 'w-56' : 'w-[46px]'}" aria-hidden="true"></div>
 			</div>
 		{/if}
-
-		{#if !searchOpen}
-			<div class="flex-1"></div>
-
-			{#if user}
-				<!-- Desktop top-right cluster: search, add, burger, profile. On mobile these
-			     live in the bottom cluster instead. -->
-				{@render desktopActions()}
-			{:else if landing}
-				<!-- The hero already has a search bar on desktop; on mobile the icon expands
-			     it inline rather than opening the command dialog. -->
-				<Button
-					variant="ghost"
-					size="icon"
-					class="pointer-events-auto shrink-0 rounded-full md:hidden"
-					type="button"
-					aria-label="Search"
-					onclick={() => (searchOpen = true)}
-				>
-					<SearchIcon class="size-4" />
-				</Button>
-				{@render loginButton('lg')}
-			{:else}
-				<!-- Desktop top-right cluster for logged-out viewers. On mobile these live in
-			     the bottom cluster instead, mirroring the logged-in bar. -->
-				<div class="hidden shrink-0 items-center gap-2 md:flex">
-					{@render searchButton('glass', 'pointer-events-auto shrink-0', true)}
-					<ThemeToggle
-						class="pointer-events-auto h-9 shrink-0 rounded-full bg-primary-foreground/80 text-foreground shadow-sm backdrop-blur-sm hover:bg-primary-foreground aria-expanded:bg-primary-foreground"
-					/>
-					{@render loginButton('lg')}
-				</div>
-			{/if}
-		{/if}
-
-		{#if searchOpen}
-			<!-- Flow content (not absolute) so the header grows to fit the input and inherits the
-		     header's safe-area top padding + bottom padding, instead of overflowing its box. -->
+		{#if showBack && !site}
+			<!-- The positioning translate lives on a wrapper: on the button itself the
+			     pressed-state translate-y-px would override it and jump the button down. -->
 			<div
-				transition:fade={{ duration: 250, easing: cubicOut }}
-				class="pointer-events-auto flex flex-1 items-center gap-2 md:hidden"
+				class="pointer-events-auto fixed left-2 -translate-y-1/2 md:hidden"
+				style="top: calc(env(safe-area-inset-top) + 2rem)"
 			>
-				<form {onsubmit} class="flex-1">
-					{@render searchBar(true, true)}
-				</form>
 				<Button
 					variant="glass"
-					size="icon"
-					class="shrink-0 rounded-full"
-					onclick={() => (searchOpen = false)}
+					size="icon-lg"
+					class="size-11 rounded-full"
+					onclick={goBack}
+					aria-label="Go back"
 				>
-					<X class="size-4" />
+					<ArrowLeft class="size-5" />
 				</Button>
 			</div>
+		{/if}
+		<div class={['flex-1', isExploreFeed && user && 'max-md:hidden']}></div>
+		{#if user}
+			{@render desktopActions()}
+			{#if site}
+				<div class={`${glassGroup} flex shadow-md shadow-black/15 md:hidden`}>
+					{@render searchButton('ghost', '', false)}
+					{@render avatarMenu('avatar-site', 'bottom', 'end')}
+				</div>
+			{/if}
+		{:else if site || guestExplore}
+			{@render guestActions(true)}
+		{:else if desktopWordmark}
+			<div class="hidden shrink-0 md:block">
+				{@render guestActions(true, true)}
+			</div>
+		{:else}
+			<div class="hidden shrink-0 items-center gap-2 md:flex">
+				{@render searchButton('glass', 'pointer-events-auto size-10 shrink-0', true)}
+				<ThemeToggle class={floatingTheme} />
+				{@render loginButton('lg')}
+			</div>
+		{/if}
+		{#if isExploreFeed}
+			<ExploreFeedNav />
 		{/if}
 	</header>
 {/if}
 
-<!-- Mobile bottom-center cluster. Logged in: profile, menu, add, mode switch, search;
-     logged out: log in, theme, search. Scale the compact controls up slightly so
-     the bar and its icons are easier to hit without changing its composition. -->
-{#if !landing && !mobileBottomBarState.hidden}
+{#if !landing && !site && !mobileBottomBarState.hidden && !guestExplore}
 	{#if activeSearch}
 		<!-- The bottom cluster has no room beside the lens, so the active query rides
 		     just above it (44px cluster + 0.5rem gap over the cluster's own offset). -->
 		<button
 			type="button"
 			onclick={() => (searchCommandOpen = true)}
-			class="fixed left-1/2 z-10 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-baseline gap-1.5 rounded-full border border-transparent bg-primary-foreground/80 bg-clip-padding px-3 py-1.5 text-sm text-foreground shadow-sm backdrop-blur-sm md:hidden"
+			class="fixed left-1/2 z-10 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-baseline gap-1.5 rounded-full border border-border bg-primary-foreground/80 bg-clip-padding px-3 py-1.5 text-sm text-foreground shadow-md shadow-black/15 backdrop-blur-sm md:hidden"
 			style="bottom: calc(env(safe-area-inset-bottom) + 4.25rem)"
 		>
 			{@render searchQuery()}
@@ -812,17 +705,7 @@
 				? '[&_[data-slot=avatar]]:size-10 [&_button]:size-11 [&_svg]:size-[1.375rem]'
 				: ''}"
 		>
-			{#if !user}
-				{@render loginButton('default')}
-				<!-- Bare like the logged-in cluster's ghost buttons: the trigger's own
-			     bg-input/50 would read as a pressed state inside the glass pill. The
-			     asymmetric padding is optical, not arithmetic: the chevron already
-			     carries trailing space of its own, while the solid Log in pill needs
-			     room to breathe — that lands both gaps at ~18px of visible space. -->
-				<ThemeToggle
-					class="h-9 gap-1 rounded-full bg-transparent pr-1 pl-4 text-foreground hover:bg-muted aria-expanded:bg-muted dark:hover:bg-muted/50"
-				/>
-			{:else}
+			{#if user}
 				{@render avatarMenu('avatar-mobile', 'top', 'center', bottomBarEl)}
 				<DropdownMenu.Root
 					bind:open={() => openMenu === 'burger-mobile', (v) => toggleMenu('burger-mobile', v)}
@@ -857,26 +740,17 @@
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 				{@render plusMenu('plus-mobile', 'top', 'center', bottomBarEl)}
-				{#if user}
-					<ModeSwitcher
-						mode={routeMode}
-						variant="icon"
-						side="top"
-						anchor={bottomBarEl}
-						bind:open={() => openMenu === 'mode-mobile', (v) => toggleMenu('mode-mobile', v)}
-					/>
-				{/if}
+				<ModeSwitcher
+					mode={routeMode}
+					variant="icon"
+					side="top"
+					anchor={bottomBarEl}
+					bind:open={() => openMenu === 'mode-mobile', (v) => toggleMenu('mode-mobile', v)}
+				/>
+			{:else}
+				{@render loginButton('default')}
 			{/if}
 			{@render searchButton('ghost', '', false)}
-			<div
-				inert={!showFlowField}
-				aria-hidden={!showFlowField}
-				class="flex h-11 shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,transform] duration-200 ease-out {showFlowField
-					? 'w-11 scale-100 opacity-100'
-					: 'pointer-events-none w-0 scale-75 opacity-0'}"
-			>
-				<PersonalizationButton mobileBar />
-			</div>
 		</div>
 	</div>
 {/if}
@@ -898,7 +772,7 @@
 	<CollectionCreateDialog bind:open={createCollectionOpen} onCreated={handleCollectionCreated} />
 	<BrowserExtensionDialog bind:open={browserExtensionDialogOpen} />
 	<InstallAppDialog bind:open={installAppDialogOpen} />
-	<NotificationsDialog bind:open={notificationsOpen} />
+	<NotificationsDialog bind:open={notificationsOpen} consentOutcome={moderationConsent} />
 {/if}
 
 <style>

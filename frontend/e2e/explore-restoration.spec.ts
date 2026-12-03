@@ -65,6 +65,8 @@ async function mockApi(page: Page, { expire = false, delaySecondPage = false } =
 		if (path.includes('features/seen')) return json({ seen: ['organize-mode'] });
 		if (path === '/api/feed/preferences')
 			return json({ excludedCollections: [], defaultFeed: 'personal' });
+		if (path === '/api/supporter/stats')
+			return json({ totalUsers: 1, supporters: 0, byProduct: {} });
 		return json({ saves: [], collections: [] });
 	});
 	return { calls, releaseSecondPage };
@@ -98,8 +100,10 @@ async function expectPosition(page: Page, saved: Awaited<ReturnType<typeof posit
 }
 
 async function switchLevel(page: Page, name: string) {
-	await page.getByRole('button', { name: 'Adjust personalization' }).click();
-	await page.getByRole('menuitemradio', { name, exact: true }).click();
+	await page
+		.getByRole('navigation', { name: 'Explore feeds' })
+		.getByRole('link', { name, exact: true })
+		.click();
 }
 
 async function recordPageHandoffs(page: Page, outgoingSelector: string) {
@@ -115,6 +119,7 @@ async function recordPageHandoffs(page: Page, outgoingSelector: string) {
 				newOpacity: string;
 				switcherOldDisplay: string;
 				switcherNewOpacity: string;
+				switcherName: string;
 				scrollbarColor: string;
 			};
 			finished?: { path: string; y: number };
@@ -144,6 +149,8 @@ async function recordPageHandoffs(page: Page, outgoingSelector: string) {
 							document.documentElement,
 							'::view-transition-new(mode-switcher)'
 						).opacity,
+						switcherName: getComputedStyle(document.querySelector('[data-mode-tabs]')!)
+							.viewTransitionName,
 						scrollbarColor: getComputedStyle(document.documentElement).scrollbarColor
 					};
 					record();
@@ -162,7 +169,13 @@ async function recordPageHandoffs(page: Page, outgoingSelector: string) {
 	}, outgoingSelector);
 }
 
-async function expectPageHandoff(page: Page, from: string, path: string, y: number) {
+async function expectPageHandoff(
+	page: Page,
+	from: string,
+	path: string,
+	y: number,
+	switcherName = 'mode-switcher'
+) {
 	await expect
 		.poll(() => page.locator('html').getAttribute('data-test-page-handoffs'))
 		.toContain('finished');
@@ -178,6 +191,7 @@ async function expectPageHandoff(page: Page, from: string, path: string, y: numb
 				newOpacity: '0',
 				switcherOldDisplay: 'none',
 				switcherNewOpacity: '1',
+				switcherName,
 				scrollbarColor: 'rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)'
 			},
 			finished: { path, y }
@@ -335,7 +349,7 @@ test.describe('desktop Explore restoration', () => {
 		page
 	}) => {
 		const { calls } = await mockApi(page);
-		await page.goto('/explore/new-worlds');
+		await page.goto('/explore/personal');
 		const saved = await position(page, 2100);
 		await expect.poll(() => calls.length).toBe(2);
 		await expect(page.locator('[data-save-uri]')).toHaveCount(70);
@@ -343,13 +357,13 @@ test.describe('desktop Explore restoration', () => {
 		await expect(page).toHaveURL('/organize');
 		await recordPageHandoffs(page, '[data-slot="sidebar-wrapper"]');
 		await page.getByRole('tab', { name: 'Explore', exact: true }).click();
-		await expect(page).toHaveURL('/explore/new-worlds');
+		await expect(page).toHaveURL('/explore/personal');
 		await expectPosition(page, saved);
-		await expectPageHandoff(page, '/organize', '/explore/new-worlds', saved.y);
+		await expectPageHandoff(page, '/organize', '/explore/personal', saved.y);
 		await expect(page.locator('[data-save-uri]')).toHaveCount(70);
 		expect(calls).toEqual([
-			{ level: '-1', cursor: null },
-			{ level: '-1', cursor: '-1:1:next' }
+			{ level: '1', cursor: null },
+			{ level: '1', cursor: '1:1:next' }
 		]);
 	});
 
@@ -367,6 +381,29 @@ test.describe('desktop Explore restoration', () => {
 		await expect(page).toHaveURL('/explore/general');
 		await expectPosition(page, saved);
 		await expectPageHandoff(page, `/profile/${me.handle}`, '/explore/general', saved.y);
+		expect(calls).toEqual([{ level: '0', cursor: null }]);
+	});
+
+	test('the supporter wordmark hands off to the mode tabs after the cached feed is restored', async ({
+		page
+	}) => {
+		const { calls } = await mockApi(page);
+		await page.goto('/explore/general');
+		const saved = await position(page);
+		await page.getByRole('button', { name: 'Profile menu' }).click();
+		await page.getByRole('menuitem', { name: /Become a supporter/ }).click();
+		await expect(page).toHaveURL('/support-us');
+		await expect(page.locator('[data-mode-tabs]').first()).toHaveCSS('visibility', 'hidden');
+
+		await recordPageHandoffs(page, 'header a[aria-label="Go to Explore"]');
+		await page.getByRole('link', { name: 'Go to Explore' }).click();
+		await expect(page).toHaveURL('/explore/general');
+		await expectPosition(page, saved);
+		await expectPageHandoff(page, '/support-us', '/explore/general', saved.y, 'none');
+		await expect(page.getByRole('tablist', { name: 'Currents mode' })).toHaveCSS(
+			'visibility',
+			'visible'
+		);
 		expect(calls).toEqual([{ level: '0', cursor: null }]);
 	});
 

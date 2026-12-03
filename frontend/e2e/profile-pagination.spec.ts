@@ -86,3 +86,32 @@ test('profile collections and All images load incrementally', async ({ page }) =
 	expect(allRequests[0].searchParams.get('actor')).toBe(profile.handle);
 	expect(allRequests[0].searchParams.get('limit')).toBe('50');
 });
+
+test('switching profile tabs keeps the scroll position while a short tab loads', async ({
+	page
+}) => {
+	await mockApi(page, [], []);
+	let finishRequest!: () => void;
+	const response = new Promise<void>((resolve) => (finishRequest = resolve));
+	await page.route(`${APPVIEW}/xrpc/is.currents.feed.getUnsortedSaves?**`, async (route) => {
+		await response;
+		await route.fulfill({ json: { saves: [] } });
+	});
+	await page.goto(`/profile/${profile.handle}`);
+	await expect(page.getByText('Collection 16', { exact: true })).toBeVisible();
+	const unsorted = page.getByRole('tab', { name: 'Unsorted', exact: true });
+	const tabTop = (await unsorted.boundingBox())!.y;
+	await page.evaluate((y) => scrollTo(0, y), Math.max(70, Math.round(tabTop - 140)));
+	const position = await page.evaluate(() => scrollY);
+	expect(position).toBeGreaterThan(0);
+
+	await unsorted.click();
+	await expect(unsorted).toHaveAttribute('aria-selected', 'true');
+	expect(await page.evaluate(() => scrollY)).toBe(position);
+	finishRequest();
+	await expect(page.getByText('No unsorted saves yet.')).toBeVisible();
+	expect(await page.evaluate(() => scrollY)).toBe(position);
+	await page.getByRole('tab', { name: 'Collections', exact: true }).click();
+	await expect(page.getByText('Collection 16', { exact: true })).toBeVisible();
+	expect(await page.evaluate(() => scrollY)).toBe(position);
+});

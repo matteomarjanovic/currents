@@ -23,6 +23,17 @@
 	let editOpen = $state(false);
 	let activeImport = $state(false);
 	let activeTab = $state('collections');
+	let profilePage = $state<HTMLDivElement>();
+	let profileMinHeight = $state(0);
+
+	function switchTab(tab: string) {
+		if (tab === activeTab) return;
+		// Lazy or short panes can otherwise shrink the document enough to clamp scrollY.
+		if (profilePage) {
+			profileMinHeight = Math.max(0, window.innerHeight - profilePage.getBoundingClientRect().top);
+		}
+		activeTab = tab;
+	}
 
 	const isOwner = $derived(!!auth.user && !!profile && auth.user.did === profile.did);
 	const notFound = $derived(!profile);
@@ -107,6 +118,7 @@
 			profile = next.profile;
 			collectionScroll.reset({ items: next.collections, cursor: next.collectionsCursor });
 			activeTab = 'collections';
+			profileMinHeight = 0;
 			unsorted.reset();
 			all.reset();
 			favourites.reset();
@@ -273,7 +285,11 @@
 	<meta name="twitter:description" content={description} />
 </svelte:head>
 
-<div class="mx-auto max-w-5xl pb-16">
+<div
+	bind:this={profilePage}
+	class="mx-auto max-w-5xl pb-16"
+	style:min-height={`${profileMinHeight}px`}
+>
 	<PullToRefresh
 		label="profile"
 		disabled={activeTab === 'collections'
@@ -313,12 +329,12 @@
 			</a>
 		{/if}
 
-		<Tabs.Root bind:value={activeTab}>
+		<Tabs.Root bind:value={() => activeTab, switchTab}>
 			<!-- Horizontal scroll so the tab strip never overflows the page on mobile.
 			     pb/-mb pair keeps room for the line-variant underline (sits ~1px below the
 			     list) which overflow-x would otherwise clip. -->
 			<div
-				class="-mb-1.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				class="-mb-1.5 [scrollbar-width:none] overflow-x-auto pb-1.5 [&::-webkit-scrollbar]:hidden"
 			>
 				<Tabs.List variant="line" class="w-fit">
 					<Tabs.Trigger value="collections">Collections</Tabs.Trigger>

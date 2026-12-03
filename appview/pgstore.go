@@ -362,7 +362,7 @@ type CollectionRow struct {
 	LastSavedAt    *time.Time // newest save in this collection or its sub-collections
 	SaveCount      int
 	SectionCount   int      // number of child collections (sections); populated by GetActorCollectionsPage
-	PreviewBlobs   []string // up to 4; each is "did,cid"
+	PreviewBlobs   []string // up to 4; each is "save URI,blob CID"
 	FavouriteCount int      // total favourites of this collection across the network
 	FavouriteURI   *string  // AT-URI of the viewer's favourite record; nil if not favourited / unauthenticated
 	Pinned         bool     // whether the viewer pinned this own collection in organize mode
@@ -399,7 +399,7 @@ func (m *PgStore) GetCollectionsPage(ctx context.Context, authorDID string, limi
 			(SELECT COUNT(*) FROM save WHERE collection_uri = c.uri
 			   OR collection_uri IN (SELECT uri FROM collection WHERE parent_uri = c.uri))::int AS save_count,
 			ARRAY(
-				SELECT s2.author_did || ',' || s2.pds_blob_cid
+				SELECT s2.uri || ',' || s2.pds_blob_cid
 				FROM save s2
 				WHERE (s2.collection_uri = c.uri
 				       OR s2.collection_uri IN (SELECT uri FROM collection WHERE parent_uri = c.uri))
@@ -512,7 +512,7 @@ func (m *PgStore) GetActorCollectionsPage(ctx context.Context, actorDID, viewerD
 			GROUP BY sc.root
 		),
 		preview AS (
-			SELECT sc.root, s.author_did || ',' || s.pds_blob_cid AS blob,
+			SELECT sc.root, s.uri || ',' || s.pds_blob_cid AS blob,
 				ROW_NUMBER() OVER (
 					PARTITION BY sc.root
 					ORDER BY (sc.curi = sc.root) DESC, s.quality_score DESC NULLS LAST, s.uri ASC
@@ -631,7 +631,7 @@ func (m *PgStore) GetFavouriteCollectionsPage(ctx context.Context, actorDID, vie
 			GROUP BY sc.root
 		),
 		preview AS (
-			SELECT sc.root, s.author_did || ',' || s.pds_blob_cid AS blob,
+			SELECT sc.root, s.uri || ',' || s.pds_blob_cid AS blob,
 				ROW_NUMBER() OVER (
 					PARTITION BY sc.root
 					ORDER BY (sc.curi = sc.root) DESC, s.quality_score DESC NULLS LAST, s.uri ASC
@@ -731,7 +731,7 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 			SELECT ch.uri, ch.parent_uri FROM collection ch WHERE ch.parent_uri IN (SELECT uri FROM page)
 		),
 		preview AS (
-			SELECT sc.root, s.author_did || ',' || s.pds_blob_cid AS blob,
+			SELECT sc.root, s.uri || ',' || s.pds_blob_cid AS blob,
 				ROW_NUMBER() OVER (
 					PARTITION BY sc.root
 					ORDER BY (sc.curi = sc.root) DESC, s.quality_score DESC NULLS LAST, s.uri ASC
@@ -820,7 +820,7 @@ func (m *PgStore) GetImageCollectionsPage(ctx context.Context, saveURI, viewerDI
 			GROUP BY sc.root
 		),
 		preview AS (
-			SELECT sc.root, s.author_did || ',' || s.pds_blob_cid AS blob,
+			SELECT sc.root, s.uri || ',' || s.pds_blob_cid AS blob,
 				ROW_NUMBER() OVER (
 					PARTITION BY sc.root
 					ORDER BY (sc.curi = sc.root) DESC, s.quality_score DESC NULLS LAST, s.uri ASC
@@ -1429,7 +1429,7 @@ func (m *PgStore) GetCollectionByURI(ctx context.Context, collectionURI, viewerD
 			c.created_at,
 			(SELECT count(*) FROM save s JOIN scope sc ON sc.curi = s.collection_uri)::int AS save_count,
 			ARRAY(
-				SELECT s2.author_did || ',' || s2.pds_blob_cid
+				SELECT s2.uri || ',' || s2.pds_blob_cid
 				FROM save s2
 				JOIN scope sc ON sc.curi = s2.collection_uri
 				WHERE s2.content_nsid = 'is.currents.content.image'
@@ -1903,6 +1903,7 @@ func (m *PgStore) GetLibrarySavesPage(ctx context.Context, authorDID, viewerDID 
 
 type UpsertSaveParams struct {
 	URI                string
+	RecordCID          string
 	AuthorDID          string
 	CollectionURI      string
 	PdsBlobCID         string
@@ -1928,10 +1929,11 @@ type UpsertSaveParams struct {
 
 func (m *PgStore) UpsertSave(ctx context.Context, p UpsertSaveParams) error {
 	_, err := m.pool.Exec(ctx, `
-		INSERT INTO save (uri, author_did, collection_uri, pds_blob_cid, content_nsid, text, origin_url, attribution_url, attribution_license, attribution_credit, resave_of_uri, resave_of_cid, created_at, visual_identity_id, quality_score, width, height, dominant_colors, alt_text, mime_type, origin_atproto_uri, origin_atproto_cid)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+		INSERT INTO save (uri, author_did, collection_uri, pds_blob_cid, content_nsid, text, origin_url, attribution_url, attribution_license, attribution_credit, resave_of_uri, resave_of_cid, created_at, visual_identity_id, quality_score, width, height, dominant_colors, alt_text, mime_type, origin_atproto_uri, origin_atproto_cid, record_cid)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		ON CONFLICT (uri) DO UPDATE
 			SET collection_uri      = EXCLUDED.collection_uri,
+			    record_cid          = EXCLUDED.record_cid,
 			    pds_blob_cid        = EXCLUDED.pds_blob_cid,
 			    content_nsid       = EXCLUDED.content_nsid,
 			    text                = EXCLUDED.text,
@@ -1950,7 +1952,7 @@ func (m *PgStore) UpsertSave(ctx context.Context, p UpsertSaveParams) error {
 			    dominant_colors     = EXCLUDED.dominant_colors,
 			    alt_text            = EXCLUDED.alt_text,
 			    mime_type           = EXCLUDED.mime_type
-	`, p.URI, p.AuthorDID, p.CollectionURI, p.PdsBlobCID, p.ContentNSID, p.Text, p.OriginURL, p.AttributionURL, p.AttributionLicense, p.AttributionCredit, p.ResaveOfURI, p.ResaveOfCID, p.CreatedAt, p.VisualIdentityID, p.QualityScore, p.Width, p.Height, []byte(p.DominantColors), p.AltText, p.MimeType, p.OriginAtprotoURI, p.OriginAtprotoCID)
+	`, p.URI, p.AuthorDID, p.CollectionURI, p.PdsBlobCID, p.ContentNSID, p.Text, p.OriginURL, p.AttributionURL, p.AttributionLicense, p.AttributionCredit, p.ResaveOfURI, p.ResaveOfCID, p.CreatedAt, p.VisualIdentityID, p.QualityScore, p.Width, p.Height, []byte(p.DominantColors), p.AltText, p.MimeType, p.OriginAtprotoURI, p.OriginAtprotoCID, nullableString(p.RecordCID))
 	return err
 }
 
@@ -3189,6 +3191,57 @@ func (m *PgStore) GetCollectionsByImportance(ctx context.Context, viewerDID stri
 		result = append(result, CollectionImportance{URI: uri, Embedding: vec.Slice(), Score: score})
 	}
 	return result, rows.Err()
+}
+
+func (m *PgStore) GetCollectionFeedEmbedding(ctx context.Context, uri, viewerDID string) ([]float32, error) {
+	var embedding pgvector.Vector
+	err := m.pool.QueryRow(ctx, `
+		SELECT c.canonical_embedding
+		FROM collection c
+		WHERE c.uri = $1 AND c.cid IS NOT NULL AND c.canonical_embedding IS NOT NULL
+		  AND (c.author_did = $2 OR EXISTS (
+		    SELECT 1 FROM favourite_collection f WHERE f.viewer_did = $2 AND f.collection_uri = c.uri
+		  ))
+	`, uri, viewerDID).Scan(&embedding)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return embedding.Slice(), err
+}
+
+// On continuation, resolve only the sampled identities that are still in the collection.
+func (m *PgStore) GetCollectionFeedSamples(ctx context.Context, uri string, canonical []float32, seed int64, ids []string) ([]VisualIdentityEmbedding, error) {
+	rows, err := m.pool.Query(ctx, `
+		WITH candidates AS (
+			SELECT DISTINCT s.visual_identity_id AS id
+			FROM save s
+			WHERE s.collection_uri = $1 AND s.visual_identity_id IS NOT NULL
+			  AND ($4::text[] IS NULL OR s.visual_identity_id::text = ANY($4))
+			  AND NOT EXISTS (
+			    SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked'
+			  )
+		)
+		SELECT vi.id, vi.embedding
+		FROM candidates c JOIN visual_identity vi ON vi.id = c.id
+		WHERE vi.embedding IS NOT NULL AND vi.embedding <> $2
+		ORDER BY hashtextextended(vi.id::text, $3), vi.id
+		LIMIT 2
+	`, uri, pgvector.NewVector(canonical), seed, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var samples []VisualIdentityEmbedding
+	for rows.Next() {
+		var sample VisualIdentityEmbedding
+		var embedding pgvector.Vector
+		if err := rows.Scan(&sample.ID, &embedding); err != nil {
+			return nil, err
+		}
+		sample.Embedding = embedding.Slice()
+		samples = append(samples, sample)
+	}
+	return samples, rows.Err()
 }
 
 func (m *PgStore) GetCollectionsByURIs(ctx context.Context, uris []string) ([]CollectionImportance, error) {

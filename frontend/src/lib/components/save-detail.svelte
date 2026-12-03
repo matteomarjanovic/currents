@@ -3,12 +3,10 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { resolve } from '$app/paths';
 	import { fade, fly } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { cubicOut } from 'svelte/easing';
 	import { apiFetch } from '$lib/api';
-	import Logo from '$lib/assets/logo.svelte';
 	import { detailNavigation } from '$lib/save-detail-navigation.svelte';
 	import ModeTabs from '$lib/components/mode-tabs.svelte';
 	import TopBar from '$lib/components/top-bar.svelte';
@@ -34,7 +32,7 @@
 	import ReportDialog from '$lib/components/report-dialog.svelte';
 	import SaveAttributionDialog from '$lib/components/save-attribution-dialog.svelte';
 	import ContentLabelDialog from '$lib/components/content-label-dialog.svelte';
-	import { shouldHide, effectiveVisibilityForVals } from '$lib/stores/moderation-prefs.svelte';
+	import { shouldHide, previewVisibility } from '$lib/stores/moderation-prefs.svelte';
 	import { openSettings } from '$lib/stores/settings.svelte';
 	import { useInfiniteScroll } from '$lib/hooks/use-infinite-scroll.svelte';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
@@ -620,7 +618,7 @@
 	// their moderation prefs (mirrors collection-card). null when none are visible.
 	function collectionPreview(c: CollectionView) {
 		for (const p of c.previews ?? []) {
-			const vis = effectiveVisibilityForVals(p.labels);
+			const vis = previewVisibility(p);
 			if (vis !== 'hide') return { url: p.url, blur: vis === 'blur' };
 		}
 		return null;
@@ -1081,7 +1079,7 @@
 			style="padding-top: calc(env(safe-area-inset-top) + 1rem)"
 		>
 			<div bind:this={topControls} class="flex items-center gap-2">
-				<Button variant="ghost" size="icon-sm" onclick={goBack} aria-label="Go back">
+				<Button variant="glass" size="icon-sm" onclick={goBack} aria-label="Go back">
 					<ArrowLeft class="size-4" />
 				</Button>
 			</div>
@@ -1180,22 +1178,11 @@
 		<div
 			aria-hidden="true"
 			data-save-detail-top-fade
+			data-scrolled={showScrolledActions ? '' : undefined}
 			class="save-detail-top-fade pointer-events-none fixed top-0 left-0 z-20 h-[calc(5.375rem+env(safe-area-inset-top))]"
 			style:right="{scrollbarInset}px"
 		></div>
 	{/if}
-
-	<!-- Mobile floating home button: full wordmark, pinned at top center. -->
-	<a
-		href={resolve('')}
-		aria-label="Go to home"
-		class="fixed left-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-transparent bg-primary-foreground/80 bg-clip-padding px-4 py-2.5 text-foreground shadow-sm backdrop-blur-sm md:hidden"
-		style="top: calc(env(safe-area-inset-top) + 2rem)"
-	>
-		<span class="block h-5">
-			<Logo />
-		</span>
-	</a>
 
 	{#if !scrollRoot}
 		<ModeTabs detail={active} />
@@ -1250,7 +1237,7 @@
 			<Button
 				variant="glass"
 				size="lg"
-				class="hidden h-11 rounded-full border-border px-5 shadow-none md:inline-flex"
+				class="hidden h-11 rounded-full px-5 md:inline-flex"
 				onclick={scrollToTop}
 				aria-label="Go to top"
 			>

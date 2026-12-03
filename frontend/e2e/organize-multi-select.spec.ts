@@ -128,6 +128,117 @@ test('header toggle enters select mode and bulk-labels the selection', async ({ 
 	await expect(page.getByText('2 selected')).toBeHidden();
 });
 
+test('dragging across images applies the starting image state once per tile', async ({ page }) => {
+	await mockApi(page, { labelBulk: [], resave: [], deleted: [] });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/organize');
+	await page.getByRole('button', { name: 'Select', exact: true }).click();
+
+	const tiles = page.locator('button[data-uri]');
+	await expect(tiles).toHaveCount(3);
+	await tiles.nth(1).click();
+	const centers = await tiles.evaluateAll((elements) =>
+		elements.map((element) => {
+			const { x, y, width, height } = element.getBoundingClientRect();
+			return { x: x + width / 2, y: y + height / 2 };
+		})
+	);
+	const [first, second, third] = centers;
+
+	await page.mouse.move(first.x, first.y);
+	await page.mouse.down();
+	// A single pointer update crosses the middle tile. Returning to the first tile
+	// also checks that the release does not toggle it back via a click.
+	await page.mouse.move(third.x, third.y);
+	await page.mouse.move(first.x, first.y);
+	await page.mouse.up();
+	await expect(page.getByText('3 selected')).toBeVisible();
+
+	await page.mouse.down();
+	await page.mouse.move(second.x, second.y);
+	await page.mouse.move(first.x, first.y);
+	await page.mouse.up();
+	await expect(page.getByText('1 selected')).toBeVisible();
+	await expect(tiles.nth(0)).toHaveAttribute('aria-pressed', 'false');
+	await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'false');
+	await expect(tiles.nth(2)).toHaveAttribute('aria-pressed', 'true');
+
+	await tiles.nth(0).click();
+	await expect(tiles.nth(0)).toHaveAttribute('aria-pressed', 'true');
+	await tiles.nth(1).focus();
+	await page.keyboard.press('Space');
+	await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a selection drag scrolls gently over and beyond both bars', async ({ page }) => {
+	await mockApi(page, { labelBulk: [], resave: [], deleted: [] });
+	await page.route(`${APPVIEW}/xrpc/is.currents.feed.getLibrarySaves?**`, (route) =>
+		route.fulfill({
+			json: {
+				saves: Array.from({ length: 60 }, (_, i) => ({
+					...librarySaves()[0],
+					uri: `at://did:plc:test/is.currents.feed.save/s${i}`
+				}))
+			}
+		})
+	);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/organize');
+	await page.getByRole('button', { name: 'Select', exact: true }).click();
+
+	const grid = page.locator('[data-organize-scroll]');
+	const first = grid.locator('button[data-uri]').first();
+	await expect(first).toBeVisible();
+	const bottomBar = page.locator('[data-bulk-action-bar]');
+	await expect(bottomBar).toBeVisible();
+	await expect.poll(() => bottomBar.evaluate((el) => el.getAnimations().length)).toBe(0);
+	const firstBox = (await first.boundingBox())!;
+	const bottom = (await bottomBar.boundingBox())!;
+	const top = (await page.locator('[data-organize-header]').boundingBox())!;
+	const beyondBottom = bottom.y + bottom.height + 2;
+	const beyondTop = top.y - 2;
+	expect(beyondBottom).toBeLessThan(800);
+	expect(beyondTop).toBeGreaterThan(0);
+	const x = firstBox.x + firstBox.width / 2;
+	const scrollTop = () => grid.evaluate((el) => el.scrollTop);
+	const selectedCount = () => grid.locator('button[data-uri][aria-pressed=true]').count();
+
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 500));
+	await page.mouse.move(x, firstBox.y + firstBox.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(x, bottom.y + 3);
+	await page.clock.runFor(130);
+	expect(await scrollTop()).toBeGreaterThan(0);
+	expect(await scrollTop()).toBeLessThan(5);
+	await page.clock.runFor(400);
+	const shallowDistance = await scrollTop();
+	expect(shallowDistance).toBeGreaterThan(0);
+	expect(shallowDistance).toBeLessThan(24);
+
+	const beforeDeep = await selectedCount();
+	await page.mouse.move(x, beyondBottom);
+	await page.clock.runFor(850);
+	const deepPosition = await scrollTop();
+	expect(deepPosition - shallowDistance).toBeGreaterThan(shallowDistance * 3);
+	expect(await selectedCount()).toBeGreaterThan(beforeDeep);
+
+	await page.mouse.move(x, top.y + top.height + 40);
+	await page.clock.runFor(400);
+	expect(await scrollTop()).toBe(deepPosition);
+	await page.mouse.move(x, beyondTop);
+	await page.clock.runFor(130);
+	expect(await scrollTop()).toBeLessThan(deepPosition);
+	await page.clock.runFor(550);
+	const afterUp = await scrollTop();
+	expect(afterUp).toBeLessThan(deepPosition);
+
+	await page.mouse.up();
+	await page.mouse.move(x, beyondBottom);
+	await page.clock.runFor(500);
+	expect(await scrollTop()).toBe(afterUp);
+});
+
 test('manual and scroll paging work when the intersection observer is silent', async ({ page }) => {
 	const calls: Calls = { labelBulk: [], resave: [], deleted: [] };
 	await page.addInitScript(() => {
@@ -393,11 +504,11 @@ test('desktop: the action bar animates in', async ({ page }) => {
 	// Svelte 5 drives `css` transitions through the Web Animations API, so record
 	// the calls rather than racing the 200ms window with a computed-style read.
 	await page.evaluate(() => {
-		const w = window as unknown as { __anims: string[] };
+		const w = window as unknown as { __anims: boolean[] };
 		w.__anims = [];
 		const orig = Element.prototype.animate;
 		Element.prototype.animate = function (this: Element, ...args: unknown[]) {
-			w.__anims.push((this as HTMLElement).className ?? '');
+			w.__anims.push(this.hasAttribute('data-bulk-action-bar'));
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			return orig.apply(this, args as any);
 		};
@@ -409,11 +520,7 @@ test('desktop: the action bar animates in', async ({ page }) => {
 	// The bar's own element animated in.
 	await expect
 		.poll(() =>
-			page.evaluate(() =>
-				(window as unknown as { __anims: string[] }).__anims.filter((c) =>
-					c.includes('backdrop-blur-sm')
-				)
-			)
+			page.evaluate(() => (window as unknown as { __anims: boolean[] }).__anims.some(Boolean))
 		)
-		.not.toHaveLength(0);
+		.toBe(true);
 });

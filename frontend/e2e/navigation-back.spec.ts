@@ -87,10 +87,11 @@ test('returning from Explore does not loop through the authenticated home redire
 	page
 }) => {
 	await mockApi(page);
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto(`/profile/${me.handle}`);
 	await expect(page.getByText('Architecture', { exact: true })).toBeVisible();
 
-	await page.getByRole('link', { name: 'Go to home' }).click();
+	await page.getByRole('link', { name: 'Currents', exact: true }).click();
 	await expect(page).toHaveURL(/\/explore\/personal$/);
 	await page.goBack();
 

@@ -6,17 +6,19 @@
 	import { useInfiniteScroll } from '$lib/hooks/use-infinite-scroll.svelte';
 	import MasonryGrid from '$lib/components/masonry-grid.svelte';
 	import PullToRefresh from '$lib/components/pull-to-refresh.svelte';
-	import PersonalizationButton from '$lib/components/personalization-button-v3.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import Compass from '@lucide/svelte/icons/compass';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Download from '@lucide/svelte/icons/download';
-	import { findFeedLevel, type FeedLevelSlug } from '$lib/feed-levels';
+	import { findFeedLevel } from '$lib/feed-levels';
 	import {
+		exploreFeedKey,
+		exploreFeedRefresh,
 		exploreFeedScope,
 		resumeExploreFeed,
 		rememberExploreFeed,
 		forgetExploreFeed,
+		type ExploreFeedKey,
 		type FeedPosition
 	} from '$lib/explore-feed';
 	import { bodyScrollY, scrollBodyTo } from '$lib/scroll-lock';
@@ -37,10 +39,14 @@
 	} from '$lib/stores/save-suggestions.svelte';
 
 	const level = $derived(findFeedLevel(page.params.level));
+	const collection = $derived(
+		page.params.level === 'collection' ? (page.url.searchParams.get('collection') ?? '') : ''
+	);
+	const feedKey = $derived(exploreFeedKey(page.params.level, collection));
 	const scope = $derived(
 		exploreFeedScope(auth.user?.did ?? '', feedPreferences.excludedCollections)
 	);
-	let activeLevel: FeedLevelSlug | undefined;
+	let activeLevel: ExploreFeedKey | undefined;
 	let activeScope = '';
 	let positionBeforeOverlay: FeedPosition | undefined;
 	let ready = $state(false);
@@ -49,7 +55,9 @@
 
 	onMount(() => {
 		startExploreSaveSession(preferences.saveSuggestionMode);
+		exploreFeedRefresh.addEventListener('refresh', refreshFeed);
 		return () => {
+			exploreFeedRefresh.removeEventListener('refresh', refreshFeed);
 			endExploreSaveSession();
 			exploreFeedRestoration.holdingOverlay = false;
 		};
@@ -64,19 +72,21 @@
 
 	// Unknown slugs and auth-only feeds for logged-out visitors fall back to general.
 	$effect(() => {
-		if (!level) {
-			goto('/explore/general', { replace: true });
-		} else if (auth.checked && !auth.user && level.value !== 0) {
-			goto('/explore/general', { replace: true });
+		if (!auth.checked) return;
+		if (page.params.level === 'new-worlds' && auth.user) {
+			void goto('/explore/personal', { replace: true });
+		} else if (!feedKey || (!auth.user && feedKey !== 'general')) {
+			void goto('/explore/general', { replace: true });
 		}
 	});
 
 	const feed = useInfiniteScroll(async (cursor) => {
 		const params = new URLSearchParams({
-			personalized: String(level?.value ?? 0),
 			limit: '50',
 			excludeSaved: 'true'
 		});
+		if (collection) params.set('collection', collection);
+		else params.set('personalized', String(level?.value ?? 0));
 		if (cursor) params.set('cursor', cursor);
 
 		const res = await apiFetch(`/xrpc/is.currents.feed.getFeed?${params}`);
@@ -128,8 +138,8 @@
 	// Restore pages before scrolling, including when SvelteKit reuses this route
 	// for a different feed. An old request cannot append to the newly active feed.
 	$effect(() => {
-		if (!auth.checked || !level || (!auth.user && level.value !== 0)) return;
-		const slug = level.slug;
+		if (!auth.checked || !feedKey || (!auth.user && feedKey !== 'general')) return;
+		const slug = feedKey;
 		const nextScope = scope;
 		untrack(() => {
 			if (activeLevel === slug && activeScope === nextScope) return;
@@ -189,10 +199,14 @@
 		return () => cancelAnimationFrame(frame);
 	});
 
-	// Personal / New worlds rank against the user's collections; a brand-new user
-	// gets nothing back. Show them how to get started instead of a blank grid.
 	const showEmpty = $derived(
-		!!level && level.value !== 0 && !feed.loading && !feed.hasMore && feed.items.length === 0
+		ready &&
+			!!feedKey &&
+			feedKey !== 'general' &&
+			!feed.error &&
+			!feed.loading &&
+			!feed.hasMore &&
+			feed.items.length === 0
 	);
 
 	let sentinel: HTMLDivElement = $state(undefined!);
@@ -218,26 +232,6 @@
 		feed.reset();
 		return feed.loadMore();
 	}
-
-	// Align the flow-field button with the grid's right border: content padding
-	// plus the root scrollbar's width. Scroll locks (menus, dialogs, the save
-	// overlay) report 0 while they temporarily hide the scrollbar, so the width
-	// only ratchets up — the button must not shift when a menu opens.
-	let scrollbarInset = $state(0);
-	function measureInset() {
-		const w = window.innerWidth - document.documentElement.clientWidth;
-		if (w > 0) scrollbarInset = w;
-	}
-	onMount(() => {
-		window.addEventListener('resize', measureInset);
-		return () => window.removeEventListener('resize', measureInset);
-	});
-	// Re-measure as feed pages land: the scrollbar may only appear once the grid
-	// outgrows the viewport.
-	$effect(() => {
-		void feed.items.length;
-		measureInset();
-	});
 
 	$effect(() => {
 		if (!sentinel) return;
@@ -283,15 +277,19 @@
 	<title>Explore · Currents</title>
 </svelte:head>
 
-{#if showEmpty}
+{#if showEmpty && collection}
+	<p class="py-16 text-center text-sm text-muted-foreground">
+		No related images yet. Try a collection with more images.
+	</p>
+{:else if showEmpty}
 	<div
 		class="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-6 px-4 text-center"
 	>
 		<div>
 			<h2 class="text-lg font-medium text-foreground">Start personalising your feed!</h2>
 			<p class="mt-2 text-sm text-muted-foreground">
-				Your Personal and New worlds feeds are built from the images you save to collections. Save a
-				few to start seeing picks tailored to your taste.
+				Your Personal feed is built from the images you save to collections. Save a few to start
+				seeing picks tailored to your taste.
 			</p>
 		</div>
 		<div class="flex flex-col items-center justify-center gap-2">
@@ -333,14 +331,3 @@
 		<div bind:this={sentinel} class="h-1"></div>
 	{/if}
 {/if}
-
-<!-- right = padding + scrollbar width, anchored to the window edge: the
-     `100% - 100vw` term cancels out viewport-width changes when a scroll lock
-     hides the scrollbar, so the button never moves; the latched --sb places it
-     on the grid's border while the scrollbar is showing. -->
-<div
-	class="fixed right-[calc(0.5rem+var(--sb)+100%-100vw)] bottom-[calc(env(safe-area-inset-bottom)-0.125rem)] z-20 hidden md:right-[calc(1rem+var(--sb)+100%-100vw)] md:bottom-[calc(env(safe-area-inset-bottom)+0.875rem)] md:flex"
-	style="--sb: {scrollbarInset}px"
->
-	<PersonalizationButton />
-</div>

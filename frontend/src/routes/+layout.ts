@@ -8,15 +8,21 @@ export const ssr = !import.meta.env.VITE_CAPACITOR;
 export const prerender = false;
 export const trailingSlash = 'ignore';
 
-export const load: LayoutLoad = async ({ fetch }) => {
-	// Browser auth is refreshed by the application layouts after mount. This server pass lets the
-	// final same-origin deployment render a known viewer immediately without making Capacitor
-	// depend on a server-only load or calling production APIs while prerendering marketing pages.
-	if (browser || building) return { viewer: null };
+export const load: LayoutLoad = async ({ fetch, route, untrack }) => {
+	// Replay the app shell's SSR viewer during hydration. Other layouts keep
+	// their existing browser session checks, including on prerendered pages.
+	if (
+		building ||
+		import.meta.env.VITE_CAPACITOR ||
+		(browser && !untrack(() => route.id?.startsWith('/(with-navbar)')))
+	) {
+		return { viewer: null };
+	}
 
 	try {
 		const res = await apiFetch('/api/me', {}, fetch);
-		if (res.ok) return { viewer: await res.json() };
+		const viewer = await res.json();
+		if (res.ok) return { viewer };
 	} catch {
 		// Public pages still render when appview is unavailable.
 	}

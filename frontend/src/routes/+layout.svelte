@@ -7,8 +7,12 @@
 	import { initApp } from '$lib/app-init';
 	import { isIos, isNative } from '$lib/platform';
 	import { auth } from '$lib/stores/auth.svelte';
-	import { findFeedLevel } from '$lib/feed-levels';
-	import { exploreFeedScope, lastExploreFeed, peekExploreFeed } from '$lib/explore-feed';
+	import {
+		exploreFeedKey,
+		exploreFeedScope,
+		lastExploreFeed,
+		peekExploreFeed
+	} from '$lib/explore-feed';
 	import { feedPreferences } from '$lib/stores/feed-preferences.svelte';
 	import {
 		waitForExploreFeedReturn,
@@ -54,12 +58,17 @@
 		}
 		if ((!entry && !destination) || !document.startViewTransition) return;
 		const scope = exploreFeedScope(auth.user?.did ?? '', feedPreferences.excludedCollections);
-		const level = entry ? lastExploreFeed(scope) : findFeedLevel(to?.params?.level)?.slug;
+		const level = entry
+			? lastExploreFeed(scope)
+			: exploreFeedKey(to?.params?.level, to?.url.searchParams.get('collection') ?? null);
 		// A same-level route update reuses the live grid; it has no restore to await.
 		if (
 			destination &&
 			navigation.from?.route.id === to?.route.id &&
-			navigation.from?.params?.level === level
+			exploreFeedKey(
+				navigation.from?.params?.level,
+				navigation.from?.url.searchParams.get('collection') ?? null
+			) === level
 		)
 			return;
 		if (!level || !peekExploreFeed(scope, level)?.items.length) return;
@@ -69,7 +78,11 @@
 		});
 		const finish = finishFeedNavigation;
 		return new Promise<void>((continueNavigation) => {
-			document.documentElement.dataset.exploreFeedReturn = '';
+			const from = navigation.from?.route.id;
+			// Site pages carry a wordmark in the outgoing snapshot. Hold the incoming
+			// mode tabs with the rest of Explore until that snapshot is released.
+			document.documentElement.dataset.exploreFeedReturn =
+				from?.startsWith('/(with-navbar)/') || from === '/organize' ? '' : 'site';
 			const transition = document.startViewTransition(async () => {
 				continueNavigation();
 				await navigationReady;
@@ -195,7 +208,10 @@
 		if (isNative() || m === undefined) return;
 		document
 			.querySelector('meta[name="theme-color"]')
-			?.setAttribute('content', m === 'dark' ? '#090b0c' : '#ffffff');
+			?.setAttribute(
+				'content',
+				m === 'dark' || page.route.id === '/(with-navbar)' ? '#090b0c' : '#ffffff'
+			);
 	});
 </script>
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { tick } from 'svelte';
 	import { slide, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -9,7 +10,7 @@
 	import { downloadImage } from '$lib/save-actions';
 	import { useSidebar } from '$lib/components/ui/sidebar';
 	import { mobileBottomBarState } from '$lib/mode-tabs.svelte';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Drawer from '$lib/components/ui/drawer';
 	import { drawerScrollSwipe } from '$lib/drawer-scroll-swipe';
@@ -25,6 +26,7 @@
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 
 	let {
 		saves,
@@ -72,10 +74,6 @@
 		{ val: 'currents-ai-generated', label: 'AI-generated' }
 	];
 
-	// Copy/Move: two popovers on desktop, each anchored to its own button.
-	let copyOpen = $state(false);
-	let moveOpen = $state(false);
-
 	// Mobile has no room for a row of labelled buttons, so it gets a floating pill
 	// instead of the bar and everything lives one tap deeper. Crucially this is ONE
 	// drawer whose view swaps — Copy/Move/Labels each need a surface of their own,
@@ -83,32 +81,6 @@
 	// scroll-lock (see e2e/scroll-lock.spec.ts).
 	type MobileView = 'menu' | 'copy' | 'move' | 'labels';
 	let mobileView = $state<MobileView | null>(null);
-
-	let actionScroller = $state<HTMLDivElement>();
-	let actionScrollLeft = $state(false);
-	let actionScrollRight = $state(false);
-
-	function updateActionFades() {
-		const el = actionScroller;
-		if (!el) return;
-		actionScrollLeft = el.scrollLeft > 1;
-		actionScrollRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-	}
-
-	$effect(() => {
-		const el = actionScroller;
-		if (!el) return;
-		el.addEventListener('scroll', updateActionFades, { passive: true });
-		const observer = new ResizeObserver(updateActionFades);
-		observer.observe(el);
-		if (el.firstElementChild) observer.observe(el.firstElementChild);
-		const frame = requestAnimationFrame(updateActionFades);
-		return () => {
-			cancelAnimationFrame(frame);
-			el.removeEventListener('scroll', updateActionFades);
-			observer.disconnect();
-		};
-	});
 
 	function pick(dest: string) {
 		if (mobileView === 'move') onMove(dest);
@@ -119,8 +91,89 @@
 	let attributionOpen = $state(false);
 	let blobCids = $derived(distinctBlobCids(saves));
 
+	type DesktopPanel = Exclude<MobileView, 'menu'>;
+	type DesktopAction = {
+		label: string;
+		Icon: typeof FolderPlus;
+		disabled: boolean;
+	} & ({ panel: DesktopPanel; run?: never } | { panel?: never; run: () => void });
+
+	let desktopPanel = $state<DesktopPanel | null>(null);
+	let moreOpen = $state(false);
+	let morePanel = $state<DesktopPanel | null>(null);
+	let moreContent = $state<HTMLDivElement>();
+	let actionArea = $state<HTMLDivElement>();
+	let measureRow = $state<HTMLDivElement>();
+	let inlineCount = $state(0);
+
+	const actions: DesktopAction[] = $derived.by(() => {
+		const disabled = saves.length === 0;
+		const items: DesktopAction[] = [{ label: 'Copy', Icon: FolderPlus, disabled, panel: 'copy' }];
+		if (canMove) items.push({ label: 'Move', Icon: FolderInput, disabled, panel: 'move' });
+		if (canRemove) items.push({ label: removeLabel, Icon: Trash2, disabled, run: onRemove });
+		items.push({ label: 'Download', Icon: Download, disabled, run: downloadAll });
+		if (ownContext) {
+			items.push(
+				{
+					label: 'Attribution',
+					Icon: Quote,
+					disabled: blobCids.length === 0,
+					run: () => (attributionOpen = true)
+				},
+				{ label: 'Labels', Icon: Tag, disabled, panel: 'labels' }
+			);
+		}
+		return items;
+	});
+
+	function closeMore() {
+		moreOpen = false;
+		morePanel = null;
+	}
+
+	async function showMorePanel(panel: DesktopPanel | null) {
+		morePanel = panel;
+		await tick();
+		moreContent?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+	}
+
+	$effect(() => {
+		const area = actionArea;
+		const row = measureRow;
+		if (!area || !row) return;
+
+		const fitActions = () => {
+			const [cancel, more, ...widths] = Array.from(
+				row.children,
+				(el) => el.getBoundingClientRect().width
+			);
+			const gap = parseFloat(getComputedStyle(row).columnGap);
+			const available = area.getBoundingClientRect().width;
+			let used = cancel + widths.reduce((sum, width) => sum + gap + width, 0);
+			let count = widths.length;
+
+			// Only reserve space for More once the full set no longer fits.
+			if (used > available) {
+				used += more + gap;
+				while (count > 0 && used > available) used -= widths[--count] + gap;
+			}
+			inlineCount = count;
+			if (count === widths.length) closeMore();
+			if (
+				desktopPanel &&
+				!actions.slice(0, count).some((action) => action.panel === desktopPanel)
+			) {
+				desktopPanel = null;
+			}
+		};
+
+		const observer = new ResizeObserver(fitActions);
+		observer.observe(area);
+		observer.observe(row);
+		return () => observer.disconnect();
+	});
+
 	// Labels: chip toggles + Apply, in a popover (desktop) / drawer (mobile).
-	let labelsOpen = $state(false);
 	let chosen = new SvelteSet<string>();
 	let applying = $state(false);
 	function toggleLabel(val: string) {
@@ -146,7 +199,8 @@
 			toast.success(
 				`Labels applied to ${r.applied}${r.skipped ? ` · ${r.skipped} skipped` : ''}${r.failed ? ` · ${r.failed} failed` : ''}`
 			);
-			labelsOpen = false;
+			desktopPanel = null;
+			closeMore();
 			mobileView = null;
 			chosen.clear();
 			onExit();
@@ -236,6 +290,26 @@
 	</button>
 {/snippet}
 
+{#snippet desktopPanelBody(panel: DesktopPanel, close: () => void)}
+	{#if panel === 'labels'}
+		{@render labelBody()}
+		<Button
+			size="sm"
+			class="mt-1 w-full"
+			disabled={applying || chosen.size === 0}
+			onclick={applyLabels}
+		>
+			{applying ? 'Applying…' : `Apply to ${saves.length}`}
+		</Button>
+	{:else}
+		{@render destinationList((uri) => {
+			if (panel === 'copy') onCopy(uri);
+			else onMove(uri);
+			close();
+		})}
+	{/if}
+{/snippet}
+
 {#if sidebar.isMobile}
 	<!-- Mobile: a floating pill instead of a bar, so the grid keeps its height. The
 	     count rides on the pill and everything else lives in the drawer below. -->
@@ -259,10 +333,10 @@
 	<div
 		transition:slide|global={{ duration: 200, easing: cubicOut }}
 		data-bulk-action-bar
-		class="mt-2 shrink-0 rounded-2xl bg-popover/95 backdrop-blur-sm"
+		class="mt-2 min-w-0 shrink-0"
 	>
-		<div class="mx-auto flex max-w-5xl flex-nowrap items-center gap-2 overflow-hidden p-3">
-			<div class="flex shrink-0 items-center gap-3 text-sm whitespace-nowrap">
+		<div class="flex flex-wrap items-center gap-2 p-3">
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm whitespace-nowrap">
 				<span class="font-medium">{saves.length} selected</span>
 				<button
 					type="button"
@@ -283,122 +357,121 @@
 				{/if}
 			</div>
 
-			<div class="relative min-w-0 flex-1">
+			<div bind:this={actionArea} class="relative flex min-w-36 flex-1 justify-end gap-1.5">
+				<!-- Measure the full set at its natural width, independent of the visible actions. -->
 				<div
-					bind:this={actionScroller}
-					data-bulk-action-scroll
-					class="scrollbar-hide min-w-0 overflow-x-auto overscroll-x-contain"
+					aria-hidden="true"
+					class="pointer-events-none invisible absolute inset-0 overflow-hidden"
 				>
-					<div class="flex w-max min-w-full items-center justify-end gap-1.5 px-1">
-						<Popover.Root bind:open={copyOpen}>
+					<div bind:this={measureRow} class="flex w-max items-center gap-1.5">
+						<span class={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+							<X class="size-4" /> Cancel
+						</span>
+						<span class={buttonVariants({ variant: 'secondary', size: 'icon-sm' })}>
+							<Ellipsis class="size-4" />
+						</span>
+						{#each actions as { label, Icon } (label)}
+							<span class={buttonVariants({ variant: 'secondary', size: 'sm' })}>
+								<Icon class="size-4" />
+								{label}
+							</span>
+						{/each}
+					</div>
+				</div>
+
+				{#each actions.slice(0, inlineCount) as action (action.label)}
+					{@const panel = action.panel}
+					{#if panel}
+						<Popover.Root
+							bind:open={
+								() => desktopPanel === panel,
+								(open) => {
+									if (open) desktopPanel = panel;
+									else if (desktopPanel === panel) desktopPanel = null;
+								}
+							}
+						>
 							<Popover.Trigger>
 								{#snippet child({ props })}
-									<Button {...props} variant="secondary" size="sm" disabled={saves.length === 0}>
-										<FolderPlus class="size-4" />
-										Copy
+									<Button {...props} variant="secondary" size="sm" disabled={action.disabled}>
+										<action.Icon class="size-4" />
+										{action.label}
 									</Button>
 								{/snippet}
 							</Popover.Trigger>
-							<Popover.Content align="end" side="top" class="w-72 overflow-hidden p-0">
-								{@render destinationList((uri) => {
-									onCopy(uri);
-									copyOpen = false;
-								})}
+							<Popover.Content
+								align="end"
+								side="top"
+								class={panel === 'labels' ? 'w-72' : 'w-72 overflow-hidden p-0'}
+							>
+								{@render desktopPanelBody(panel, () => (desktopPanel = null))}
 							</Popover.Content>
 						</Popover.Root>
+					{:else}
+						<Button variant="secondary" size="sm" disabled={action.disabled} onclick={action.run}>
+							<action.Icon class="size-4" />
+							{action.label}
+						</Button>
+					{/if}
+				{/each}
 
-						{#if canMove}
-							<Popover.Root bind:open={moveOpen}>
-								<Popover.Trigger>
-									{#snippet child({ props })}
-										<Button {...props} variant="secondary" size="sm" disabled={saves.length === 0}>
-											<FolderInput class="size-4" />
-											Move
-										</Button>
-									{/snippet}
-								</Popover.Trigger>
-								<Popover.Content align="end" side="top" class="w-72 overflow-hidden p-0">
-									{@render destinationList((uri) => {
-										onMove(uri);
-										moveOpen = false;
-									})}
-								</Popover.Content>
-							</Popover.Root>
-						{/if}
-
-						{#if canRemove}
-							<Button
-								variant="secondary"
-								size="sm"
-								disabled={saves.length === 0}
-								onclick={onRemove}
-							>
-								<Trash2 class="size-4" />
-								{removeLabel}
-							</Button>
-						{/if}
-
-						<Button
-							variant="secondary"
-							size="sm"
-							disabled={saves.length === 0}
-							onclick={downloadAll}
+				{#if inlineCount < actions.length}
+					<Popover.Root
+						bind:open={() => moreOpen, (open) => (open ? (moreOpen = true) : closeMore())}
+					>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} variant="secondary" size="icon-sm" aria-label="More actions">
+									<Ellipsis class="size-4" />
+								</Button>
+							{/snippet}
+						</Popover.Trigger>
+						<Popover.Content
+							align="end"
+							side="top"
+							role="dialog"
+							aria-label="More actions"
+							class="w-72 p-2"
 						>
-							<Download class="size-4" />
-							Download
-						</Button>
-
-						{#if ownContext}
-							<Button
-								variant="secondary"
-								size="sm"
-								disabled={blobCids.length === 0}
-								onclick={() => (attributionOpen = true)}
-							>
-								<Quote class="size-4" />
-								Attribution
-							</Button>
-							<Popover.Root bind:open={labelsOpen}>
-								<Popover.Trigger>
-									{#snippet child({ props })}
-										<Button {...props} variant="secondary" size="sm" disabled={saves.length === 0}>
-											<Tag class="size-4" />
-											Labels
-										</Button>
-									{/snippet}
-								</Popover.Trigger>
-								<Popover.Content align="end" side="top" class="w-72">
-									{@render labelBody()}
+							<div bind:this={moreContent}>
+								{#if morePanel}
 									<Button
+										variant="ghost"
 										size="sm"
-										class="mt-1 w-full"
-										disabled={applying || chosen.size === 0}
-										onclick={applyLabels}
+										onclick={() => showMorePanel(null)}
+										aria-label="Back to more actions"
 									>
-										{applying ? 'Applying…' : `Apply to ${saves.length}`}
+										<ChevronLeft class="size-4" />
+										{morePanel === 'copy'
+											? 'Copy to collection'
+											: morePanel === 'move'
+												? 'Move to collection'
+												: 'Labels'}
 									</Button>
-								</Popover.Content>
-							</Popover.Root>
-						{/if}
-
-						<Button variant="ghost" size="sm" onclick={onExit}>
-							<X class="size-4" />
-							Cancel
-						</Button>
-					</div>
-				</div>
-				{#if actionScrollLeft}
-					<div
-						data-bulk-action-fade="left"
-						class="pointer-events-none absolute inset-y-0 left-0 z-10 w-8 bg-gradient-to-r from-popover via-popover/90 to-transparent"
-					></div>
+									{@render desktopPanelBody(morePanel, closeMore)}
+								{:else}
+									{#each actions.slice(inlineCount) as { label, Icon, disabled, panel, run } (label)}
+										{@render menuRow(
+											panel === 'copy' || panel === 'move' ? `${label} to collection` : label,
+											Icon,
+											() => {
+												if (panel) void showMorePanel(panel);
+												else {
+													closeMore();
+													run?.();
+												}
+											},
+											{ disabled, deeper: !!panel }
+										)}
+									{/each}
+								{/if}
+							</div>
+						</Popover.Content>
+					</Popover.Root>
 				{/if}
-				{#if actionScrollRight}
-					<div
-						data-bulk-action-fade="right"
-						class="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-popover via-popover/90 to-transparent"
-					></div>
-				{/if}
+				<Button variant="ghost" size="sm" onclick={onExit}>
+					<X class="size-4" /> Cancel
+				</Button>
 			</div>
 		</div>
 	</div>

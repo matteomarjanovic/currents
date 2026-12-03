@@ -20,7 +20,6 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import Logo from '$lib/assets/logo.svelte';
 	import { trackOrganizeSidebar } from '$lib/mode-tabs.svelte';
 	import CollectionActions from '$lib/components/collection-actions.svelte';
 	import CollectionHoverCard from '$lib/components/collection-hover-card.svelte';
@@ -166,11 +165,6 @@
 			class="hidden h-[46px] w-56 shrink-0 md:block"
 			aria-hidden="true"
 		></div>
-		<div class="flex justify-center py-2 md:hidden">
-			<a href="/organize" class="block h-4 w-fit text-foreground" aria-label="Currents">
-				<Logo />
-			</a>
-		</div>
 		<Button class="w-full" onclick={() => (createCollectionOpen = true)}>
 			<FolderPlus />
 			<span>Create collection</span>
