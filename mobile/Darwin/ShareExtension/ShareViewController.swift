@@ -408,7 +408,9 @@ private struct CollectionList: View {
 	@ObservedObject var model: ShareModel
 	@State private var creating = false
 	@State private var newName = ""
-	@FocusState private var nameFocused: Bool
+	@Environment(\.colorScheme) private var colorScheme
+
+	private var trimmedName: String { newName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
 	// Roots in server order, each followed by its sections (indented).
 	private var ordered: [(Collection, Bool)] {
@@ -444,28 +446,9 @@ private struct CollectionList: View {
 				}
 			}
 			Section("Collections") {
-				if creating {
-					HStack(spacing: 10) {
-						Image(systemName: "folder.badge.plus")
-							.resizable()
-							.scaledToFit()
-							.padding(6)
-							.foregroundColor(.secondary)
-							.background(Color(.secondarySystemBackground))
-							.frame(width: 36, height: 36)
-							.clipShape(RoundedRectangle(cornerRadius: 6))
-						TextField("Collection name", text: $newName)
-							.focused($nameFocused)
-							.submitLabel(.done)
-							.onSubmit(submitNewCollection)
-							.onAppear { nameFocused = true }
-						Button("Create", action: submitNewCollection)
-							.disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
-					}
-				} else {
-					row(name: "New collection", thumb: nil, systemIcon: "plus", indented: false) {
-						creating = true
-					}
+				row(name: "New collection", thumb: nil, systemIcon: "plus", indented: false) {
+					newName = ""
+					creating = true
 				}
 				ForEach(ordered, id: \.0.id) { pair in
 					row(name: pair.0.name, thumb: pair.0.thumb, indented: pair.1) {
@@ -474,11 +457,47 @@ private struct CollectionList: View {
 				}
 			}
 		}
+		.sheet(isPresented: $creating) {
+			NavigationStack {
+				Form {
+					TextField("Collection name", text: $newName)
+						.submitLabel(.done)
+						.onSubmit(submitNewCollection)
+					Text("The selected images will be saved to this collection.")
+						.font(.footnote).foregroundStyle(.secondary)
+				}
+				.navigationTitle("New collection")
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .cancellationAction) { Button("Cancel") { creating = false } }
+					ToolbarItem(placement: .confirmationAction) { createAction }
+				}
+			}
+			.presentationDetents([.medium, .large])
+			.presentationContentInteraction(.resizes)
+			.presentationDragIndicator(.visible)
+		}
+	}
+
+	@ViewBuilder private var createAction: some View {
+		// The share extension has its own bundle, so mirror the app's ButtonFill colors here.
+		let light = Color(red: 0.88867, green: 0.906, blue: 0.91033)
+		let dark = Color(red: 0.08738, green: 0.10584, blue: 0.11324)
+		let tint = colorScheme == .dark ? light : dark
+		let button = Button(action: submitNewCollection) {
+			Text("Create").foregroundStyle(colorScheme == .dark ? dark : light)
+		}.disabled(trimmedName.isEmpty)
+		if #available(iOS 26, *) {
+			button.buttonStyle(.glassProminent).tint(tint)
+		} else {
+			button.buttonStyle(.borderedProminent).tint(tint)
+		}
 	}
 
 	private func submitNewCollection() {
-		let name = newName.trimmingCharacters(in: .whitespaces)
-		guard !name.isEmpty else { return }
+		let name = trimmedName
+		guard creating, !name.isEmpty else { return }
+		creating = false
 		model.createAndSave(name: name)
 	}
 

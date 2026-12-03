@@ -52,11 +52,12 @@ struct DirectoryResults: View {
 
 struct ActorLibrary: View {
     let actor: Actor
-    @Environment(MobileNavigation.self) private var nav
     @Environment(Session.self) private var session
+    @Environment(MobileNavigation.self) private var nav
     @State private var items: [CollectionItem] = []
     @State private var tab = "Collections"
     @State private var loading = true
+    @State private var requestVersion = 0
     @State private var problem: String?
 
     var body: some View {
@@ -73,41 +74,62 @@ struct ActorLibrary: View {
             if tab == "Unsorted" {
                 Gallery(endpoint: "getUnsortedSaves", query: [URLQueryItem(name: "actor", value: actor.did)], empty: "No unsorted images.")
             } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 12)], alignment: .leading, spacing: 20) {
-                        ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
-                            Button { nav.openCollection(item) } label: {
-                                CollectionCover(item: item, prefs: session.prefs)
-                            }.buttonStyle(.plain).accessibilityIdentifier("collectionCover")
-                        }
-                    }.padding(.horizontal, 12)
-                    if loading { ProgressView("Loading collections") }
+                let roots = items.map { nav.collectionDetails(for: $0) }
+                    .filter { ($0.parentUri ?? "").isEmpty && !nav.isCollectionDeleted($0) }
+                RefreshableScrollView(refresh: { await load(reload: true) }) {
+                    CollectionGrid(items: roots)
+                    if loading && roots.isEmpty { ProgressView("Loading collections") }
                     else if let problem {
                         Text(problem)
                         Button("Try again") { Task { await load() } }
-                    } else if items.isEmpty { Text("No collections yet.").foregroundStyle(.secondary) }
-                }.refreshable { await load() }
+                    } else if roots.isEmpty { Text("No collections yet.").foregroundStyle(.secondary) }
+                }
             }
         }.task(id: actor.did) { await load() }
     }
 
-    private func load() async {
+    private func load(reload: Bool = false) async {
+        requestVersion += 1
+        let version = requestVersion
         loading = true
-        defer { loading = false }
+        defer { if requestVersion == version { loading = false } }
         do {
-            items = try await session.api.collections(actor.did)
+            let indexed = try await session.api.collections(actor.did, reload: reload)
+            try Task.checkCancellation()
+            guard requestVersion == version else { return }
+            items = indexed
             problem = nil
-        } catch { if !Task.isCancelled { problem = session.message(for: error) } }
+        } catch {
+            if !Task.isCancelled && requestVersion == version { problem = session.message(for: error) }
+        }
     }
 }
 
-private struct CollectionCover: View {
-    let item: CollectionItem
-    let prefs: Moderation
+struct CollectionGrid: View {
+    let items: [CollectionItem]
 
     var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 12)], alignment: .leading, spacing: 20) {
+            ForEach(items) { item in CollectionCover(item: item) }
+        }.padding(.horizontal, 12)
+    }
+}
+
+struct CollectionCover: View {
+    let item: CollectionItem
+    @Environment(MobileNavigation.self) private var nav
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        Button { nav.openCollection(item) } label: { artwork }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("collectionCover")
+    }
+
+    private var artwork: some View {
+        let prefs = session.prefs
         let previews = (item.previews ?? []).filter { prefs.visibility(labels: $0.labels ?? []) != "hide" }
-        VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
             GeometryReader { geometry in
                 let side = (geometry.size.width - 2.0) / 2.0
                 VStack(spacing: 2) {
@@ -134,8 +156,13 @@ private struct CollectionCover: View {
             }.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
             Text(item.name).font(.headline).lineLimit(2)
-            if let count = item.saveCount {
-                Text(count == 1 ? "1 save" : "\(count) saves").font(.caption).foregroundStyle(.secondary)
+            let sections = item.sectionCount ?? 0
+            if item.saveCount != nil || sections > 0 {
+                let count = item.saveCount ?? 0
+                let saves = count == 1 ? "1 save" : "\(count) saves"
+                let sectionCount = sections == 1 ? "1 section" : "\(sections) sections"
+                Text(sections > 0 ? "\(saves) · \(sectionCount)" : saves)
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

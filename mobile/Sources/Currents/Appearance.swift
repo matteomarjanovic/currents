@@ -14,38 +14,19 @@ enum CurrentsStyle {
     }
 }
 
-#if os(iOS)
-struct NativeBarBehavior: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
-            content
-                .scrollEdgeEffectStyle(.automatic, for: .top)
-                .tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            content
-                .toolbarBackground(CurrentsStyle.surface.opacity(0.9), for: .navigationBar, .tabBar)
-                .toolbarBackground(.visible, for: .navigationBar, .tabBar)
-        }
-    }
-}
-#endif
-
 enum FeedLevel: String, CaseIterable {
-    case personal = "Personal", general = "General", newWorlds = "New worlds"
+    case personal = "Personal", general = "General", collection = "Collection"
+}
 
-    var value: String {
+enum OrganizeGridStyle: String, CaseIterable {
+    case square, aspectRatio, masonry
+
+    var title: String {
         switch self {
-        case .personal: return "1"
-        case .general: return "0"
-        case .newWorlds: return "-1"
+        case .square: return "Square Grid"
+        case .aspectRatio: return "Aspect Ratio Grid"
+        case .masonry: return "Masonry Grid"
         }
-    }
-
-    func neighbor(_ offset: Int) -> FeedLevel? {
-        let levels = FeedLevel.allCases
-        guard let index = levels.firstIndex(of: self) else { return nil }
-        let next = index + offset
-        return levels.indices.contains(next) ? levels[next] : nil
     }
 }
 
@@ -59,15 +40,15 @@ struct SolidPill: View {
 }
 
 extension View {
-    @ViewBuilder func feedSelectorMaterial() -> some View {
-        #if os(iOS)
-        if #available(iOS 26, *) {
-            glassEffect(.regular, in: Capsule())
+    @ViewBuilder func sheetConfirmationStyle() -> some View {
+        #if !SKIP
+        if #available(iOS 26, macOS 26, *) {
+            buttonStyle(.glassProminent).tint(CurrentsStyle.fill).foregroundStyle(CurrentsStyle.surface)
         } else {
-            background(.regularMaterial, in: Capsule())
+            buttonStyle(.borderedProminent).tint(CurrentsStyle.fill).foregroundStyle(CurrentsStyle.surface)
         }
         #else
-        background(CurrentsStyle.surface, in: Capsule())
+        buttonStyle(.borderedProminent).tint(CurrentsStyle.fill).foregroundStyle(CurrentsStyle.surface)
         #endif
     }
 

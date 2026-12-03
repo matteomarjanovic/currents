@@ -1,9 +1,30 @@
 package currents.module
 
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 import skip.foundation.Data
 import skip.foundation.ProcessInfo
+
+internal fun prepareProfilePhoto(source: String): Data {
+    val uri = Uri.parse(source)
+    require(uri.scheme == "content")
+    val resolver = ProcessInfo.processInfo.androidContext.contentResolver
+    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+        val size = info.size
+        val scale = minOf(1.0, 1024.0 / maxOf(size.width, size.height))
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetSize((size.width * scale).roundToInt().coerceAtLeast(1),
+            (size.height * scale).roundToInt().coerceAtLeast(1))
+    }
+    val output = ByteArrayOutputStream()
+    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) {
+        throw AppProblem(message = "Could not read the selected photo.")
+    }
+    return Data(platformValue = output.toByteArray())
+}
 
 internal fun readSharedPhoto(source: String): Data {
     val uri = Uri.parse(source)

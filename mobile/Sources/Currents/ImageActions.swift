@@ -6,10 +6,19 @@ import Photos
 
 enum SaveSheetMode { case grid, actions, destinations }
 
+struct OrganizeImageActions {
+    let source: String?
+    let sourceName: String?
+    let select: () -> Void
+    let findSimilar: () -> Void
+}
+
 struct ImageActions: View {
     let save: Save
     let mode: SaveSheetMode
     private let closeSheet: (() -> Void)?
+    private let initialAction: ImageAction?
+    private let organize: OrganizeImageActions?
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var nav
     @Environment(\.dismiss) private var dismiss
@@ -33,10 +42,13 @@ struct ImageActions: View {
     @ScaledMetric(relativeTo: Font.TextStyle.caption) private var actionWidth: CGFloat = 70
     @ScaledMetric(relativeTo: Font.TextStyle.caption) private var captionHeight: CGFloat = 36
 
-    init(save: Save, mode: SaveSheetMode, closeSheet: (() -> Void)? = nil) {
+    init(save: Save, mode: SaveSheetMode, closeSheet: (() -> Void)? = nil,
+         initialAction: ImageAction? = nil, organize: OrganizeImageActions? = nil) {
         self.save = save
         self.mode = mode
         self.closeSheet = closeSheet
+        self.initialAction = initialAction
+        self.organize = organize
     }
 
     private struct SavePreference: Decodable {
@@ -46,8 +58,8 @@ struct ImageActions: View {
     private struct Suggestions: Decodable { let suggestions: [String: String] }
     private struct Report: Encodable { let reasonType: String; let reason: String; let subject: [String: String] }
 
-    private var link: URL {
-        CurrentsAPI.address("/profile/\(save.author.handle)/save/" + String(save.uri.split(separator: "/").last ?? ""))
+    private var commands: ImageActionCommands {
+        ImageActionCommands(save: save, session: session, nav: nav)
     }
 
     var body: some View {
@@ -68,12 +80,18 @@ struct ImageActions: View {
 
     private var sheet: some View {
         NavigationStack(path: $steps) {
-            list(parent: nil)
-                .navigationTitle(mode == .grid ? "Quick actions" : mode == .actions ? "Image actions" : "Save to")
+            Group {
+                if let organize { organizeList(organize) }
+                else { list(parent: nil) }
+            }
+                .navigationTitle(organize != nil || mode == .actions ? "Image actions" : mode == .grid ? "Quick actions" : "Save to")
                 .inlineTitle()
                 .navigationDestination(for: String.self) { step in
                     if step == "login" { SignInView().navigationTitle("Log in") }
                     else if step == "report" { reportForm }
+                    else if step == "copy" || step == "move" {
+                        list(parent: nil).navigationTitle(step == "copy" ? "Copy to collection" : "Move to collection").inlineTitle()
+                    }
                     else if step == "create" {
                         NewCollectionView(items: items, saveAfterCreating: true) { item in
                             nav.newCollections[item.uri] = item
@@ -100,7 +118,79 @@ struct ImageActions: View {
         .presentationContentInteraction(.resizes)
         .presentationDragIndicator(.visible)
         #endif
-        .task { await load() }
+        .task {
+            if let initialAction, steps.isEmpty { run(initialAction) }
+            await load()
+        }
+    }
+
+    private var removableMemberships: [Save.Membership] {
+        guard let organize, let viewer = session.viewer else { return [] }
+        let ownedPrefix = "at://\(viewer.did)/is.currents.feed.save/"
+        return nav.memberships(for: save).filter {
+            $0.saveUri.hasPrefix(ownedPrefix) && (organize.source == nil || $0.collectionUri == organize.source)
+        }
+    }
+
+    private var moveSource: Save.Membership? {
+        guard organize?.source != nil else { return nil }
+        let memberships = removableMemberships
+        return memberships.first(where: { $0.saveUri == save.uri }) ?? memberships.first
+    }
+
+    private func organizeList(_ actions: OrganizeImageActions) -> some View {
+        List {
+            Section {
+                Button {
+                    finish()
+                    actions.select()
+                } label: {
+                    Label("Select", systemImage: "checkmark.square")
+                }.accessibilityIdentifier("organizeImageSelect")
+                Button {
+                    finish()
+                    actions.findSimilar()
+                } label: {
+                    Label("Find similar in library", systemImage: "sparkles")
+                }
+            }
+            Section {
+                Button { steps.append("copy") } label: {
+                    Label("Copy to collection", systemImage: "folder.badge.plus")
+                }
+                if moveSource != nil {
+                    Button { steps.append("move") } label: {
+                        Label("Move to collection", systemImage: "folder")
+                    }.disabled(loading || loadFailed)
+                }
+                Button { run(.copyImage) } label: { Label("Copy image", systemImage: ImageAction.copyImage.symbol) }
+                Button { run(.copyLink) } label: { Label("Copy link", systemImage: ImageAction.copyLink.symbol) }
+                Button { run(.download) } label: { Label("Download", systemImage: ImageAction.download.symbol) }
+            }
+            if !removableMemberships.isEmpty {
+                Section {
+                    ForEach(removableMemberships, id: \.saveUri) { membership in
+                        let uri = membership.collectionUri
+                        let name = uri.isEmpty ? "Profile (Unsorted)" : uri == actions.source ? actions.sourceName ?? "collection"
+                            : items.first(where: { $0.uri == uri })?.name ?? "collection"
+                        Button(role: .destructive) { prepareRemoval(membership) } label: {
+                            Label {
+                                Text("Remove from \(name)")
+                            } icon: {
+                                Image(systemName: "trash").foregroundStyle(.red)
+                            }
+                        }.disabled(loading || loadFailed)
+                    }
+                }
+            }
+            if busy { ProgressView("Please wait") }
+            if let error { Text(error) }
+            if loadFailed { Button("Try again") { Task { await load() } } }
+        }
+        .disabled(busy)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { finish() }.disabled(busy) }
+        }
     }
 
     private var sectionCounts: [String: Int] {
@@ -115,7 +205,7 @@ struct ImageActions: View {
         let children = sectionCounts
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
-                if parent == nil && mode != .destinations {
+                if organize == nil && parent == nil && mode != .destinations {
                     actionPages
                     if mode != .actions { Divider().padding(.vertical, 4) }
                 }
@@ -125,16 +215,26 @@ struct ImageActions: View {
                         if loading { ProgressView("Loading collections").padding() }
                         else if loadFailed { Button("Reload collections") { Task { await load() } } }
                         else {
+                            if organize == nil && parent == nil && mode == .grid && nav.mode == .explore {
+                                Text("Save in…")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
                             if let parent {
                                 destinationRow(parent, title: "Whole collection", children: 0)
-                            } else {
+                            } else if canChooseDestination("") {
                                 SaveDestinationRow(title: "Profile", subtitle: "Public · Unsorted", item: nil,
                                     avatar: actor, saved: nav.destinations(for: save).contains(""),
-                                    opensSections: false, prefs: session.prefs, action: { select(nil) })
+                                    opensSections: false, prefs: session.prefs, actionHint: destinationActionHint,
+                                    action: { select(nil) })
                             }
                             ForEach(orderedDestinations(items, parent: parent?.uri, last: last, suggestion: suggestion)) { item in
-                                destinationRow(item, title: parent == nil ? destinationName(item, among: items) : item.name,
-                                               children: max(item.sectionCount ?? 0, children[item.uri] ?? 0))
+                                let count = max(item.sectionCount ?? 0, children[item.uri] ?? 0)
+                                if count > 0 || canChooseDestination(item.uri) {
+                                    destinationRow(item, title: parent == nil ? destinationName(item, among: items) : item.name,
+                                                   children: count)
+                                }
                             }
                         }
                     } else { Button("Log in to save") { steps.append("login") }.frame(minHeight: 48) }
@@ -149,25 +249,44 @@ struct ImageActions: View {
 
     private func destinationRow(_ item: CollectionItem, title: String, children: Int) -> some View {
         let count = children == 1 ? "1 section" : "\(children) sections"
+        let saved = nav.destinations(for: save).contains(item.uri)
         return SaveDestinationRow(title: title, subtitle: children > 0 ? "Public · " + count : "Public",
-            item: item, avatar: nil, saved: nav.destinations(for: save).contains(item.uri),
-            opensSections: children > 0, prefs: session.prefs) {
+            item: item, avatar: nil, saved: saved,
+            opensSections: children > 0, prefs: session.prefs, actionHint: destinationActionHint) {
                 if children > 0 { steps.append(item.uri) } else { select(item) }
-            }
+            }.disabled(children == 0 && !canChooseDestination(item.uri))
+    }
+
+    private var destinationActionHint: String? {
+        if steps.first == "move" { return "Move here" }
+        return nil
+    }
+
+    private func canChooseDestination(_ uri: String) -> Bool {
+        steps.first != "move" || uri != organize?.source
+    }
+
+    private func prepareRemoval(_ membership: Save.Membership) {
+        let others = nav.memberships(for: save).contains { $0.saveUri != membership.saveUri }
+        if membership.collectionUri.isEmpty || others || removalPreference == "delete" {
+            remove(membership, moveToProfile: false)
+        } else if removalPreference == "move-to-profile" {
+            remove(membership, moveToProfile: true)
+        } else {
+            pendingRemoval = membership
+            confirmRemoval = true
+        }
     }
 
     private func select(_ item: CollectionItem?) {
         let uri = item?.uri ?? ""
+        if organize != nil {
+            transfer(to: uri)
+            return
+        }
         let memberships = nav.memberships(for: save)
         if let existing = memberships.first(where: { $0.collectionUri == uri }) {
-            if uri.isEmpty || memberships.count > 1 || removalPreference == "delete" {
-                remove(existing, moveToProfile: false)
-            } else if removalPreference == "move-to-profile" {
-                remove(existing, moveToProfile: true)
-            } else {
-                pendingRemoval = existing
-                confirmRemoval = true
-            }
+            prepareRemoval(existing)
             return
         }
         perform {
@@ -179,16 +298,42 @@ struct ImageActions: View {
         }
     }
 
+    private func transfer(to uri: String) {
+        guard canChooseDestination(uri), let viewer = session.viewer else { return }
+        let moving = steps.first == "move"
+        if !moving, let existing = nav.memberships(for: save).first(where: { $0.collectionUri == uri }) {
+            prepareRemoval(existing)
+            return
+        }
+        let source = moving ? moveSource : nil
+        guard !moving || source != nil else { return }
+        perform {
+            if !nav.destinations(for: save).contains(uri) {
+                let sourceURI = source?.saveUri ?? save.uri
+                let availableURI = nav.removedSaveURIs.contains(sourceURI) ? nav.memberships(for: save).first?.saveUri : sourceURI
+                guard let availableURI else { throw AppProblem(message: "This image’s original save was removed.") }
+                let copy = try await session.api.resave(availableURI, destination: uri)
+                nav.didSave(save, membership: copy, viewer: viewer)
+            }
+            if let source {
+                try await session.api.removeSave(source.saveUri, viewerDID: viewer.did)
+                nav.didRemove(saveURI: source.saveUri)
+                finish()
+            }
+        }
+    }
+
     private func remove(_ membership: Save.Membership, moveToProfile: Bool) {
         guard let viewer = session.viewer else { return }
         perform {
             // Keep a copy before removing the only collection membership.
-            if moveToProfile {
+            if moveToProfile && !nav.destinations(for: save).contains("") {
                 let moved = try await session.api.resave(membership.saveUri, destination: "")
                 nav.didSave(save, membership: moved, viewer: viewer)
             }
             try await session.api.removeSave(membership.saveUri, viewerDID: viewer.did)
             nav.didRemove(saveURI: membership.saveUri)
+            if organize != nil && steps.isEmpty { finish() }
         }
     }
 
@@ -208,6 +353,9 @@ struct ImageActions: View {
             let preference = prefs.flatMap { try? JSONDecoder().decode(SavePreference.self, from: $0) }
             let suggestionMode = preference?.saveSuggestionMode ?? "recommended-then-last-used"
             removalPreference = preference?.lastSaveRemovalAction ?? "ask"
+            loadFailed = false
+            error = nil
+            if organize != nil { return }
             keepOpenAfterSaving = !nav.memberships(for: save).isEmpty
             suggestion = last
             if suggestionMode == "recommended-then-last-used" && nav.mode == .explore, let recent = nav.exploreDestination {
@@ -217,33 +365,14 @@ struct ImageActions: View {
                 if let data = try? await session.api.request("/api/save-suggestions", method: "POST", body: body, type: "application/json"),
                    let response = try? JSONDecoder().decode(Suggestions.self, from: data) { suggestion = response.suggestions[save.uri] ?? last }
             }
-            loadFailed = false
-            error = nil
         } catch {
             if !Task.isCancelled { loadFailed = true; self.error = session.message(for: error) }
         }
     }
 
-    private enum Action: String, CaseIterable {
-        case create = "New collection", download = "Download", copyImage = "Copy image", share = "Share"
-        case copyLink = "Copy link", hide = "Hide from feed", report = "Report"
-
-        var symbol: String {
-            switch self {
-            case .create: return "plus"
-            case .download: return "arrow.down.to.line"
-            case .copyImage: return "doc.on.doc"
-            case .share: return "square.and.arrow.up"
-            case .copyLink: return "link"
-            case .hide: return "eye.slash"
-            case .report: return "flag"
-            }
-        }
-    }
-
     private var actionPages: some View {
         GeometryReader { geometry in
-            let actions = Array(Action.allCases)
+            let actions = Array(ImageAction.allCases)
             let perPage = max(1, Int(geometry.size.width / actionWidth))
             let pages = (actions.count + perPage - 1) / perPage
             TabView {
@@ -251,7 +380,7 @@ struct ImageActions: View {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(Array(actions.dropFirst(page * perPage).prefix(perPage)), id: \.self) { action in
                             if action == .share {
-                                ShareLink(item: link) { actionLabel(action) }.accessibilityLabel(action.rawValue)
+                                ShareLink(item: commands.link) { actionLabel(action) }.accessibilityLabel(action.rawValue)
                             }
                             else {
                                 Button { run(action) } label: { actionLabel(action) }
@@ -271,7 +400,7 @@ struct ImageActions: View {
         }.frame(height: 82 + captionHeight)
     }
 
-    private func actionLabel(_ action: Action) -> some View {
+    private func actionLabel(_ action: ImageAction) -> some View {
         VStack(spacing: 5) {
             Image(systemName: action.symbol).font(.title2.weight(.medium))
                 .frame(minHeight: 34)
@@ -283,32 +412,25 @@ struct ImageActions: View {
         #endif
     }
 
-    private func run(_ action: Action) {
+    private func run(_ action: ImageAction) {
+        if action == .hide && session.viewer == nil {
+            steps.append("login")
+            return
+        }
         switch action {
         case .create, .report:
             #if os(iOS)
-            detent = .large
+            detent = action == .create ? .medium : .large
             #endif
             let step = action == .create ? "create" : "report"
             steps.append(session.viewer == nil ? "login" : step)
-        case .download: perform { try await media(copy: false) }
-        case .copyImage: perform { try await media(copy: true) }
-        case .copyLink:
-            #if os(iOS)
-            UIPasteboard.general.string = link.absoluteString
-            #elseif SKIP
-            copyPublicLink(link.absoluteString)
-            #endif
-            finish()
-        case .hide:
-            guard session.viewer != nil else { steps.append("login"); return }
+        case .share:
+            break
+        default:
             perform {
-                let body = try JSONEncoder().encode(["uri": save.uri])
-                _ = try await session.api.request("/api/feed/hidden", method: "POST", body: body, type: "application/json")
-                nav.hidden.insert(save.content.blobCid ?? save.uri)
+                try await commands.perform(action)
                 finish()
             }
-        case .share: break // ShareLink owns the system presentation.
         }
     }
 
@@ -321,9 +443,14 @@ struct ImageActions: View {
                 Text("Other").tag("other")
             }
             TextField("Explain why you are reporting this image", text: $reason)
-            Button("Submit report") { perform { try await report() } }
             if let error { Text(error) }
-        }.disabled(busy).navigationTitle("Report image")
+        }.disabled(busy).navigationTitle("Report image").inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") { perform { try await report() } }
+                        .sheetConfirmationStyle().disabled(busy)
+                }
+            }
     }
 
     private func report() async throws {
@@ -343,8 +470,55 @@ struct ImageActions: View {
             do { try await action() } catch { self.error = session.message(for: error) }
         }
     }
+}
 
-    private func media(copy: Bool) async throws {
+enum ImageAction: String, CaseIterable {
+    case create = "New collection", download = "Download", copyImage = "Copy image", share = "Share"
+    case copyLink = "Copy link", hide = "Hide from feed", report = "Report"
+
+    var symbol: String {
+        switch self {
+        case .create: return "plus"
+        case .download: return "arrow.down.to.line"
+        case .copyImage: return "doc.on.doc"
+        case .share: return "square.and.arrow.up"
+        case .copyLink: return "link"
+        case .hide: return "eye.slash"
+        case .report: return "flag"
+        }
+    }
+}
+
+@MainActor
+struct ImageActionCommands {
+    let save: Save
+    let session: Session
+    let nav: MobileNavigation
+
+    var link: URL {
+        CurrentsAPI.address("/profile/\(save.author.handle)/save/" + String(save.uri.split(separator: "/").last ?? ""))
+    }
+
+    func perform(_ action: ImageAction) async throws {
+        switch action {
+        case .download: try await exportImage(copy: false)
+        case .copyImage: try await exportImage(copy: true)
+        case .copyLink:
+            #if os(iOS)
+            UIPasteboard.general.string = link.absoluteString
+            #elseif SKIP
+            copyPublicLink(link.absoluteString)
+            #endif
+        case .hide:
+            let body = try JSONEncoder().encode(["uri": save.uri])
+            _ = try await session.api.request("/api/feed/hidden", method: "POST", body: body, type: "application/json")
+            nav.hidden.insert(save.content.blobCid ?? save.uri)
+        case .create, .share, .report:
+            break
+        }
+    }
+
+    private func exportImage(copy: Bool) async throws {
         guard let raw = save.content.imageUrl, let url = URL(string: raw), url.scheme == "https" else {
             throw AppProblem(message: "This image is unavailable.")
         }
@@ -363,6 +537,5 @@ struct ImageActions: View {
         #elseif SKIP
         try exportPublicImage(data, mime, copy)
         #endif
-        finish()
     }
 }

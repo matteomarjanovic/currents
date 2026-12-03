@@ -5,6 +5,12 @@ struct Actor: Decodable {
     let handle: String
     let avatar: String?
     let displayName: String?
+    var youFollow: Bool? = nil
+    var followUri: String? = nil
+    var description: String? = nil
+    var pronouns: String? = nil
+    var website: String? = nil
+    var banner: String? = nil
 }
 
 struct ImageContent: Decodable {
@@ -73,20 +79,27 @@ struct FeedPage: Decodable {
 struct SavesPage: Decodable {
     let saves: [Save]
     let cursor: String?
+    var collection: CollectionItem? = nil
 }
 
 struct CollectionItem: Decodable, Identifiable {
     let uri: String
     let name: String
-    let parentUri: String?
+    var parentUri: String?
     let saveCount: Int?
     var previews: [Preview]? = nil
     var sectionCount: Int? = nil
     var lastSavedAt: String? = nil
     var createdAt: String? = nil
     var viewer: Viewer? = nil
+    var author: Actor? = nil
+    var cid: String? = nil
+    var description: String? = nil
 
-    struct Viewer: Decodable { let pinned: Bool? }
+    struct Viewer: Decodable {
+        let pinned: Bool?
+        var favourite: String? = nil
+    }
 
     struct Preview: Decodable {
         let url: String
@@ -140,4 +153,5 @@ struct AppProblem: LocalizedError {
 enum APIError: Error {
     case unauthorized
     case expiredCursor
+    case scopeMissing
 }

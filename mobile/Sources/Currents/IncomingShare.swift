@@ -32,6 +32,8 @@ struct SharedImagesView: View {
     @State private var finished = false
     @State private var problem: String?
 
+    private var needsExtraction: Bool { files.isEmpty && choices.isEmpty }
+
     init(share: IncomingShare) {
         _files = State(initialValue: share.files)
         _page = State(initialValue: share.page)
@@ -44,13 +46,11 @@ struct SharedImagesView: View {
                 Form {
                     if finished {
                         Text("Saved \(completed) images")
-                        Button("Done") { dismiss() }
                     } else {
                         if !files.isEmpty {
                             Text("\(files.count) shared images")
                         } else if choices.isEmpty {
                             TextField("Shared webpage URL", text: $page)
-                            Button("Find images") { Task { await extract() } }
                         } else {
                             ForEach(choices, id: \.self) { source in
                                 Button {
@@ -72,8 +72,6 @@ struct SharedImagesView: View {
                             Text("Unsorted").tag("")
                             ForEach(items) { item in Text(destinationName(item, among: items)).tag(item.uri) }
                         }.disabled(completed > 0)
-                        Button(busy ? "Please wait…" : "Save images") { Task { await submit() } }
-                            .disabled(files.isEmpty && selected.isEmpty)
                         if completed > 0 { Text("\(completed) saved") }
                     }
                     if let problem { Text(problem) }
@@ -81,7 +79,26 @@ struct SharedImagesView: View {
             }
         }
         .navigationTitle("Save to Currents")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
+        .inlineTitle()
+        .toolbar {
+            if !finished {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) }
+            }
+            if session.viewer != nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    if finished {
+                        Button("Done") { dismiss() }.sheetConfirmationStyle()
+                    } else if needsExtraction {
+                        Button(busy ? "Finding…" : "Find") { Task { await extract() } }
+                            .sheetConfirmationStyle()
+                            .disabled(busy || page.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    } else {
+                        Button(busy ? "Saving…" : "Save") { Task { await submit() } }
+                            .sheetConfirmationStyle().disabled(busy || (files.isEmpty && selected.isEmpty))
+                    }
+                }
+            }
+        }
         .interactiveDismissDisabled(busy)
         .task(id: session.viewer?.did ?? "") {
             guard let viewer = session.viewer else { return }
@@ -91,6 +108,7 @@ struct SharedImagesView: View {
     }
 
     private func extract() async {
+        guard !busy else { return }
         guard let url = URL(string: page), ["http", "https"].contains(url.scheme ?? "") else {
             problem = "Enter a webpage address."
             return
@@ -109,6 +127,7 @@ struct SharedImagesView: View {
     private struct Extracted: Decodable { let images: [String] }
 
     private func submit() async {
+        guard !busy, !files.isEmpty || !selected.isEmpty else { return }
         busy = true
         problem = nil
         defer { busy = false }

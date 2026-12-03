@@ -103,20 +103,28 @@ struct PreferencesView: View {
             axis("Nudity", value: $draft.nudity)
             axis("Graphic media", value: $draft.graphicMedia)
             axis("AI-generated", value: $draft.aiGenerated, allowBlur: false)
-            Button("Save preferences") {
-                Task {
-                    pending = true
-                    defer { pending = false }
-                    do {
-                        let body = try JSONEncoder().encode(draft)
-                        _ = try await session.api.request("/api/moderation/prefs", method: "PUT", body: body, type: "application/json")
-                        session.prefs = draft
-                        error = "Preferences saved."
-                    } catch { self.error = session.message(for: error) }
+            if let error { Text(error) }
+        }.disabled(pending).onAppear { draft = session.prefs }
+            .navigationTitle("Content preferences").inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(pending ? "Saving…" : "Save") { Task { await savePreferences() } }
+                        .sheetConfirmationStyle().disabled(pending)
                 }
             }
-            if let error { Text(error) }
-        }.disabled(pending).onAppear { draft = session.prefs }.navigationTitle("Content preferences")
+    }
+
+    private func savePreferences() async {
+        guard !pending else { return }
+        pending = true
+        error = nil
+        defer { pending = false }
+        do {
+            let body = try JSONEncoder().encode(draft)
+            _ = try await session.api.request("/api/moderation/prefs", method: "PUT", body: body, type: "application/json")
+            session.prefs = draft
+            error = "Preferences saved."
+        } catch { self.error = session.message(for: error) }
     }
 
     private func axis(_ name: String, value: Binding<String>, allowBlur: Bool = true) -> some View {

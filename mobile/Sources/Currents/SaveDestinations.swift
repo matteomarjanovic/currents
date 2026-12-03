@@ -38,24 +38,14 @@ struct SaveDestinationRow: View {
     let saved: Bool
     let opensSections: Bool
     let prefs: Moderation
+    var actionHint: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 if let avatar { ActorAvatar(actor: avatar, size: 44) }
-                else {
-                    let preview = item?.previews?.first { prefs.visibility(labels: $0.labels ?? []) != "hide" }
-                    CurrentsStyle.muted.frame(width: 44, height: 44).overlay {
-                        if let preview, prefs.visibility(labels: preview.labels ?? []) == "show" {
-                            AsyncImage(url: ImageContent.url(preview.url, width: 128)) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: { Color.clear }
-                        } else {
-                            Image(systemName: preview == nil ? "folder" : "eye.slash").foregroundStyle(.secondary)
-                        }
-                    }.clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityHidden(true)
-                }
+                else { CollectionThumbnail(item: item, prefs: prefs) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.body).fontWeight(.medium)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -71,6 +61,30 @@ struct SaveDestinationRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(saved ? subtitle + ", saved" : subtitle)
-        .accessibilityHint(opensSections ? "Show destinations" : saved ? "Remove this save" : "Save here")
+        .accessibilityHint(opensSections ? "Show destinations" : actionHint ?? (saved ? "Remove this save" : "Save here"))
+    }
+}
+
+struct CollectionThumbnail: View {
+    let item: CollectionItem?
+    let prefs: Moderation
+    var size: CGFloat = 44
+
+    var body: some View {
+        let preview = item?.previews?.first { prefs.visibility(labels: $0.labels ?? []) != "hide" }
+        CurrentsStyle.muted
+            .frame(width: size, height: size)
+            .overlay {
+                if let preview, prefs.visibility(labels: preview.labels ?? []) == "show" {
+                    AsyncImage(url: ImageContent.url(preview.url, width: 128)) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Color.clear }
+                } else {
+                    Image(systemName: preview == nil ? "folder" : "eye.slash")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: size / 5.5))
+            .accessibilityHidden(true)
     }
 }

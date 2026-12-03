@@ -28,10 +28,13 @@ private struct ActivityNotifications: View {
     let open: (Actor) -> Void
     init(open: @escaping (Actor) -> Void) { self.open = open }
     @Environment(Session.self) private var session
+    @Environment(MobileNavigation.self) private var nav
     @State private var items: [Actor] = []
     @State private var cursor: String?
     @State private var busy = true
     @State private var problem: String?
+    @State private var followProblem: String?
+    @State private var needsSignIn = false
     private struct Page: Decodable {
         let items: [Actor]?
         let cursor: String?
@@ -40,12 +43,30 @@ private struct ActivityNotifications: View {
 
     var body: some View {
         List {
+            if let followProblem {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(followProblem)
+                    if needsSignIn { NavigationLink("Sign in again") { SignInView() } }
+                }
+            }
             ForEach(items, id: \.did) { actor in
-                Button { open(actor) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(actor.displayName ?? actor.handle).fontWeight(.medium)
-                        Text("@\(actor.handle) followed you").foregroundStyle(CurrentsStyle.subtle)
-                    }.frame(minHeight: 48)
+                HStack(spacing: 10) {
+                    Button { open(actor) } label: {
+                        HStack(spacing: 10) {
+                            ActorAvatar(actor: actor, size: 44)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(actor.displayName ?? actor.handle).fontWeight(.medium).lineLimit(2)
+                                Text("@\(actor.handle) followed you")
+                                    .font(.subheadline).foregroundStyle(CurrentsStyle.subtle)
+                            }
+                        }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        #if !SKIP
+                        .contentShape(Rectangle())
+                        #endif
+                    }.buttonStyle(.plain)
+                    if let viewer = session.viewer, viewer.did != actor.did {
+                        followButton(actor, viewerDID: viewer.did)
+                    }
                 }
             }
             if busy { ProgressView("Loading activity") }
@@ -57,18 +78,69 @@ private struct ActivityNotifications: View {
         }.task { await load() }
     }
 
+    private func followButton(_ actor: Actor, viewerDID: String) -> some View {
+        let record = nav.activityFollowEdits[actor.did] ?? actor.followUri ?? ""
+        let following = nav.activityFollowEdits[actor.did] == nil
+            ? actor.youFollow == true || !record.isEmpty : !record.isEmpty
+        let working = nav.changingActivityFollows.contains(actor.did)
+        return Button {
+            Task { await toggleFollow(actor, viewerDID: viewerDID, existing: record) }
+        } label: {
+            Text(following ? "Following" : "Follow back")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .foregroundStyle(following ? CurrentsStyle.ink : CurrentsStyle.surface)
+                .background(following ? CurrentsStyle.muted : CurrentsStyle.fill)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(working || (following && record.isEmpty))
+        .accessibilityLabel(following ? "Following \(actor.displayName ?? actor.handle)" : "Follow back \(actor.displayName ?? actor.handle)")
+    }
+
+    private func toggleFollow(_ actor: Actor, viewerDID: String, existing: String) async {
+        guard session.viewer?.did == viewerDID, !nav.changingActivityFollows.contains(actor.did) else { return }
+        nav.changingActivityFollows.insert(actor.did)
+        defer { nav.changingActivityFollows.remove(actor.did) }
+        followProblem = nil
+        needsSignIn = false
+        do {
+            let record: String
+            if existing.isEmpty {
+                record = try await session.api.follow(actor.did)
+            } else {
+                try await session.api.unfollow(existing, viewerDID: viewerDID)
+                record = ""
+            }
+            guard session.viewer?.did == viewerDID else { return }
+            nav.activityFollowEdits[actor.did] = record
+        } catch {
+            guard session.viewer?.did == viewerDID else { return }
+            if case APIError.scopeMissing = error { needsSignIn = true }
+            followProblem = session.message(for: error)
+        }
+    }
+
     private func load() async {
         busy = true
         defer { busy = false }
         do {
             var query = [URLQueryItem(name: "limit", value: "30")]
             if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
-            let data = try await session.api.request("/api/me/social", query: query)
+            let data = try await session.api.request("/api/me/social", query: query, reload: cursor == nil)
             let page = try JSONDecoder().decode(Page.self, from: data)
             try Task.checkCancellation()
             let first = cursor == nil
             let seen = Set(items.map { $0.did })
-            items.append(contentsOf: (page.items ?? []).filter { !seen.contains($0.did) })
+            let incoming = page.items ?? []
+            for actor in incoming {
+                if let edited = nav.activityFollowEdits[actor.did], edited == (actor.followUri ?? ""),
+                   !nav.changingActivityFollows.contains(actor.did) {
+                    nav.activityFollowEdits.removeValue(forKey: actor.did)
+                }
+            }
+            items.append(contentsOf: incoming.filter { !seen.contains($0.did) })
             cursor = page.cursor
             problem = nil
             if first && page.unseenCount > 0 { _ = try? await session.api.request("/api/me/social/seen", method: "POST") }

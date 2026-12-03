@@ -121,6 +121,7 @@ import SkipKeychain
                 do { try forget() } catch { problem = "Could not clear the expired session." }
                 return "Your session expired. Sign in again."
             case .expiredCursor: return "This feed has refreshed. Load the latest images."
+            case .scopeMissing: return "Sign in again to grant Currents the permissions it needs."
             }
         }
         if let failure = error as? AppProblem { return failure.message }

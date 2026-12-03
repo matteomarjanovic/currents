@@ -9,7 +9,11 @@ struct SaveDetail: View {
     @State private var revealed = false
     @State private var focus = false
     @State private var panel = ""
-    @State private var expanded = false
+    @State private var showsCollections = false
+    @State private var collectionToOpen: CollectionItem?
+    @State private var sheetAction: ImageAction?
+    @State private var actionBusy = false
+    @State private var actionProblem: String?
     @State private var history = false
     @State private var scrollVersion = 0
 
@@ -36,11 +40,37 @@ struct SaveDetail: View {
         .navigationTitle("").inlineTitle()
         .onChange(of: current) { _, _ in
             revealed = false
-            expanded = false
+            showsCollections = false
             if var entry = nav.runs[key] { entry.selected = save; nav.runs[key] = entry }
         }
         .sheet(isPresented: Binding(get: { !panel.isEmpty }, set: { if !$0 { panel = "" } })) {
-            ImageActions(save: save, mode: panel == "Actions" ? SaveSheetMode.actions : SaveSheetMode.destinations)
+            ImageActions(save: save, mode: panel == "Actions" ? SaveSheetMode.actions : SaveSheetMode.destinations,
+                         initialAction: panel == "Actions" ? sheetAction : nil)
+        }
+        .sheet(isPresented: $showsCollections, onDismiss: openSelectedCollection) {
+            NavigationStack {
+                ImageCollections(uri: current) { collection in
+                    collectionToOpen = collection
+                    showsCollections = false
+                }
+                .navigationTitle("In other collections")
+                .inlineTitle()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { showsCollections = false }
+                    }
+                }
+            }
+            #if os(iOS) && !SKIP
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.resizes)
+            #endif
+        }
+        .alert("Image actions", isPresented: Binding(get: { actionProblem != nil }, set: { if !$0 { actionProblem = nil } })) {
+            Button("OK") { actionProblem = nil }
+        } message: {
+            Text(actionProblem ?? "")
         }
         #if os(macOS)
         .sheet(isPresented: $focus) { ImageFocus(save: save, reveal: revealed) }
@@ -80,17 +110,11 @@ struct SaveDetail: View {
                         .font(CurrentsStyle.font(14))
                 }
                 Spacer()
-                Button { panel = "Actions" } label: {
-                    Image(systemName: "ellipsis").frame(width: 32, height: 32)
-                        .background(CurrentsStyle.paper).clipShape(Circle()).frame(width: 48, height: 48)
-                }.accessibilityLabel("Image actions")
+                actionsMenu
             }.foregroundStyle(CurrentsStyle.subtle)
             if let credit = save.content.attribution?.credit { Text("Credit: \(credit)").font(.footnote) }
             if let license = save.content.attribution?.license { Text("License: \(license)").font(.footnote) }
-            DisclosureGroup("In other collections", isExpanded: $expanded) {
-                if expanded { ImageCollections(uri: current) }
-            }.font(CurrentsStyle.font(14)).padding(16)
-                .overlay { RoundedRectangle(cornerRadius: 16).stroke(CurrentsStyle.subtle.opacity(0.22)) }
+            otherCollections
             HStack {
                 Spacer()
                 Button { panel = "Save" } label: {
@@ -101,6 +125,77 @@ struct SaveDetail: View {
             Text("Related").font(CurrentsStyle.font(18, relativeTo: .headline)).fontWeight(.medium)
                 .accessibilityAddTraits(.isHeader).padding(.bottom, 12)
         }
+    }
+
+    private var commands: ImageActionCommands {
+        ImageActionCommands(save: save, session: session, nav: nav)
+    }
+
+    @ViewBuilder private var actionsMenu: some View {
+        let menu = Menu {
+            ForEach(ImageAction.allCases, id: \.self) { action in
+                if action == .share {
+                    ShareLink(item: commands.link) { Label(action.rawValue, systemImage: action.symbol) }
+                } else {
+                    let title = action == .create || action == .report ? action.rawValue + "…" : action.rawValue
+                    Button { runAction(action) } label: { Label(title, systemImage: action.symbol) }
+                }
+            }
+        } label: {
+            Group {
+                if actionBusy { ProgressView() }
+                else { Image(systemName: "ellipsis") }
+            }.frame(width: 44, height: 44)
+                .foregroundStyle(CurrentsStyle.ink)
+        }.accessibilityLabel("Image actions").disabled(actionBusy)
+
+        #if !SKIP
+        if #available(iOS 26, macOS 26, *) {
+            menu.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            menu.background(.regularMaterial, in: Circle())
+        }
+        #else
+        menu.background(CurrentsStyle.surface).clipShape(Circle())
+        #endif
+    }
+
+    private func runAction(_ action: ImageAction) {
+        if action == .create || action == .report || (action == .hide && session.viewer == nil) {
+            sheetAction = action
+            panel = "Actions"
+            return
+        }
+        guard !actionBusy else { return }
+        let commands = commands
+        actionBusy = true
+        Task {
+            defer { actionBusy = false }
+            do { try await commands.perform(action) }
+            catch { actionProblem = session.message(for: error) }
+        }
+    }
+
+    private var otherCollections: some View {
+        Button { showsCollections = true } label: {
+            HStack(spacing: 10) {
+                Label("In other collections", systemImage: "rectangle.stack")
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(CurrentsStyle.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(.plain)
+    }
+
+    private func openSelectedCollection() {
+        guard let collectionToOpen else { return }
+        self.collectionToOpen = nil
+        nav.openCollection(collectionToOpen)
     }
 
     private var historyOverlay: some View {
@@ -143,23 +238,117 @@ struct SaveDetail: View {
 
 struct ImageCollections: View {
     let uri: String
-    @Environment(MobileNavigation.self) private var nav
+    let open: (CollectionItem) -> Void
     @Environment(Session.self) private var session
+    @Environment(MobileNavigation.self) private var nav
     @State private var items: [CollectionItem] = []
-    @State private var status = "Loading…"
+    @State private var loading = true
+    @State private var problem: String?
+    @State private var favouriteProblem: String?
+    @State private var needsSignIn = false
+
     var body: some View {
-        VStack(alignment: .leading) {
-            if items.isEmpty { Text(status).foregroundStyle(CurrentsStyle.subtle) }
-            ForEach(items) { item in
-                Button(item.name) { nav.openCollection(item) }.frame(minHeight: 44)
+        List {
+            if let favouriteProblem {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(favouriteProblem)
+                    if needsSignIn { NavigationLink("Sign in again") { SignInView() } }
+                }
             }
-        }.task(id: uri) {
-            do {
-                let data = try await session.api.request("/xrpc/is.currents.feed.getImageCollections",
-                    query: [URLQueryItem(name: "uri", value: uri)])
-                items = try JSONDecoder().decode(CollectionsPage.self, from: data).collections
-                status = "No other collections yet."
-            } catch { status = session.message(for: error) }
+            if loading { ProgressView("Loading collections") }
+            else if let problem {
+                Text(problem)
+                Button("Try again") { Task { await load() } }
+            } else if items.isEmpty {
+                Text("No other collections yet.").foregroundStyle(.secondary)
+            }
+            ForEach(items) { item in
+                HStack(spacing: 8) {
+                    collectionRow(item)
+                    if let viewer = session.viewer, let author = item.author, viewer.did != author.did {
+                        favouriteButton(item, viewerDID: viewer.did)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .task(id: uri) { await load() }
+    }
+
+    private func collectionRow(_ item: CollectionItem) -> some View {
+        Button { open(item) } label: {
+            HStack(spacing: 12) {
+                CollectionThumbnail(item: item, prefs: session.prefs)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.name).lineLimit(2)
+                    if let author = item.author {
+                        Text(author.displayName ?? author.handle).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            #if !SKIP
+            .contentShape(Rectangle())
+            #endif
+        }.buttonStyle(.plain)
+            .accessibilityLabel(item.name)
+            .accessibilityValue(item.author?.displayName ?? item.author?.handle ?? "")
+    }
+
+    private func favouriteButton(_ item: CollectionItem, viewerDID: String) -> some View {
+        let isFavourite = nav.favouriteURI(for: item) != nil
+        let changing = nav.changingFavourites.contains(item.uri)
+        return Button {
+            Task { await toggleFavourite(item, viewerDID: viewerDID) }
+        } label: {
+            Group {
+                if changing { ProgressView() }
+                else { Image(systemName: isFavourite ? "star.fill" : "star") }
+            }.frame(width: 44, height: 44)
+                #if !SKIP
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.plain)
+        .disabled(changing || (!isFavourite && (item.cid ?? "").isEmpty))
+        .accessibilityLabel(isFavourite ? "Remove \(item.name) from favourites" : "Add \(item.name) to favourites")
+    }
+
+    private func load() async {
+        loading = true
+        problem = nil
+        defer { loading = false }
+        do {
+            let data = try await session.api.request("/xrpc/is.currents.feed.getImageCollections",
+                query: [URLQueryItem(name: "uri", value: uri)], reload: true)
+            try Task.checkCancellation()
+            items = try JSONDecoder().decode(CollectionsPage.self, from: data).collections
+            nav.reconcileFavourites(with: items)
+        } catch { if !Task.isCancelled { problem = session.message(for: error) } }
+    }
+
+    private func toggleFavourite(_ item: CollectionItem, viewerDID: String) async {
+        guard session.viewer?.did == viewerDID, !nav.changingFavourites.contains(item.uri) else { return }
+        nav.changingFavourites.insert(item.uri)
+        defer { nav.changingFavourites.remove(item.uri) }
+        favouriteProblem = nil
+        needsSignIn = false
+        do {
+            let favourite: String?
+            if let existing = nav.favouriteURI(for: item) {
+                try await session.api.removeFavourite(existing, viewerDID: viewerDID)
+                favourite = nil
+            } else {
+                favourite = try await session.api.addFavourite(item)
+            }
+            guard session.viewer?.did == viewerDID else { return }
+            var edited = item
+            edited.viewer = CollectionItem.Viewer(pinned: item.viewer?.pinned, favourite: favourite)
+            nav.editedFavourites[item.uri] = edited
+        } catch {
+            guard session.viewer?.did == viewerDID else { return }
+            if case APIError.scopeMissing = error { needsSignIn = true }
+            favouriteProblem = session.message(for: error)
         }
     }
 }

@@ -10,6 +10,11 @@ struct ImageRun {
     let images: [Save]
 }
 
+struct UnsortedRoute {
+    let did: String
+    let selecting: String?
+}
+
 @MainActor @Observable final class MobileNavigation {
     private var paths: [MobileTab: [String]] = [:]
     var path: [String] {
@@ -26,21 +31,16 @@ struct ImageRun {
             runs.removeValue(forKey: key)
             collections.removeValue(forKey: key)
             actors.removeValue(forKey: key)
-            librarySources.removeValue(forKey: key)
+            unsortedActors.removeValue(forKey: key)
+            similarLibrarySaves.removeValue(forKey: key)
         }
         paths[tab] = next
     }
     var runs: [String: ImageRun] = [:]
     var collections: [String: CollectionItem] = [:]
     var actors: [String: Actor] = [:]
-    var librarySources: [String: LibrarySource] = [:]
-
-    func openLibrary(_ source: LibrarySource) {
-        let key = UUID().uuidString
-        librarySources[key] = source
-        path.append(key)
-    }
-
+    var unsortedActors: [String: UnsortedRoute] = [:]
+    var similarLibrarySaves: [String: String] = [:]
     func openCollection(_ item: CollectionItem) {
         let key = UUID().uuidString
         collections[key] = item
@@ -52,17 +52,87 @@ struct ImageRun {
         actors[key] = actor
         path.append(key)
     }
+
+    func openUnsorted(_ did: String, selecting: String? = nil) {
+        let key = UUID().uuidString
+        unsortedActors[key] = UnsortedRoute(did: did, selecting: selecting)
+        path.append(key)
+    }
+
+    func openSimilarInLibrary(_ save: Save) {
+        let key = UUID().uuidString
+        similarLibrarySaves[key] = save.uri
+        path.append(key)
+    }
     var mode: MobileTab = .explore
     var search = ""
     var searchType = "images"
     var color = ""
     var level = FeedLevel.general
+    var organizeGridStyle = OrganizeGridStyle.square
+    var activityFollowEdits: [String: String] = [:]
+    var changingActivityFollows: Set<String> = []
     var hidden: Set<String> = []
     var newCollections: [String: CollectionItem] = [:]
+    var changedCollectionParents: [String: String] = [:]
+    var changedCollectionPins: [String: Bool] = [:]
+    var deletedCollectionURIs: Set<String> = []
+    // Keep confirmed changes visible while the index catches up with the user's repository.
+    var editedFavourites: [String: CollectionItem] = [:]
+    var changingFavourites: Set<String> = []
+
+    func favouriteURI(for item: CollectionItem) -> String? {
+        if let edited = editedFavourites[item.uri] { return edited.viewer?.favourite }
+        return item.viewer?.favourite
+    }
+
+    func reconcileFavourites(with indexed: [CollectionItem], completeList: Bool = false) {
+        let confirmed = editedFavourites.keys.filter { uri in
+            guard !changingFavourites.contains(uri) else { return false }
+            let item = indexed.first { $0.uri == uri }
+            return (completeList || item != nil) && item?.viewer?.favourite == editedFavourites[uri]?.viewer?.favourite
+        }
+        for uri in confirmed { editedFavourites.removeValue(forKey: uri) }
+    }
+
+    func mergeFavourites(with indexed: [CollectionItem]) -> [CollectionItem] {
+        let indexedURIs = Set(indexed.map { $0.uri })
+        let visible = indexed.filter { item in
+            guard let edited = editedFavourites[item.uri] else { return true }
+            return edited.viewer?.favourite != nil
+        }
+        let added = editedFavourites.values.filter { $0.viewer?.favourite != nil && !indexedURIs.contains($0.uri) }
+        return Array(added) + visible
+    }
 
     func mergeNewCollections(with indexed: [CollectionItem]) -> [CollectionItem] {
-        for item in indexed where newCollections[item.uri] != nil { newCollections.removeValue(forKey: item.uri) }
-        return indexed + Array(newCollections.values)
+        for item in indexed {
+            if let pending = newCollections[item.uri], (item.parentUri ?? "") == (pending.parentUri ?? "") {
+                newCollections.removeValue(forKey: item.uri)
+            }
+        }
+        let indexedURIs = Set(indexed.map { $0.uri })
+        let pending = newCollections.values.filter { !indexedURIs.contains($0.uri) }
+        return (indexed + Array(pending)).map { collectionDetails(for: $0) }
+            .filter { !isCollectionDeleted($0) }
+    }
+
+    func collectionDetails(for item: CollectionItem) -> CollectionItem {
+        var current = item
+        if let parent = changedCollectionParents[item.uri] { current.parentUri = parent.isEmpty ? nil : parent }
+        if let pinned = changedCollectionPins[item.uri] {
+            current.viewer = CollectionItem.Viewer(pinned: pinned, favourite: item.viewer?.favourite)
+        }
+        return current
+    }
+
+    func isCollectionDeleted(_ item: CollectionItem) -> Bool {
+        deletedCollectionURIs.contains(item.uri) || deletedCollectionURIs.contains(item.parentUri ?? "")
+    }
+
+    func libraryOrder(_ items: [CollectionItem]) -> [CollectionItem] {
+        let visible = items.map { collectionDetails(for: $0) }.filter { !isCollectionDeleted($0) }
+        return visible.filter { $0.viewer?.pinned == true } + visible.filter { $0.viewer?.pinned != true }
     }
 
     private var indexedMemberships: [String: [Save.Membership]] = [:]
@@ -116,30 +186,35 @@ struct MobileStack<Content: View>: View {
     let tab: MobileTab
     @ViewBuilder let content: () -> Content
     @Environment(MobileNavigation.self) private var nav
-    @Environment(Session.self) private var session
 
     var body: some View {
         NavigationStack(path: nav.binding(for: tab)) {
-            content().navigationDestination(for: String.self) { key in
+            content()
+                .navigationDestination(for: String.self) { key in
                 if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
-                else if let collection = nav.collections[key] { CollectionScreen(item: collection) }
+                else if let collection = nav.collections[key] { CollectionScreen(item: collection, organizing: tab == .organize) }
                 else if let actor = nav.actors[key] { ActorLibrary(actor: actor) }
-                else if let source = nav.librarySources[key], let viewer = session.viewer { LibraryCanvas(viewer: viewer, source: source) }
+                else if let unsorted = nav.unsortedActors[key] {
+                    Gallery(endpoint: "getUnsortedSaves", query: [URLQueryItem(name: "actor", value: unsorted.did)],
+                            empty: "No unsorted images.", organizing: tab == .organize, initialSelection: unsorted.selecting)
+                        .navigationTitle("Unsorted").inlineTitle()
+                } else if let uri = nav.similarLibrarySaves[key] {
+                    Gallery(endpoint: "findSimilarInLibrary", query: [URLQueryItem(name: "uri", value: uri)],
+                            empty: "No similar images in your library.", organizing: true)
+                        .navigationTitle("Similar in library").inlineTitle()
+                }
             }
         }
-        #if os(iOS)
-        .modifier(NativeBarBehavior())
-        #endif
     }
 }
 
 struct ContentView: View {
     @Bindable var nav: MobileNavigation
     @Environment(Session.self) private var session
-    @Environment(\.layoutDirection) private var layoutDirection
     @State private var panel = ""
-    @State private var feedControlVisible = true
     @State private var choseFeed = false
+    @State private var feedCollection: CollectionItem?
+    @State private var feedCollectionProblem: String?
 
     @State private var signOutFailed = false
     @AppStorage("appearance") private var appearance = "System"
@@ -152,19 +227,37 @@ struct ContentView: View {
         .tint(CurrentsStyle.ink)
         .preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .onChange(of: nav.mode) { _, _ in nav.exploreDestination = nil }
+        .onChange(of: nav.deletedCollectionURIs) { _, _ in
+            if let feedCollection, nav.isCollectionDeleted(feedCollection) {
+                self.feedCollection = nil
+            }
+            if let viewer = session.viewer, let uri = rememberedFeedCollectionURI, nav.deletedCollectionURIs.contains(uri) {
+                UserDefaults.standard.removeObject(forKey: "exploreFeedCollection." + viewer.did)
+            }
+        }
         .alert("Could not sign out", isPresented: $signOutFailed) { Button("OK") {} }
         .sheet(isPresented: Binding(get: { !panel.isEmpty }, set: { if !$0 { panel = "" } })) {
             NavigationStack {
-                if panel == "Settings" { AccountView() }
+                if panel == "Collection feed", let viewer = session.viewer {
+                    ExploreCollectionPicker(viewerDID: viewer.did, selectedURI: feedCollection?.uri) { collection in
+                        UserDefaults.standard.set(collection.uri, forKey: "exploreFeedCollection." + viewer.did)
+                        feedCollection = collection
+                        panel = ""
+                    }
+                } else if panel == "Edit profile", let viewer = session.viewer {
+                    ProfileEditor(viewerDID: viewer.did)
+                } else if panel == "Settings" { AccountView() }
                 else if panel == "Notifications" { NotificationsView() }
                 else { SignInView().navigationTitle("Log in") }
             }.environment(nav)
         }
         .task(id: session.viewer?.did ?? "") {
-            guard session.viewer != nil else { return }
+            guard let viewer = session.viewer else { return }
+            let gridStyle = UserDefaults.standard.string(forKey: "organizeGridStyle." + viewer.did)
+            nav.organizeGridStyle = gridStyle.flatMap { OrganizeGridStyle(rawValue: $0) } ?? .square
             if let data = try? await session.api.request("/api/feed/preferences"),
                let preference = try? JSONDecoder().decode(DefaultFeed.self, from: data), !choseFeed, !Task.isCancelled {
-                nav.level = preference.defaultFeed == "new-worlds" ? .newWorlds : preference.defaultFeed == "general" ? .general : .personal
+                nav.level = preference.defaultFeed == "general" ? .general : .personal
             }
         }
     }
@@ -174,16 +267,16 @@ struct ContentView: View {
     @ViewBuilder private var tabs: some View {
         if #available(iOS 18, macOS 15, *) {
             TabView(selection: $nav.mode) {
-                Tab(value: MobileTab.profile) { profile } label: { ProfileTabLabel(actor: session.viewer) }
                 Tab("Explore", systemImage: "safari", value: MobileTab.explore) { explore }
                 Tab("Organize", systemImage: "folder", value: MobileTab.organize) { organize }
+                Tab(value: MobileTab.profile) { profile } label: { ProfileTabLabel(actor: session.viewer) }
                 Tab(value: MobileTab.search, role: .search) { search }
             }
         } else {
             TabView(selection: $nav.mode) {
-                profile.tabItem { ProfileTabLabel(actor: session.viewer) }.tag(MobileTab.profile)
                 explore.tabItem { Label("Explore", systemImage: "safari") }.tag(MobileTab.explore)
                 organize.tabItem { Label("Organize", systemImage: "folder") }.tag(MobileTab.organize)
+                profile.tabItem { ProfileTabLabel(actor: session.viewer) }.tag(MobileTab.profile)
                 search.tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(MobileTab.search)
             }
         }
@@ -191,16 +284,125 @@ struct ContentView: View {
 
     private var explore: some View {
         MobileStack(tab: MobileTab.explore) {
-            feedPages
-                .onAppear { feedControlVisible = true }
-                .onChange(of: nav.level) { _, _ in feedControlVisible = true }
+            exploreContent
                 .navigationTitle("")
                 .inlineTitle()
                 .toolbar { ToolbarItem(placement: .principal) { feedSelector } }
-                #if os(iOS) || SKIP
-                .toolbar(feedControlVisible ? Visibility.visible : Visibility.hidden, for: .navigationBar)
-                #endif
         }
+    }
+
+    private var exploreFeedKey: String {
+        nav.level == .collection ? feedCollection?.uri ?? "Collection" : nav.level.rawValue
+    }
+
+    private var rememberedFeedCollectionURI: String? {
+        guard let viewer = session.viewer else { return nil }
+        return UserDefaults.standard.string(forKey: "exploreFeedCollection." + viewer.did)
+    }
+
+    @ViewBuilder private var exploreContent: some View {
+        let feed = exploreFeed.id(exploreFeedKey)
+        if nav.level == .collection, let collection = feedCollection {
+            #if SKIP
+            VStack(spacing: 0) {
+                feed
+                chooseFeedCollection(collection)
+                    .background(CurrentsStyle.surface)
+                    .clipShape(Capsule())
+                    .padding(8)
+            }
+            #else
+            if #available(iOS 26, macOS 26, *) {
+                feed.safeAreaBar(edge: .bottom, spacing: 0) {
+                    chooseFeedCollection(collection)
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive())
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 6)
+                }
+            } else {
+                feed.safeAreaInset(edge: .bottom, spacing: 0) {
+                    chooseFeedCollection(collection)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 6)
+                }
+            }
+            #endif
+        } else {
+            feed
+        }
+    }
+
+    @ViewBuilder private var exploreFeed: some View {
+        if nav.level == .collection {
+            if let collection = feedCollection {
+                Gallery(endpoint: "getFeed",
+                        query: [URLQueryItem(name: "collection", value: collection.uri),
+                                URLQueryItem(name: "excludeSaved", value: "true")],
+                        empty: "No related images yet. Try a collection with more images.")
+            } else if let uri = rememberedFeedCollectionURI {
+                VStack(spacing: 12) {
+                    if let feedCollectionProblem {
+                        Text(feedCollectionProblem).multilineTextAlignment(.center)
+                        Button("Try again") { Task { await restoreFeedCollection(uri) } }
+                        chooseFeedCollection()
+                    } else {
+                        ProgressView("Opening collection feed")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task(id: uri) { await restoreFeedCollection(uri) }
+            } else {
+                chooseFeedCollection()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            Gallery(endpoint: "getFeed",
+                    query: [URLQueryItem(name: "personalized", value: nav.level == .personal ? "1" : "0")],
+                    empty: "No images in this feed yet.")
+        }
+    }
+
+    private func restoreFeedCollection(_ uri: String) async {
+        guard let did = session.viewer?.did else { return }
+        feedCollectionProblem = nil
+        do {
+            let page = try await session.api.page("getCollectionSaves",
+                query: [URLQueryItem(name: "collection", value: uri)], cursor: nil, limit: 1)
+            try Task.checkCancellation()
+            guard session.viewer?.did == did, nav.level == .collection, feedCollection == nil else { return }
+            guard let collection = page.collection else {
+                throw AppProblem(message: "This collection is no longer available.")
+            }
+            feedCollection = collection
+        } catch {
+            guard !Task.isCancelled, session.viewer?.did == did, nav.level == .collection, feedCollection == nil else { return }
+            feedCollectionProblem = session.message(for: error)
+        }
+    }
+
+    private func chooseFeedCollection(_ collection: CollectionItem? = nil) -> some View {
+        let title = collection?.name ?? "Choose a collection"
+        return Button {
+            panel = "Collection feed"
+        } label: {
+            HStack(spacing: 6) {
+                if let collection {
+                    CollectionThumbnail(item: collection, prefs: session.prefs, size: 28)
+                }
+                Text(title).lineLimit(1)
+                Image(systemName: collection == nil ? "chevron.down" : "chevron.up").font(.footnote)
+            }
+            .padding(.horizontal, collection == nil ? 12.0 : 8.0)
+            .frame(minHeight: 44)
+            #if !SKIP
+            .contentShape(Rectangle())
+            #endif
+        }
+        .accessibilityLabel("Choose feed collection")
+        .accessibilityValue(title)
     }
 
     @ViewBuilder private var organize: some View {
@@ -223,81 +425,22 @@ struct ContentView: View {
         MobileStack(tab: MobileTab.search) { SearchPage { panel = "Login" } }
     }
 
-    private var feedPages: some View {
-        TabView(selection: Binding(get: { nav.level }, set: { selectFeed($0) })) {
-            ForEach(FeedLevel.allCases, id: \.self) { level in
-                feed(level).tag(level)
-            }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-    }
-
-    private func feed(_ level: FeedLevel) -> some View {
-        Gallery(endpoint: "getFeed", query: [URLQueryItem(name: "personalized", value: level.value)],
-                empty: "No images in this feed yet.", onScrollDirection: { visible in
-                    if nav.level == level { feedControlVisible = visible }
-                })
-    }
-
-    private func selectFeed(_ level: FeedLevel) {
-        guard nav.level != level else { return }
-        if session.viewer == nil && level != .general { panel = "Login" }
-        else { choseFeed = true; nav.level = level }
-    }
-
-    private var feedSwipe: some Gesture {
-        DragGesture(minimumDistance: 24).onEnded { value in
-            let x = value.translation.width
-            let y = value.translation.height
-            guard abs(x) > abs(y) else { return }
-            let towardNext = layoutDirection == .rightToLeft ? x > 0 : x < 0
-            if let level = nav.level.neighbor(towardNext ? 1 : -1) { selectFeed(level) }
-        }
-    }
-
     private var feedSelector: some View {
-        HStack(spacing: 0) {
-            feedArrow(previous: true)
-            Text(nav.level.rawValue)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(minWidth: 86, minHeight: 44)
-                #if !SKIP
-                .contentShape(Rectangle())
-                #endif
-                .gesture(feedSwipe)
-                .accessibilityLabel("Current feed")
-                .accessibilityValue(nav.level.rawValue)
-                .accessibilityIdentifier("feedSelection")
-            feedArrow(previous: false)
+        Picker("Feed", selection: Binding(get: { nav.level }, set: { level in
+            if session.viewer == nil && level != .general { panel = "Login" }
+            else {
+                choseFeed = true
+                nav.level = level
+                if level == .collection && feedCollection == nil && rememberedFeedCollectionURI == nil {
+                    panel = "Collection feed"
+                }
+            }
+        })) {
+            ForEach(FeedLevel.allCases, id: \.self) { level in Text(level.rawValue).tag(level) }
         }
-        .feedSelectorMaterial()
-    }
-
-    private func feedArrow(previous: Bool) -> some View {
-        let neighbor = nav.level.neighbor(previous ? -1 : 1)
-        #if SKIP
-        let pointsLeft = layoutDirection == .rightToLeft ? !previous : previous
-        let symbol = pointsLeft ? "chevron.left" : "chevron.right"
-        #else
-        let symbol = previous ? "chevron.backward" : "chevron.forward"
-        #endif
-        return Button {
-            if let neighbor { selectFeed(neighbor) }
-        } label: {
-            Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
-                .frame(width: 44, height: 44)
-                #if !SKIP
-                .contentShape(Rectangle())
-                #endif
-        }
-        .buttonStyle(.plain)
-        .disabled(neighbor == nil)
-        .opacity(neighbor == nil ? 0.3 : 1.0)
-        .accessibilityLabel(previous ? "Previous feed" : "Next feed")
-        .accessibilityHint(neighbor?.rawValue ?? "")
+        .pickerStyle(.segmented)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("feedTabs")
     }
 
     @ViewBuilder private var profileActions: some View {
@@ -306,6 +449,7 @@ struct ContentView: View {
         Button { panel = "Settings" } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
         Menu {
             if session.viewer != nil {
+                Button { panel = "Edit profile" } label: { Label("Edit profile", systemImage: "pencil") }
                 Link("Import from Pinterest", destination: CurrentsAPI.address("/import/pinterest"))
             }
             Link("Blog", destination: CurrentsAPI.address("/blog"))

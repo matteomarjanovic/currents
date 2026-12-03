@@ -1,170 +1,208 @@
 import SwiftUI
 import SkipKit
 
-struct LibrarySource: Hashable {
-    let id: String
-    let name: String
-    static let all = LibrarySource(id: "", name: "All saves")
-    static let unsorted = LibrarySource(id: "unsorted", name: "Unsorted")
-}
-
 struct LibraryView: View {
     let viewer: Actor
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var nav
     @State private var items: [CollectionItem] = []
+    @State private var loading = true
+    @State private var refreshing = false
+    @State private var requestVersion = 0
+    @State private var unsortedRevision = 0
     @State private var problem: String?
-    @State private var selection: LibrarySource?
+    @State private var tab = "Collections"
     @State private var action = ""
-    #if !SKIP
-    @State private var columns = NavigationSplitViewVisibility.all
-    @State private var compactColumn = NavigationSplitViewColumn.sidebar
-    #endif
+    @State private var draft = ""
+    @State private var query = ""
 
     var body: some View {
-        Group {
-            #if SKIP
-            MobileStack(tab: MobileTab.organize) { sources }
-            #else
-            NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-                sources
-            } detail: {
-                MobileStack(tab: MobileTab.organize) { LibraryCanvas(viewer: viewer, source: selection ?? .all) }
+        MobileStack(tab: MobileTab.organize) {
+            Group {
+                if tab == "All" {
+                    allSaves
+                } else {
+                    collections
+                }
             }
-            .navigationSplitViewStyle(.balanced)
-            .onChange(of: selection) { _, _ in nav.setPath([], for: .organize) }
-            #endif
+            .navigationTitle("")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("Organize content", selection: $tab) {
+                        Text("Collections").tag("Collections")
+                        Text("All").tag("All")
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityIdentifier("organizeTabs")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Create collection") { action = "Collection" }
+                        Button("Upload images") { action = "Upload" }
+                    } label: { Label("Add", systemImage: "plus") }
+                }
+            }
         }
         .task(id: viewer.did) { await refresh() }
         .sheet(isPresented: Binding(get: { !action.isEmpty }, set: { if !$0 { action = "" } })) {
-            NavigationStack {
-                if action == "Upload" { UploadView(items: items) }
-                else {
+            if action == "Upload" {
+                NavigationStack { UploadView(items: items) }
+            } else {
+                NavigationStack {
                     NewCollectionView(items: items) { item in
                         nav.newCollections[item.uri] = item
                         items.append(item)
                         action = ""
                     }
                 }
+                #if os(iOS) && !SKIP
+                .presentationDetents([.medium, .large])
+                .presentationContentInteraction(.resizes)
+                .presentationDragIndicator(.visible)
+                #endif
             }
         }
     }
 
-    private var sources: some View {
-        Group {
-            #if SKIP
-            List { sourceRows }
-            #else
-            List(selection: $selection) { sourceRows }
-            #endif
-        }
-        .navigationTitle("Organize")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Create collection") { action = "Collection" }
-                    Button("Upload images") { action = "Upload" }
-                } label: { Label("Add", systemImage: "plus") }
-            }
-        }
-        .refreshable { await refresh() }
+    private var allSaves: some View {
+        Gallery(endpoint: query.isEmpty ? "getLibrarySaves" : "searchLibrarySaves",
+                query: query.isEmpty ? [] : [URLQueryItem(name: "q", value: query)],
+                empty: "No saves here yet.", organizing: true)
+            .id(query)
+            .searchable(text: $draft, prompt: "Search your library")
+            .onSubmit(of: .search) { query = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .onChange(of: draft) { _, value in if value.isEmpty { query = "" } }
     }
 
-    @ViewBuilder private var sourceRows: some View {
-        Section("My library") {
-            row(.all, icon: "photo.on.rectangle")
-            row(.unsorted, icon: "tray")
-        }
-        Section("Collections") {
-            ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
-                row(LibrarySource(id: item.uri, name: item.name), icon: "folder")
-                ForEach(items.filter { $0.parentUri == item.uri }) { section in
-                    row(LibrarySource(id: section.uri, name: section.name), icon: "folder")
-                        .padding(.leading, 18)
-                }
-            }
-            if let problem {
-                Text(problem)
-                Button("Try again") { Task { await refresh() } }
-            }
-        }
-    }
-
-    private func row(_ source: LibrarySource, icon: String) -> some View {
+    @ViewBuilder private var collections: some View {
+        let roots = nav.libraryOrder(items).filter { ($0.parentUri ?? "").isEmpty }
         #if SKIP
-        Button { nav.openLibrary(source) } label: { Label(source.name, systemImage: icon) }
+        ComposeView { context in
+            CollectionBrowserGrid(context, items: roots,
+                unsortedTitle: AnyView(unsortedTitle), unsortedRail: AnyView(unsortedRail),
+                collectionsTitle: AnyView(LibrarySectionHeading(title: "Collections")),
+                footer: AnyView(collectionStatus(empty: roots.isEmpty)),
+                refreshing: refreshing, onRefresh: { Task { await refreshCollections() } },
+                card: { item in AnyView(CollectionCover(item: item)) })
+        }
+        .background(CurrentsStyle.wash)
         #else
-        NavigationLink(value: source) { Label(source.name, systemImage: icon) }
+        RefreshableScrollView(refresh: refreshCollections) {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                Section {
+                    unsortedRail
+                } header: {
+                    unsortedTitle
+                }
+                Section {
+                    CollectionGrid(items: roots)
+                    collectionStatus(empty: roots.isEmpty)
+                } header: {
+                    LibrarySectionHeading(title: "Collections")
+                }
+            }.padding(.bottom, 16)
+        }
+        .background(CurrentsStyle.wash)
         #endif
     }
 
-    private func refresh() async {
+    private var unsortedTitle: some View {
+        LibrarySectionHeading(title: "Unsorted") { nav.openUnsorted(viewer.did) }
+    }
+
+    private var unsortedRail: some View {
+        Gallery(endpoint: "getUnsortedSaves",
+                query: [URLQueryItem(name: "actor", value: viewer.did)],
+                empty: "No unsorted images.", horizontal: true, refreshRevision: unsortedRevision, organizing: true)
+            .frame(height: 116)
+            .accessibilityIdentifier("unsortedRail")
+    }
+
+    @ViewBuilder private func collectionStatus(empty: Bool) -> some View {
+        if loading && !refreshing { ProgressView("Loading collections").padding(12) }
+        else if let problem {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(problem)
+                Button("Try again") { Task { await refresh() } }
+            }.padding(12)
+        } else if empty {
+            Text("No collections yet.").foregroundStyle(.secondary).padding(12)
+        }
+    }
+
+    private func refreshCollections() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        unsortedRevision += 1
+        await refresh(reload: true)
+    }
+
+    private func refresh(reload: Bool = false) async {
+        requestVersion += 1
+        let version = requestVersion
+        loading = true
+        defer { if requestVersion == version { loading = false } }
         do {
-            let indexed = try await session.api.collections(viewer.did)
+            let indexed = try await session.api.collections(viewer.did, reload: reload)
+            try Task.checkCancellation()
+            guard requestVersion == version else { return }
             items = nav.mergeNewCollections(with: indexed)
             problem = nil
+        } catch {
+            if !Task.isCancelled && requestVersion == version { problem = session.message(for: error) }
         }
-        catch { if !Task.isCancelled { problem = session.message(for: error) } }
     }
 }
 
-struct LibraryCanvas: View {
-    let viewer: Actor
-    let source: LibrarySource
-    @State private var draft = ""
-    @State private var query = ""
+struct LibrarySectionHeading: View {
+    let title: LocalizedStringKey
+    var open: (() -> Void)? = nil
 
     var body: some View {
-        Gallery(endpoint: !query.isEmpty ? "searchLibrarySaves" : source == .all ? "getLibrarySaves" : source == .unsorted ? "getUnsortedSaves" : "getCollectionSaves",
-                query: arguments, empty: "No saves here yet.").id(source.id + query)
-            .navigationTitle(source.name).inlineTitle()
-            .searchable(text: $draft, prompt: source == .unsorted ? "Search your library" : "Search \(source.name)")
-            .onSubmit(of: .search) { query = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .onChange(of: draft) { _, value in if value.isEmpty { query = "" } }
-            .onChange(of: source) { _, _ in draft = ""; query = "" }
-    }
-
-    private var arguments: [URLQueryItem] {
-        if !query.isEmpty {
-            var args = [URLQueryItem(name: "q", value: query)]
-            if source != .all && source != .unsorted { args.append(URLQueryItem(name: "collections", value: source.id)) }
-            return args
-        }
-        if source == .unsorted { return [URLQueryItem(name: "actor", value: viewer.did)] }
-        if source != .all { return [URLQueryItem(name: "collection", value: source.id)] }
-        return []
-    }
-}
-
-struct CollectionScreen: View {
-    let item: CollectionItem
-    @Environment(MobileNavigation.self) private var nav
-    @Environment(Session.self) private var session
-    @State private var sections: [CollectionItem] = []
-    var body: some View {
-        VStack(spacing: 8) {
-            if !sections.isEmpty {
-                Menu {
-                    ForEach(sections) { section in
-                        Button(section.name) { nav.openCollection(section) }
-                    }
-                } label: { Label("Sections", systemImage: "folder") }
+        Group {
+            if let open {
+                Button(action: open) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                    }.frame(minHeight: 44)
+                }.buttonStyle(.plain)
+            } else {
+                Text(title).padding(.vertical, 8)
             }
-            Gallery(endpoint: "getCollectionSaves", query: [URLQueryItem(name: "collection", value: item.uri)],
-                    empty: "No saves in this collection yet.")
-        }.background(CurrentsStyle.wash).navigationTitle(item.name).inlineTitle()
-        .task(id: item.uri) {
-            guard let did = item.uri.split(separator: "/").dropFirst().first else { return }
-            let args = [URLQueryItem(name: "actor", value: String(did)), URLQueryItem(name: "parent", value: item.uri)]
-            if let data = try? await session.api.request("/xrpc/is.currents.feed.getActorCollections", query: args),
-               let page = try? JSONDecoder().decode(CollectionsPage.self, from: data) { sections = page.collections }
         }
+        .font(.title2.weight(.semibold))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .background(CurrentsStyle.wash)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct CollectionSectionRail: View {
+    let items: [CollectionItem]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 12) {
+                ForEach(items) { item in
+                    CollectionCover(item: item).frame(width: 128)
+                }
+            }.padding(.horizontal, 12)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("sectionRail")
     }
 }
 
 struct NewCollectionView: View {
     let items: [CollectionItem]
     var saveAfterCreating = false
+    var fixedParent: CollectionItem? = nil
     let created: (CollectionItem) -> Void
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -173,32 +211,52 @@ struct NewCollectionView: View {
     @State private var busy = false
     @State private var problem: String?
 
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
         Form {
             TextField("Collection name", text: $name)
-            Picker("Location", selection: $parent) {
-                Text("My library").tag("")
-                ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
-                    Text(item.name).tag(item.uri)
-                }
-            }.accessibilityIdentifier("newCollectionParent")
-            Button(busy ? "Creating…" : saveAfterCreating ? "Create and save" : "Create") {
-                Task {
-                    busy = true
-                    defer { busy = false }
-                    do { created(try await session.api.createCollection(name, parent: parent)) }
-                    catch { problem = session.message(for: error) }
-                }
-            }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                .submitLabel(.done).onSubmit { create() }
+            if let fixedParent {
+                LabeledContent("Collection", value: fixedParent.name)
+            } else {
+                Picker("Location", selection: $parent) {
+                    Text("My library").tag("")
+                    ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
+                        Text(item.name).tag(item.uri)
+                    }
+                }.accessibilityIdentifier("newCollectionParent")
+            }
+            if saveAfterCreating {
+                Text("The image will be saved to this collection.").font(.footnote).foregroundStyle(.secondary)
+            }
             if let problem { Text(problem) }
         }
-        .navigationTitle("New collection")
+        .disabled(busy)
+        .navigationTitle(fixedParent == nil ? "New collection" : "New section")
+        .inlineTitle()
         .toolbar {
             if !saveAfterCreating {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
             }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(busy ? "Creating…" : "Create", action: create)
+                    .sheetConfirmationStyle().disabled(trimmedName.isEmpty || busy)
+            }
         }
         .interactiveDismissDisabled(busy)
+    }
+
+    private func create() {
+        let name = trimmedName
+        guard !name.isEmpty, !busy else { return }
+        busy = true
+        problem = nil
+        Task {
+            defer { busy = false }
+            do { created(try await session.api.createCollection(name, parent: fixedParent?.uri ?? parent)) }
+            catch { problem = session.message(for: error) }
+        }
     }
 }
 
@@ -225,7 +283,6 @@ struct UploadView: View {
         Form {
             if finished {
                 Label("Image saved", systemImage: "checkmark.circle")
-                Button("Done") { dismiss() }
             } else {
                 Section("Image") {
                     Button(file == nil ? "Choose a photo" : "Change photo") { picking = true }
@@ -241,18 +298,31 @@ struct UploadView: View {
                         ForEach(items) { item in Text(destinationName(item, among: items)).tag(item.uri) }
                     }
                 }
-                Button(busy ? "Saving…" : "Save image") { Task { await submit() } }
-                    .disabled(file == nil && remote.isEmpty)
                 if let problem { Text(problem) }
             }
         }
         .disabled(busy)
         .navigationTitle("Add an image")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
+        .inlineTitle()
+        .toolbar {
+            if !finished {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if finished {
+                    Button("Done") { dismiss() }.sheetConfirmationStyle()
+                } else {
+                    Button(busy ? "Saving…" : "Save") { Task { await submit() } }
+                        .sheetConfirmationStyle()
+                        .disabled(busy || (file == nil && remote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+        }
         .interactiveDismissDisabled(busy)
     }
 
     private func submit() async {
+        guard !busy else { return }
         let url = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         if file == nil && URL(string: url)?.scheme != "https" {
             problem = "Enter an HTTPS image URL or choose a photo."
