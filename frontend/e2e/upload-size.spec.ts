@@ -39,14 +39,27 @@ for (const size of [LIMIT, LIMIT + 1]) {
 			});
 		});
 		await page.goto('/upload');
-		await page.getByRole('button', { name: 'Select collection' }).click();
-		await page.getByRole('button', { name: /Profile.*Save without a collection/ }).click();
+		await expect(page.getByRole('button', { name: 'Browse files' })).toBeVisible({
+			timeout: 10000
+		});
+		await expect(page.getByLabel('Page or image URL')).toBeVisible();
+		await expect(page.getByRole('navigation', { name: 'Upload steps' })).toBeHidden();
 		const buffer = Buffer.alloc(size);
 		Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64').copy(buffer);
 		await page
 			.locator('input[type=file]')
 			.first()
 			.setInputFiles({ name: 'test.gif', mimeType: 'image/gif', buffer });
+		await expect(page.getByRole('heading', { name: 'Add alt text' })).toBeVisible();
+		await expect(page.getByText('Step 2 of 4')).toBeVisible();
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		await page.getByRole('button', { name: 'Continue without labels' }).click();
+		await page.getByRole('button', { name: /Profile.*Save without a collection/ }).click();
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
+		await expect(
+			page.getByRole('heading', { name: 'Do these images need moderation labels?' })
+		).toBeVisible();
+		await page.getByRole('button', { name: 'Continue without labels' }).click();
 		await page.getByRole('button', { name: 'Start upload', exact: true }).click();
 		if (size > LIMIT) {
 			await expect(page.getByRole('alert')).toHaveText('Images must be 20 MB or smaller.');

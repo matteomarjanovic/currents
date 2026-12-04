@@ -33,6 +33,7 @@
 	// SPA fallback as `/index.html`, so the pathname isn't literally `/` there — a string compare
 	// would leave a logged-in user stuck on the welcome screen (no redirect) with the nav bar shown.
 	const isHome = $derived(page.route.id === '/(with-navbar)');
+	const isUpload = $derived(page.route.id === '/(with-navbar)/upload');
 	const isPublic = $derived(
 		isHome ||
 			page.url.pathname.startsWith('/explore') ||
@@ -126,12 +127,20 @@
 			user={headerUser}
 			landing={isHome}
 			fadeContent={!isHome && !displayedSaveStack.length}
+			mobileTitle={isUpload ? 'Upload images' : undefined}
 		/>
 	{/if}
 	{#if isHome && !headerUser}
 		{@render children()}
 	{:else if !isHome}
-		<main class="p-2 pb-[calc(5rem+env(safe-area-inset-bottom))] md:p-4">
+		<main
+			class={[
+				'p-2 pb-(--mobile-bottom-bar-clearance) md:p-4',
+				isUpload &&
+					'max-md:fixed max-md:inset-x-0 max-md:top-[calc(3.75rem+env(safe-area-inset-top))] max-md:bottom-(--mobile-bottom-bar-clearance) max-md:pb-0'
+			]}
+			style:--mobile-bottom-bar-clearance="calc(5rem + env(safe-area-inset-bottom))"
+		>
 			{@render children()}
 		</main>
 	{/if}
