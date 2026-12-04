@@ -5,6 +5,15 @@ missing appview rows are not proof that a PDS record was deleted. Maintenance
 repairs surviving records on the PDS and lets TAP update the appview normally.
 It does not recreate deleted records or recover missing image blobs.
 
+## Currents account deletion
+
+Deleting a Currents account stops repository tracking and records an opt-out
+before removing indexed records. TAP acknowledges buffered events for opted-out
+repositories without applying them. The repository lock makes this check
+atomic with account deletion. On the next sign-in, TAP starts a fresh backfill
+even if a profile event caused it to start tracking the repository in the
+meantime. A failed restart leaves the opt-out in place so sign-in can retry.
+
 ## AT Protocol account deletion (TAP)
 
 Deleting an account at its PDS does not emit an individual delete for every

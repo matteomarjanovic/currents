@@ -61,6 +61,32 @@ func (s *Server) tapRepos(ctx context.Context, action, did string) error {
 	return s.Store.OptOutJetstreamRepo(ctx, did)
 }
 
+// Caller holds the repository lock so TAP cannot apply backfill events before
+// the opt-out is cleared, or re-enable tracking during an account deletion.
+func (s *Server) restoreRepositoryTracking(ctx context.Context, did string) error {
+	state, _, err := s.Store.JetstreamRepoState(ctx, did)
+	if err != nil {
+		return err
+	}
+	if state == "opted_out" {
+		if s.IngestSource != "jetstream" {
+			// A profile signal may have enrolled the repo while we were ignoring
+			// its events. Remove it again so /repos/add starts a fresh backfill.
+			if err := s.tapRepos(ctx, "remove", did); err != nil {
+				return err
+			}
+		}
+		return s.tapRepos(ctx, "add", did)
+	}
+	// New accounts and deletions from before opt-outs were stored.
+	if actor, err := s.Store.GetActorByDID(ctx, did); err == nil && actor == nil {
+		if err := s.tapRepos(ctx, "add", did); err != nil {
+			slog.Warn("repo tracking on login", "did", did, "err", err)
+		}
+	}
+	return nil
+}
+
 // APIAccountDelete deletes the viewer's account: refuses while a Polar
 // subscription is active, stops TAP sync, wipes the appview DB, and — when
 // requested — queues the background PDS wipe. Every step is idempotent, so a
