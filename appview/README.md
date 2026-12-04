@@ -172,6 +172,9 @@ Deletion returns 202 after queueing; cleanup survives restarts and PDS rate
 limits. Both verify the PDS and coordinate with imports.
 
 Use `appview repair-orphans --did <did> --dry-run` to inspect an account.
+Use `appview purge-stale-saves --did <did>` to preview indexed saves missing
+from the account's PDS. Add `--apply` after reviewing the preview to remove
+those stale entries from the index.
 The full rules, grace period, OAuth requirements, operator commands and
 verification steps are in [repository maintenance guide](../docs/REPOSITORY_MAINTENANCE.md).
 The existing `APPVIEW_MODE=repair` remains the embedding/enrichment backfill.
