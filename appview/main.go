@@ -45,6 +45,15 @@ func main() {
 				},
 			},
 			{
+				Name:   "purge-stale-saves",
+				Usage:  "find stale indexed saves and remove PDS-confirmed candidates with --did and --apply",
+				Action: runPurgeStaleSaves,
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "did", Usage: "check indexed saves for this DID against its PDS"},
+					&cli.BoolFlag{Name: "apply", Usage: "remove confirmed stale saves from the index (requires --did)"},
+				},
+			},
+			{
 				Name:   "repair-pinterest-imports",
 				Usage:  "inspect or queue recovery of legacy truncated Pinterest imports",
 				Action: runServer,
