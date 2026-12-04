@@ -1145,7 +1145,7 @@
 									disabled={!ok}
 									aria-pressed={isSel}
 									onclick={() => toggleSelect(item)}
-									class="relative block h-full w-full overflow-hidden rounded-lg select-none {ok
+									class="relative block h-full w-full overflow-hidden rounded-3xl select-none {ok
 										? 'cursor-pointer'
 										: 'cursor-not-allowed'}"
 									style={image?.dominantColor
@@ -1155,7 +1155,7 @@
 									{@render tileMedia(item, image, ratio)}
 									{#if ok}
 										<div
-											class="absolute inset-0 rounded-lg transition-colors {isSel
+											class="absolute inset-0 rounded-3xl transition-colors {isSel
 												? 'bg-primary/20 ring-2 ring-primary ring-inset'
 												: 'group-hover:bg-black/10'}"
 										></div>
@@ -1182,7 +1182,7 @@
 												data-uri={item.uri}
 												aria-current={selectedSaveUri === item.uri ? 'true' : undefined}
 												onclick={(event) => selectTile(event, item)}
-												class="relative block h-full w-full cursor-pointer overflow-hidden rounded-lg ring-primary transition-shadow select-none [-webkit-touch-callout:none] aria-[current=true]:ring-2"
+												class="relative block h-full w-full cursor-pointer overflow-hidden rounded-3xl ring-primary transition-shadow select-none [-webkit-touch-callout:none] aria-[current=true]:ring-2"
 												style={image?.dominantColor
 													? `background-color: ${image.dominantColor}`
 													: undefined}
@@ -1236,7 +1236,7 @@
 				{#if feed.loading}
 					{#each skeletonShapes as [w, h], i (i)}
 						<Frame width={w} height={h}>
-							<Skeleton class="h-full w-full rounded-lg" />
+							<Skeleton class="h-full w-full rounded-3xl" />
 						</Frame>
 					{/each}
 				{/if}

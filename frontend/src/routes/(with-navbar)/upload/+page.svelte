@@ -76,13 +76,7 @@
 	let suppressSelectionClick = false;
 	let describedImageId = $state<string>();
 	// undefined = nothing chosen yet; '' = the profile (unsorted, no collection).
-	let pickedCollectionUri = $state<string | undefined>(undefined);
-	let rememberedCollectionUri = $derived(
-		collections.items.some((collection) => collection.uri === collections.lastUsedUri)
-			? collections.lastUsedUri
-			: undefined
-	);
-	let selectedCollectionUri = $derived(pickedCollectionUri ?? rememberedCollectionUri);
+	let selectedCollectionUri = $state<string | undefined>(undefined);
 	let selectedCollectionName = $derived(
 		selectedCollectionUri === ''
 			? 'Profile'
@@ -193,7 +187,7 @@
 		for (const item of images) if (item.file) URL.revokeObjectURL(item.url);
 		staged = staged.filter((item) => (source === 'url' ? item.file : item.imageUrl));
 		if (source === 'url') sourceUrl = '';
-		pickedCollectionUri = undefined;
+		selectedCollectionUri = undefined;
 		describedImageId = undefined;
 		activeLabel = undefined;
 		completed = false;
@@ -1003,8 +997,9 @@
 									>
 										<CollectionSelector
 											variant="inline"
+											rememberLastUsed={false}
 											selectedUri={selectedCollectionUri}
-											onSelect={(uri) => (pickedCollectionUri = uri)}
+											onSelect={(uri) => (selectedCollectionUri = uri)}
 										/>
 									</div>
 								</div>

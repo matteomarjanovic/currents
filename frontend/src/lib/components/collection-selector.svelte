@@ -62,9 +62,10 @@
 		// Bindable so a host can present the picker without a trigger tap — the share
 		// flow opens the drawer on arrival, since choosing a collection is the whole task.
 		open?: boolean;
-		// Picker mode has no implicit selection. Callers that want a remembered default
-		// (such as /upload) pass it explicitly; action-only pickers start unselected.
+		// Picker mode has no implicit selection. Pass selectedUri to start with one.
 		selectedUri?: string;
+		// When false, skip last-used ordering and preference updates for this picker.
+		rememberLastUsed?: boolean;
 		onSelect?: (uri: string) => void;
 		onSavesChange?: (saves: { collectionUri: string; saveUri: string }[]) => void;
 		// Menu hosts keep the dialog mounted after their inline list closes.
@@ -84,6 +85,7 @@
 		onBusyChange,
 		open = $bindable(false),
 		selectedUri,
+		rememberLastUsed = true,
 		onSelect,
 		onSavesChange,
 		onCreateCollection
@@ -205,12 +207,13 @@
 		}
 		return m;
 	});
+	let selectorLastUsedUri = $derived(rememberLastUsed ? collections.lastUsedUri : '');
 	let topLevelEntries = $derived(
-		orderCollectionSelectorEntries(collections.items, collections.lastUsedUri)
+		orderCollectionSelectorEntries(collections.items, selectorLastUsedUri)
 	);
 	let drillSections = $derived(
 		drillParent
-			? orderCollectionSelectorSections(collections.items, drillParent.uri, collections.lastUsedUri)
+			? orderCollectionSelectorSections(collections.items, drillParent.uri, selectorLastUsedUri)
 			: []
 	);
 
@@ -360,7 +363,9 @@
 	function toggleCollection(uri: string) {
 		if (pickerMode) {
 			onSelect?.(uri);
-			if (!feedPicker && uri !== UNSORTED_URI) setLastUsedCollection(uri);
+			if (rememberLastUsed && !feedPicker && uri !== UNSORTED_URI) {
+				setLastUsedCollection(uri);
+			}
 			open = false;
 			return;
 		}
@@ -391,7 +396,7 @@
 
 	function handleCreated(collection: CollectionView) {
 		addCollection(collection);
-		setLastUsedCollection(collection.uri);
+		if (rememberLastUsed) setLastUsedCollection(collection.uri);
 		if (pickerMode) {
 			onSelect?.(collection.uri);
 		} else {

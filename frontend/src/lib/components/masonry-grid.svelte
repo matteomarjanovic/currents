@@ -203,7 +203,7 @@
 				style="content-visibility: auto;"
 			>
 				<div
-					class="h-full w-full overflow-hidden rounded-lg"
+					class="h-full w-full overflow-hidden rounded-3xl"
 					style={image?.dominantColor ? `background-color: ${image.dominantColor}` : undefined}
 					use:renderNearViewport={item.uri}
 				>
@@ -235,15 +235,15 @@
 		{#if loading && items.length === 0}
 			{#each skeletonShapes.slice(0, skeletonCount) as [w, h], i (i)}
 				<Frame width={w} height={h}>
-					<Skeleton class="h-full w-full rounded-lg" />
+					<Skeleton class="h-full w-full rounded-3xl" />
 				</Frame>
 			{/each}
 		{:else if loading}
 			<Frame width={3} height={4}>
-				<Skeleton class="h-full w-full rounded-lg" />
+				<Skeleton class="h-full w-full rounded-3xl" />
 			</Frame>
 			<Frame width={2} height={3}>
-				<Skeleton class="h-full w-full rounded-lg" />
+				<Skeleton class="h-full w-full rounded-3xl" />
 			</Frame>
 		{/if}
 	</BalancedMasonryGrid>

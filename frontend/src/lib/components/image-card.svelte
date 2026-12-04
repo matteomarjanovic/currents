@@ -178,7 +178,7 @@
 {/snippet}
 
 <div
-	class="group relative overflow-hidden rounded-lg"
+	class="group relative overflow-hidden rounded-3xl"
 	style={tileStyle}
 	use:longpress={{ enabled: longPressSave && mobileActions, onLongPress: handleLongPress }}
 	use:prepareDesktopControls
