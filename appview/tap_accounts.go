@@ -20,11 +20,13 @@ func applyTapRecord(ctx context.Context, handler *TapHandler, ev *TapRecordEvent
 		return err
 	}
 	defer unlock()
-	var deleted bool
-	if err := handler.Store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tap_deleted_repo WHERE did = $1)`, ev.DID).Scan(&deleted); err != nil {
+	var blocked bool
+	if err := handler.Store.pool.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM tap_deleted_repo WHERE did = $1) OR
+		EXISTS (SELECT 1 FROM jetstream_repo WHERE did = $1 AND state = 'opted_out')`, ev.DID).Scan(&blocked); err != nil {
 		return err
 	}
-	if deleted {
+	if blocked {
 		return nil // Ack stale buffered records without restoring deleted content.
 	}
 	return handleTapRecord(ctx, handler, ev)

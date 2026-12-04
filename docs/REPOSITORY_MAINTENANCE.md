@@ -5,6 +5,43 @@ missing appview rows are not proof that a PDS record was deleted. Maintenance
 repairs surviving records on the PDS and lets TAP update the appview normally.
 It does not recreate deleted records or recover missing image blobs.
 
+## Currents account deletion
+
+Deleting a Currents account stops repository tracking and records an opt-out
+before removing indexed records. TAP acknowledges buffered events for opted-out
+repositories without applying them. The repository lock makes this check
+atomic with account deletion. On the next sign-in, TAP starts a fresh backfill
+even if a profile event caused it to start tracking the repository in the
+meantime. A failed restart leaves the opt-out in place so sign-in can retry.
+
+## Stale indexed saves
+
+Use the operator command for saves that remain in the appview after their
+records disappeared from the PDS. Run it with the deployed database environment.
+
+```sh
+# List indexed save counts for owners with a missing profile or an opt-out.
+appview purge-stale-saves
+
+# Compare one account against its PDS and list the exact stale save URIs.
+appview purge-stale-saves --did did:plc:p5lv5mpxruceoo6eqmtz3plc
+
+# Recheck the same account and remove only the confirmed stale index rows.
+appview purge-stale-saves --did did:plc:p5lv5mpxruceoo6eqmtz3plc --apply
+```
+
+The inventory identifies accounts to check. A missing profile alone says
+nothing about whether a save still exists on the PDS. A targeted run requires
+every save page and an unchanged repository revision before it reports any
+stale URIs. An unavailable repository, failed page or changed revision stops
+the run. Both preview modes leave the index untouched and skip migrations.
+
+Apply holds the account's repository lock and skips accounts with an import
+or deletion underway. It removes only the account's stale saves from the
+appview. The normal save deletion path keeps counts and shared images'
+representative saves current. An error after some deletions reports how many
+completed. A rerun rechecks the PDS before continuing.
+
 ## AT Protocol account deletion (TAP)
 
 Deleting an account at its PDS does not emit an individual delete for every

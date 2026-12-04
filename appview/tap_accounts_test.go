@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -174,6 +175,83 @@ func TestTapAccountDeletionKeepsOtherSaversAndBlocksReplay(t *testing.T) {
 	}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM collection WHERE author_did = $1`, deletedAccountDID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("active status did not permit new records: %d %v", count, err)
+	}
+}
+
+func TestTapCurrentsAccountDeletionBlocksReplayUntilRelogin(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	const did = deletedAccountDID
+	uri := "at://" + did + "/" + saveNSID + "/one"
+	event := &TapRecordEvent{DID: did, Collection: saveNSID, Rkey: "one", Action: "create",
+		Record: json.RawMessage(`{"content":{"$type":"is.currents.content.text"},"text":"Kept on PDS"}`)}
+	handler := &TapHandler{Store: store}
+	if err := store.CreateUser(ctx, UserRecord{DID: did, Handle: "user.example.test", CreatedAt: testBase}); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTapRecord(ctx, handler, event); err != nil {
+		t.Fatal(err)
+	}
+
+	var allowAdd atomic.Bool
+	requests := make(chan string, 5)
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requests <- r.URL.Path:
+		default:
+			t.Errorf("unexpected extra TAP request to %s", r.URL.Path)
+		}
+		if r.URL.Path == "/repos/add" && !allowAdd.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer admin.Close()
+	s := &Server{Store: store, IngestSource: "tap", TapAdminURL: admin.URL}
+	if err := s.tapRepos(ctx, "remove", did); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteUserData(ctx, did, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	checkSave := func(want bool) {
+		t.Helper()
+		if err := applyTapRecord(ctx, handler, event); err != nil {
+			t.Fatal(err)
+		}
+		var exists bool
+		if err := store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM save WHERE uri = $1)`, uri).Scan(&exists); err != nil || exists != want {
+			t.Fatalf("save exists = %v, want %v (err %v)", exists, want, err)
+		}
+	}
+	checkSave(false)
+	restore := func() error {
+		unlock, err := store.lockRepository(ctx, did)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return s.restoreRepositoryTracking(ctx, did)
+	}
+	if err := restore(); err == nil {
+		t.Fatal("expected TAP add failure")
+	}
+	checkSave(false)
+
+	allowAdd.Store(true)
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	checkSave(true)
+	for _, want := range []string{"/repos/remove", "/repos/remove", "/repos/add", "/repos/remove", "/repos/add"} {
+		select {
+		case got := <-requests:
+			if got != want {
+				t.Fatalf("TAP called %q, want %q", got, want)
+			}
+		default:
+			t.Fatalf("TAP never called %q", want)
+		}
 	}
 }
 

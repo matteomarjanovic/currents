@@ -70,6 +70,7 @@
 		authPending = false,
 		actionsOnly = false,
 		mobileOnly = false,
+		mobileTitle,
 		scrollbarInset = 0
 	}: {
 		user: { did: string; handle: string; displayName?: string; avatar?: string } | null;
@@ -79,6 +80,7 @@
 		authPending?: boolean;
 		actionsOnly?: boolean;
 		mobileOnly?: boolean;
+		mobileTitle?: string;
 		scrollbarInset?: number;
 	} = $props();
 
@@ -639,18 +641,21 @@
 			<!-- The positioning translate lives on a wrapper: on the button itself the
 			     pressed-state translate-y-px would override it and jump the button down. -->
 			<div
-				class="pointer-events-auto fixed left-2 -translate-y-1/2 md:hidden"
+				class="pointer-events-none fixed left-2 flex max-w-[calc(100%-1rem)] -translate-y-1/2 items-center gap-2 md:hidden"
 				style="top: calc(env(safe-area-inset-top) + 2rem)"
 			>
 				<Button
 					variant="glass"
 					size="icon-lg"
-					class="size-11 rounded-full"
+					class="pointer-events-auto size-11 rounded-full"
 					onclick={goBack}
 					aria-label="Go back"
 				>
 					<ArrowLeft class="size-5" />
 				</Button>
+				{#if mobileTitle}
+					<h1 class="min-w-0 truncate text-xl font-semibold tracking-tight">{mobileTitle}</h1>
+				{/if}
 			</div>
 		{/if}
 		<div class={['flex-1', isExploreFeed && user && 'max-md:hidden']}></div>
@@ -696,6 +701,7 @@
 	{/if}
 	<div
 		transition:fly={{ y: 16, duration: 180, easing: cubicOut }}
+		data-mobile-bottom-bar
 		class="fixed left-1/2 z-10 -translate-x-1/2 md:hidden"
 		style="bottom: calc(env(safe-area-inset-bottom) - {raisedMobileBar ? -0.5 : 1}rem)"
 	>

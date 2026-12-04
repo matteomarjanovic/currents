@@ -67,13 +67,13 @@ func pdsRepoRevision(ctx context.Context, c *atclient.APIClient, did string) (st
 }
 
 // A complete stable PDS snapshot is required before changing any index rows.
-func readJetstreamRepo(ctx context.Context, c *atclient.APIClient, did string) (map[string][]repositoryRecord, string, error) {
+func readStableRepositoryRecords(ctx context.Context, c *atclient.APIClient, did string, collections []string) (map[string][]repositoryRecord, string, error) {
 	beforeCID, rev, err := pdsRepoRevision(ctx, c, did)
 	if err != nil {
 		return nil, "", err
 	}
-	records := make(map[string][]repositoryRecord, len(jetstreamCollections))
-	for _, nsid := range jetstreamCollections {
+	records := make(map[string][]repositoryRecord, len(collections))
+	for _, nsid := range collections {
 		records[nsid], err = listRepositoryRecords(ctx, c, did, nsid)
 		if err != nil {
 			return nil, "", err
@@ -91,7 +91,7 @@ func readJetstreamRepo(ctx context.Context, c *atclient.APIClient, did string) (
 		return nil, "", err
 	}
 	if beforeCID != afterCID || rev != afterRev {
-		return nil, "", fmt.Errorf("repository changed during Jetstream backfill")
+		return nil, "", fmt.Errorf("repository changed during enumeration; retry later")
 	}
 	return records, rev, nil
 }
@@ -112,7 +112,7 @@ func reconcileJetstreamRepo(ctx context.Context, handler *TapHandler, did string
 	}
 	client := atclient.NewAPIClient(ident.PDSEndpoint())
 	client.Client = &http.Client{Timeout: 30 * time.Second}
-	records, rev, err := readJetstreamRepo(ctx, client, did)
+	records, rev, err := readStableRepositoryRecords(ctx, client, did, jetstreamCollections)
 	if err != nil {
 		return err
 	}

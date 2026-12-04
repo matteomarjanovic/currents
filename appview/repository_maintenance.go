@@ -40,6 +40,7 @@ func ownCollection(did, uri string) bool {
 
 func listRepositoryRecords(ctx context.Context, c *atclient.APIClient, did, nsid string) ([]repositoryRecord, error) {
 	var records []repositoryRecord
+	seenCursors := make(map[string]bool)
 	cursor := ""
 	for {
 		params := map[string]any{"repo": did, "collection": nsid, "limit": 100}
@@ -53,13 +54,17 @@ func listRepositoryRecords(ctx context.Context, c *atclient.APIClient, did, nsid
 		if err := c.Get(ctx, "com.atproto.repo.listRecords", params, &page); err != nil {
 			return nil, err
 		}
+		if page.Records == nil {
+			return nil, fmt.Errorf("PDS did not return a records array for %s", nsid)
+		}
 		records = append(records, page.Records...)
 		if page.Cursor == "" {
 			return records, nil
 		}
-		if page.Cursor == cursor {
+		if seenCursors[page.Cursor] {
 			return nil, fmt.Errorf("PDS repeated pagination cursor")
 		}
+		seenCursors[page.Cursor] = true
 		cursor = page.Cursor
 	}
 }

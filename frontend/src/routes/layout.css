@@ -171,11 +171,7 @@ html[data-explore-feed-return]::view-transition-new(mode-switcher) {
 		@apply border-border outline-ring/50;
 	}
 	body {
-		@apply bg-background text-foreground;
-		background-image: linear-gradient(
-			color-mix(in oklch, var(--muted) 40%, transparent),
-			color-mix(in oklch, var(--muted) 40%, transparent)
-		);
+		@apply app-page-background text-foreground;
 	}
 	/* Background scroll-lock for full-screen overlays. Applied as a class (not inline styles)
 	   so vaul-svelte's body cssText snapshot/restore can't re-apply it after a nested drawer
@@ -236,6 +232,14 @@ html[data-explore-feed-return]::view-transition-new(mode-switcher) {
 	.save-detail-top-fade {
 		transition: none;
 	}
+}
+
+@utility app-page-background {
+	background-color: var(--background);
+	background-image: linear-gradient(
+		color-mix(in oklch, var(--muted) 40%, transparent),
+		color-mix(in oklch, var(--muted) 40%, transparent)
+	);
 }
 
 @utility app-muted-wash {

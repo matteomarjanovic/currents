@@ -23,6 +23,10 @@ proposing new work; delete an entry when it ships.
 
 ## Engineering
 
+- **Post-quantum migration.** Track provider and protocol authentication
+  upgrades. Private HTTPS for the cross-VM inference link is deferred.
+  See [the audit and action plan](docs/POST_QUANTUM.md).
+
 - **Svelte build dependency advisory.** `deepmerge` 4.3.1 has no published fix
   for [GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4).
   It remains in `@sveltejs/vite-plugin-svelte` for merging trusted build

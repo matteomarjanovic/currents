@@ -224,15 +224,18 @@ func (s *Server) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A user missing from the DB is brand-new or returning after account
-	// deletion. Re-enable their repository and backfill existing records.
-	if existing, err := s.Store.GetActorByDID(ctx, sessData.AccountDID.String()); err == nil && existing == nil {
-		if err := s.tapRepos(ctx, "add", sessData.AccountDID.String()); err != nil {
-			slog.Warn("repo tracking on login", "did", sessData.AccountDID.String(), "err", err)
-		}
+	did := sessData.AccountDID.String()
+	unlock, ok := s.lockRepositoryRequest(w, r, did)
+	if !ok {
+		return
 	}
-
-	ensureUserProfile(ctx, c, s.Store, sessData.AccountDID.String(), resp.Handle, oauthSess.Data.HostURL, s.CDNBaseURL)
+	defer unlock()
+	if err := s.restoreRepositoryTracking(ctx, did); err != nil {
+		slog.Error("restoring repo tracking on login", "did", did, "err", err)
+		http.Error(w, "could not restore your repository; please retry", http.StatusServiceUnavailable)
+		return
+	}
+	ensureUserProfile(ctx, c, s.Store, did, resp.Handle, oauthSess.Data.HostURL, s.CDNBaseURL)
 
 	sess, _ := s.CookieStore.Get(r, "currents-session")
 	sess.Values["account_did"] = sessData.AccountDID.String()
