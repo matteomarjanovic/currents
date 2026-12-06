@@ -54,6 +54,15 @@ struct CurrentsAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             if status == 401 { throw APIError.unauthorized }
+            if status == 409, path == "/api/account/delete",
+               let fault = try? JSONDecoder().decode([String: String].self, from: data),
+               fault["error"] == "ActiveSubscription" {
+                throw AppProblem(message: "Your account cannot be deleted while your supporter subscription is active.")
+            }
+            if path == "/api/import/pinterest/boards", [400, 403, 404, 502].contains(status),
+               (response as? HTTPURLResponse)?.mimeType == "text/plain", let message = String(data: data, encoding: .utf8) {
+                throw AppProblem(message: message.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
             if status == 400, let fault = try? JSONDecoder().decode([String: String].self, from: data),
                fault["error"] == "ExpiredCursor" { throw APIError.expiredCursor }
             if status == 403, let fault = try? JSONDecoder().decode([String: String].self, from: data),
@@ -221,6 +230,24 @@ struct CurrentsAPI {
         _ = try await request("/api/save/" + key, method: "DELETE")
     }
 
+    func updateSaveField(_ field: String, value: String, uri: String, viewerDID: String) async throws {
+        let key = try saveRecordKey(uri, viewerDID: viewerDID)
+        var form = URLComponents()
+        form.queryItems = [URLQueryItem(name: field, value: value)]
+        let encoded = (form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        _ = try await request("/api/save/" + key + "/" + field, method: "PUT", body: Data(encoded.utf8),
+                              type: "application/x-www-form-urlencoded")
+    }
+
+    func updateSaveSource(_ ref: Save.RecordRef?, uri: String, viewerDID: String) async throws {
+        let key = try saveRecordKey(uri, viewerDID: viewerDID)
+        let data: Data
+        if let ref { data = try JSONEncoder().encode(["originAtprotoRef": ref]) }
+        else { data = Data("{\"originAtprotoRef\":null}".utf8) }
+        _ = try await request("/api/save/" + key + "/origin-atproto-ref", method: "PUT",
+                              body: data, type: "application/json")
+    }
+
     private func saveRecordKey(_ saveURI: String, viewerDID: String) throws -> String {
         let prefix = "at://\(viewerDID)/is.currents.feed.save/"
         guard saveURI.hasPrefix(prefix) else { throw AppProblem(message: "This save does not belong to your account.") }
@@ -256,15 +283,17 @@ struct CurrentsAPI {
                               type: "application/x-www-form-urlencoded")
     }
 
-    func createCollection(_ name: String, parent: String) async throws -> CollectionItem {
+    func createCollection(_ name: String, parent: String, description: String = "") async throws -> CollectionItem {
         var form = URLComponents()
-        form.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "parent", value: parent)]
+        form.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "parent", value: parent),
+                           URLQueryItem(name: "description", value: description)]
         let encoded = (form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
         let data = try await request("/api/collection", method: "POST", body: Data(encoded.utf8),
                                      type: "application/x-www-form-urlencoded")
         let record = try JSONDecoder().decode([String: String].self, from: data)
         guard let uri = record["uri"] else { throw AppProblem(message: "Could not read the new collection.") }
-        return CollectionItem(uri: uri, name: name, parentUri: parent.isEmpty ? nil : parent, saveCount: 0)
+        return CollectionItem(uri: uri, name: name, parentUri: parent.isEmpty ? nil : parent,
+                              saveCount: 0, description: description.isEmpty ? nil : description)
     }
 
     private struct CollectionPin: Encodable {
@@ -278,10 +307,15 @@ struct CurrentsAPI {
     }
 
     func moveCollection(_ collection: CollectionItem, into parent: String, viewerDID: String) async throws {
-        let key = try collectionRecordKey(collection.uri, viewerDID: viewerDID)
-        let body = try JSONEncoder().encode([
-            "name": collection.name, "description": collection.description ?? "", "parent": parent
-        ])
+        try await updateCollection(collection.uri, name: collection.name, description: collection.description ?? "",
+                                   parent: parent, viewerDID: viewerDID)
+    }
+
+    func updateCollection(_ uri: String, name: String, description: String, parent: String? = nil, viewerDID: String) async throws {
+        let key = try collectionRecordKey(uri, viewerDID: viewerDID)
+        var fields = ["name": name, "description": description]
+        if let parent { fields["parent"] = parent }
+        let body = try JSONEncoder().encode(fields)
         _ = try await request("/api/collection/" + key, method: "PUT", body: body, type: "application/json")
     }
 

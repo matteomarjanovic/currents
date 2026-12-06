@@ -3,6 +3,7 @@ import SwiftUI
 struct SaveDetail: View {
     let key: String
     let run: ImageRun
+    let organizing: Bool
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var nav
     @State private var current: String
@@ -14,30 +15,53 @@ struct SaveDetail: View {
     @State private var sheetAction: ImageAction?
     @State private var actionBusy = false
     @State private var actionProblem: String?
-    @State private var history = false
-    @State private var scrollVersion = 0
+    @State private var inspectorTab = "Details"
+    @State private var editedSaves: [String: Save] = [:]
 
-    init(key: String, run: ImageRun) {
+    init(key: String, run: ImageRun, organizing: Bool) {
         self.key = key
         self.run = run
+        self.organizing = organizing
         _current = State(initialValue: run.selected.uri)
     }
 
-    private var save: Save { run.images.first { $0.uri == current } ?? run.selected }
+    private var save: Save { editedSaves[current] ?? run.images.first { $0.uri == current } ?? run.selected }
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .top) {
                 CurrentsStyle.wash.ignoresSafeArea()
-                Gallery(endpoint: "getRelatedSaves", query: [URLQueryItem(name: "uri", value: current)],
-                        empty: "", header: AnyView(header(width: geometry.size.width, height: geometry.size.height)))
-                    .id(current + String(scrollVersion))
-                if history { historyOverlay }
-                else { VStack { Spacer(); HStack { Spacer(); historyButton } }
-                    .padding(.horizontal, 12).padding(.bottom, 24) }
+                if organizing && inspectorTab == "Details" {
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            imageStage(height: max(180.0, geometry.size.height * 0.45))
+                            OrganizeImageDetails(save: save, actionBusy: actionBusy, runAction: runAction,
+                                openDestinations: { panel = "Save" },
+                                onEdit: { updated in editedSaves[updated.uri] = updated })
+                        }.padding(.horizontal, 12).padding(.bottom, 16)
+                    }.id(current)
+                } else {
+                    Gallery(endpoint: "getRelatedSaves", query: [URLQueryItem(name: "uri", value: current)],
+                            empty: organizing ? "No related images found." : "",
+                            header: organizing ? nil : AnyView(exploreHeader(width: geometry.size.width, height: geometry.size.height)))
+                        .id(current)
+                }
             }
         }
         .navigationTitle("").inlineTitle()
+        .toolbar {
+            if organizing {
+                ToolbarItem(placement: .principal) {
+                    Picker("Image view", selection: $inspectorTab) {
+                        Text("Details").tag("Details")
+                        Text("Related").tag("Related")
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityIdentifier("organizeImageTabs")
+                }
+            }
+        }
         .onChange(of: current) { _, _ in
             revealed = false
             showsCollections = false
@@ -79,29 +103,12 @@ struct SaveDetail: View {
         #endif
     }
 
-    private func header(width: CGFloat, height: CGFloat) -> some View {
+    private func exploreHeader(width: CGFloat, height: CGFloat) -> some View {
         let usableHeight = max(180.0, height - 303)
         let imageHeight = (width - 16) / save.content.aspect
         let stageHeight = save.content.aspect < 1.0 / 3.0 ? max(usableHeight, imageHeight) : usableHeight
         return VStack(alignment: .leading, spacing: 16) {
-            TabView(selection: $current) {
-                ForEach(run.images) { item in
-                    let allow = session.prefs.visibility(item) == "show" || (item.uri == current && revealed)
-                    Button {
-                        if allow { focus = true } else { revealed = true }
-                    } label: {
-                        MediaTile(save: item, width: 1440, ratio: item.content.aspect, reveal: item.uri == current && revealed)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }.buttonStyle(.plain)
-                    .accessibilityLabel(allow ? item.description : "Reveal sensitive image")
-                    .accessibilityHint(allow ? "Open full screen" : "")
-                    .tag(item.uri)
-                }
-            }
-            #if os(iOS) || SKIP
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            #endif
-            .frame(height: stageHeight)
+            imageStage(height: stageHeight)
             if let note = save.text, !note.isEmpty { Text(note) }
             HStack {
                 if let source = save.originUrl, let url = URL(string: source),
@@ -125,6 +132,28 @@ struct SaveDetail: View {
             Text("Related").font(CurrentsStyle.font(18, relativeTo: .headline)).fontWeight(.medium)
                 .accessibilityAddTraits(.isHeader).padding(.bottom, 12)
         }
+    }
+
+    private func imageStage(height: CGFloat) -> some View {
+        TabView(selection: $current) {
+            ForEach(run.images) { original in
+                let item = editedSaves[original.uri] ?? original
+                let allow = session.prefs.visibility(item) == "show" || (item.uri == current && revealed)
+                Button {
+                    if allow { focus = true } else { revealed = true }
+                } label: {
+                    MediaTile(save: item, width: 1440, ratio: item.content.aspect, reveal: item.uri == current && revealed)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.buttonStyle(.plain)
+                .accessibilityLabel(allow ? item.description : "Reveal sensitive image")
+                .accessibilityHint(allow ? "Open full screen" : "")
+                .tag(item.uri)
+            }
+        }
+        #if os(iOS) || SKIP
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        #endif
+        .frame(height: height)
     }
 
     private var commands: ImageActionCommands {
@@ -198,46 +227,11 @@ struct SaveDetail: View {
         nav.openCollection(collectionToOpen)
     }
 
-    private var historyOverlay: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { history = false }
-            VStack(alignment: .trailing, spacing: 12) {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(nav.path.filter { nav.runs[$0] != nil }, id: \.self) { id in
-                            if let item = nav.runs[id]?.selected {
-                                Button {
-                                    history = false
-                                    if id == key { scrollVersion += 1 }
-                                    else if let index = nav.path.firstIndex(of: id) { nav.path = Array(nav.path.prefix(index + 1)) }
-                                } label: {
-                                    MediaTile(save: item, width: 160, ratio: item.content.aspect, reveal: false)
-                                        .scaledToFit().frame(width: 72, height: 88)
-                                        .padding(2).background(CurrentsStyle.paper).clipShape(RoundedRectangle(cornerRadius: 6))
-                                }.accessibilityLabel(session.prefs.visibility(item) == "blur" ? "Sensitive image" : item.description)
-                            }
-                        }
-                    }.padding(4)
-                }.frame(width: 86, height: min(440.0, CGFloat(nav.path.count) * 108))
-                Button { history = false } label: {
-                    Image(systemName: "xmark").frame(width: 48, height: 48)
-                        .background(CurrentsStyle.paper).clipShape(Circle())
-                }.accessibilityLabel("Close image history")
-            }.padding(12)
-        }
-    }
-
-    private var historyButton: some View {
-        Button { history = true } label: {
-            MediaTile(save: save, width: 160, ratio: save.content.aspect, reveal: false)
-                .frame(width: 32, height: 42).padding(2).background(CurrentsStyle.paper)
-                .rotationEffect(.degrees(-6)).shadow(radius: 2).frame(width: 48, height: 48)
-        }.buttonStyle(.plain).accessibilityLabel("Image history").accessibilityIdentifier("history-" + key)
-    }
 }
 
 struct ImageCollections: View {
     let uri: String
+    var embedded = false
     let open: (CollectionItem) -> Void
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var nav
@@ -246,33 +240,41 @@ struct ImageCollections: View {
     @State private var problem: String?
     @State private var favouriteProblem: String?
     @State private var needsSignIn = false
+    @State private var cursor: String?
 
     var body: some View {
-        List {
-            if let favouriteProblem {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(favouriteProblem)
-                    if needsSignIn { NavigationLink("Sign in again") { SignInView() } }
-                }
+        Group {
+            if embedded { VStack(alignment: .leading, spacing: 4) { rows } }
+            else { List { rows }.listStyle(.plain) }
+        }
+        .task(id: uri) { await load() }
+    }
+
+    @ViewBuilder private var rows: some View {
+        if let favouriteProblem {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(favouriteProblem)
+                if needsSignIn { NavigationLink("Sign in again") { SignInView() } }
             }
-            if loading { ProgressView("Loading collections") }
-            else if let problem {
-                Text(problem)
-                Button("Try again") { Task { await load() } }
-            } else if items.isEmpty {
-                Text("No other collections yet.").foregroundStyle(.secondary)
-            }
-            ForEach(items) { item in
-                HStack(spacing: 8) {
-                    collectionRow(item)
-                    if let viewer = session.viewer, let author = item.author, viewer.did != author.did {
-                        favouriteButton(item, viewerDID: viewer.did)
-                    }
+        }
+        if loading && items.isEmpty { ProgressView("Loading collections") }
+        else if let problem {
+            Text(problem)
+            Button("Try again") { Task { await load(more: cursor != nil) } }
+        } else if items.isEmpty && cursor == nil {
+            Text("No other collections yet.").foregroundStyle(.secondary)
+        }
+        ForEach(items) { item in
+            HStack(spacing: 8) {
+                collectionRow(item)
+                if let viewer = session.viewer, let author = item.author, viewer.did != author.did {
+                    favouriteButton(item, viewerDID: viewer.did)
                 }
             }
         }
-        .listStyle(.plain)
-        .task(id: uri) { await load() }
+        if cursor != nil && problem == nil {
+            Button("Show more collections") { Task { await load(more: true) } }.disabled(loading)
+        }
     }
 
     private func collectionRow(_ item: CollectionItem) -> some View {
@@ -314,37 +316,37 @@ struct ImageCollections: View {
         .accessibilityLabel(isFavourite ? "Remove \(item.name) from favourites" : "Add \(item.name) to favourites")
     }
 
-    private func load() async {
+    private func load(more: Bool = false) async {
         loading = true
         problem = nil
         defer { loading = false }
         do {
-            let data = try await session.api.request("/xrpc/is.currents.feed.getImageCollections",
-                query: [URLQueryItem(name: "uri", value: uri)], reload: true)
+            var query = [URLQueryItem(name: "uri", value: uri)]
+            if more, let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+            let data = try await session.api.request("/xrpc/is.currents.feed.getImageCollections", query: query, reload: true)
             try Task.checkCancellation()
-            items = try JSONDecoder().decode(CollectionsPage.self, from: data).collections
-            nav.reconcileFavourites(with: items)
+            let page = try JSONDecoder().decode(CollectionsPage.self, from: data)
+            let viewerDID = session.viewer?.did
+            let others = page.collections.filter { item in
+                !embedded || (item.author?.did ?? String(item.uri.split(separator: "/").dropFirst().first ?? "")) != viewerDID
+            }
+            if more {
+                let seen = Set(items.map { $0.uri })
+                items.append(contentsOf: others.filter { !seen.contains($0.uri) })
+            } else {
+                items = others
+            }
+            cursor = page.cursor?.isEmpty == true ? nil : page.cursor
+            nav.reconcileFavourites(with: page.collections)
         } catch { if !Task.isCancelled { problem = session.message(for: error) } }
     }
 
     private func toggleFavourite(_ item: CollectionItem, viewerDID: String) async {
         guard session.viewer?.did == viewerDID, !nav.changingFavourites.contains(item.uri) else { return }
-        nav.changingFavourites.insert(item.uri)
-        defer { nav.changingFavourites.remove(item.uri) }
         favouriteProblem = nil
         needsSignIn = false
         do {
-            let favourite: String?
-            if let existing = nav.favouriteURI(for: item) {
-                try await session.api.removeFavourite(existing, viewerDID: viewerDID)
-                favourite = nil
-            } else {
-                favourite = try await session.api.addFavourite(item)
-            }
-            guard session.viewer?.did == viewerDID else { return }
-            var edited = item
-            edited.viewer = CollectionItem.Viewer(pinned: item.viewer?.pinned, favourite: favourite)
-            nav.editedFavourites[item.uri] = edited
+            try await nav.toggleFavourite(item, session: session)
         } catch {
             guard session.viewer?.did == viewerDID else { return }
             if case APIError.scopeMissing = error { needsSignIn = true }

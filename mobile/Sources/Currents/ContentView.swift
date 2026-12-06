@@ -2,50 +2,177 @@ import SwiftUI
 import SkipAuthenticationServices
 
 struct SignInView: View {
+    var onSignedIn: (() -> Void)? = nil
     @Environment(Session.self) private var session
     @Environment(\.webAuthenticationSession) private var browser: WebAuthenticationSession
     @State private var handle = ""
-    @State private var working = false
+    @State private var activeLogin: String?
     @State private var error: String?
 
+    private var working: Bool { activeLogin != nil }
+    private var trimmedHandle: String { handle.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Image("Wordmark", bundle: .module).renderingMode(.template).resizable()
-                    .scaledToFit().frame(height: 24).frame(maxWidth: .infinity).padding(.vertical, 24)
-                Button { Task { await signIn("https://bsky.social") } } label: {
-                    SolidPill(title: "Login with Bluesky").frame(maxWidth: .infinity)
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 20) {
+                    Image("Wordmark", bundle: .module).renderingMode(.template).resizable()
+                        .scaledToFit().frame(height: 26).foregroundStyle(CurrentsStyle.ink)
+                        .accessibilityHidden(true)
+                    signInCard
+                    footer
                 }
-                Button("Login with Blacksky") { Task { await signIn("https://blacksky.app") } }
+                .frame(maxWidth: 400)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(CurrentsStyle.wash.ignoresSafeArea())
+        .foregroundStyle(CurrentsStyle.ink)
+    }
+
+    private var signInCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 24)
+        return VStack(spacing: 20) {
+            VStack(spacing: 5) {
+                Text("Welcome back")
+                    .font(CurrentsStyle.font(28, relativeTo: .title)).fontWeight(.semibold)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Log in with your Atmosphere account")
+                    .font(.subheadline).foregroundStyle(CurrentsStyle.subtle)
+            }
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+
+            VStack(spacing: 8) {
+                provider("Log in with Bluesky", mark: "Bluesky", host: "https://bsky.social")
+                provider("Log in with Eurosky", mark: "Eurosky", host: "https://eurosky.social")
+                provider("Log in with Blacksky", mark: "Blacksky", host: "https://blacksky.app")
+            }
+
+            handleForm
+
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(20)
+        .background(CurrentsStyle.surface, in: shape)
+        .overlay { shape.strokeBorder(CurrentsStyle.ink.opacity(0.10)).allowsHitTesting(false) }
+        .disabled(working)
+    }
+
+    private func provider(_ title: LocalizedStringKey, mark: String, host: String) -> some View {
+        let shape = Capsule()
+        return Button {
+            Task { await signIn(host) }
+        } label: {
+            HStack(spacing: 12) {
+                // Provider artwork comes from the web sign-in, which credits Font Awesome for Bluesky.
+                Image(mark, bundle: .module).renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: 19, height: 19).accessibilityHidden(true)
+                Text(title).font(.body.weight(.medium))
+                Spacer(minLength: 4)
+                if activeLogin == host {
+                    ProgressView().accessibilityLabel("Signing in")
+                } else {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: 48)
+            .background(CurrentsStyle.paper, in: shape)
+            .overlay { shape.strokeBorder(CurrentsStyle.ink.opacity(0.12)).allowsHitTesting(false) }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var handleForm: some View {
+        let shape = Capsule()
+        let separator = Text("Or use your handle")
+        return VStack(spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Rectangle().fill(CurrentsStyle.ink.opacity(0.12)).frame(height: 1).accessibilityHidden(true)
+                    separator.fixedSize()
+                    Rectangle().fill(CurrentsStyle.ink.opacity(0.12)).frame(height: 1).accessibilityHidden(true)
+                }
+                separator.multilineTextAlignment(.center)
+            }
+            .font(.footnote)
+            .foregroundStyle(CurrentsStyle.subtle)
+
+            TextField("Handle or PDS URL", text: $handle,
+                      prompt: Text("Handle or PDS URL").foregroundStyle(CurrentsStyle.subtle))
+                .textFieldStyle(.plain)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .onSubmit { Task { await signIn(handle) } }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(CurrentsStyle.paper, in: shape)
+                .overlay { shape.strokeBorder(CurrentsStyle.ink.opacity(0.12)).allowsHitTesting(false) }
+
+            Button { Task { await signIn(handle) } } label: {
+                Text(activeLogin == trimmedHandle && working ? "Logging in…" : "Log in")
+                    .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 48)
-                Text("Or use your custom PDS").font(.footnote).foregroundStyle(CurrentsStyle.subtle)
-                Text("Your handle").fontWeight(.medium)
-                TextField("handle.bsky.social", text: $handle).textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                Button { Task { await signIn(handle) } } label: {
-                    SolidPill(title: working ? "Logging in…" : "Log in").frame(maxWidth: .infinity)
-                }.disabled(handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if let error { Text(error) }
-                Link("Don’t have an Atmosphere account? Sign up", destination: CurrentsAPI.address("/register"))
-                    .font(.footnote)
-            }.padding(24).disabled(working)
+                    .padding(.horizontal, 12)
+                    .foregroundStyle(trimmedHandle.isEmpty ? CurrentsStyle.ink : CurrentsStyle.surface)
+                    .background(trimmedHandle.isEmpty ? CurrentsStyle.muted : CurrentsStyle.fill, in: shape)
+            }
+            .buttonStyle(.plain)
+            .disabled(trimmedHandle.isEmpty)
         }
     }
 
+    private var footer: some View {
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text("New to the Atmosphere?").foregroundStyle(CurrentsStyle.subtle)
+                    signUp
+                }.fixedSize()
+                VStack(spacing: 0) {
+                    Text("New to the Atmosphere?").foregroundStyle(CurrentsStyle.subtle).multilineTextAlignment(.center)
+                    signUp
+                }
+            }
+            HStack(spacing: 16) {
+                Link("Terms of Service", destination: CurrentsAPI.address("/terms")).frame(minHeight: 44)
+                Link("Privacy Policy", destination: CurrentsAPI.address("/privacy")).frame(minHeight: 44)
+            }
+            .multilineTextAlignment(.center)
+            .font(.footnote)
+        }
+        .tint(CurrentsStyle.ink)
+    }
+
+    private var signUp: some View {
+        Link("Sign up", destination: CurrentsAPI.address("/register"))
+            .fontWeight(.semibold).frame(minHeight: 44)
+    }
+
     private func signIn(_ identifier: String) async {
-        working = true
+        let input = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !working, !input.isEmpty else { return }
+        activeLogin = input
         error = nil
-        defer { working = false }
+        defer { activeLogin = nil }
         #if SKIP
         let scheme = "is.currents.app"
         #else
         let scheme = "currents"
         #endif
         let start = CurrentsAPI.address("/oauth/login", [
-            URLQueryItem(name: "username", value: identifier.trimmingCharacters(in: .whitespacesAndNewlines)),
+            URLQueryItem(name: "username", value: input),
             URLQueryItem(name: "return_to", value: scheme + "://oauth-callback")
         ])
         do {
@@ -53,41 +180,11 @@ struct SignInView: View {
                                                            preferredBrowserSession: .shared, additionalHeaderFields: [:])
             let token = try CurrentsAPI.callbackToken(callback, scheme: scheme)
             try await session.open(token, persist: true)
+            onSignedIn?()
         } catch {
             if let failure = error as? ASWebAuthenticationSessionError, failure.code == .canceledLogin { return }
             self.error = "Sign-in did not finish. Check your handle and try again."
         }
-    }
-}
-
-struct AccountView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(Session.self) private var session
-    @State private var problem: String?
-
-    @AppStorage("appearance") private var appearance = "System"
-
-    var body: some View {
-        List {
-            Picker("Appearance", selection: $appearance) {
-                ForEach(["System", "Light", "Dark"], id: \.self) { value in Text(value).tag(value) }
-            }
-            if let viewer = session.viewer {
-                Section("Signed in as") {
-                    Text(viewer.displayName ?? viewer.handle).font(.headline)
-                    Text("@\(viewer.handle)").foregroundStyle(.secondary)
-                }
-                NavigationLink("Content preferences") { PreferencesView() }
-                Button("Sign out", role: .destructive) {
-                    Task {
-                        do { try await session.signOut() }
-                        catch { problem = "Could not clear your session. Try again." }
-                    }
-                }
-                if let problem { Text(problem) }
-            }
-        }.navigationTitle("Settings")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
     }
 }
 
@@ -98,14 +195,14 @@ struct PreferencesView: View {
     @State private var draft = Moderation.guest
     var body: some View {
         Form {
-            axis("Explicit images", value: $draft.porn)
+            axis("Porn", value: $draft.porn)
             axis("Sexual content", value: $draft.sexual)
             axis("Nudity", value: $draft.nudity)
-            axis("Graphic media", value: $draft.graphicMedia)
+            axis("Graphic violence", value: $draft.graphicMedia)
             axis("AI-generated", value: $draft.aiGenerated, allowBlur: false)
             if let error { Text(error) }
         }.disabled(pending).onAppear { draft = session.prefs }
-            .navigationTitle("Content preferences").inlineTitle()
+            .navigationTitle("Moderation").inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(pending ? "Saving…" : "Save") { Task { await savePreferences() } }

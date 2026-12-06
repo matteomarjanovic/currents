@@ -4,9 +4,16 @@ import UIKit
 
 final class LibraryTestFixture: URLProtocol {
     static let enabled = ProcessInfo.processInfo.arguments.contains("--test-library")
+    static let slowStart = ProcessInfo.processInfo.arguments.contains("--test-slow-start")
     static let actor = Actor(did: "did:example:library", handle: "library.example", avatar: "https://preview.example.invalid/0", displayName: "Library")
 
     private static let root = "at://did:example:library/is.currents.feed.collection/"
+    private static let importLock = NSLock()
+    private static var importID = ""
+    private static var importCollections = 0
+    private static var importJobs = 0
+    private static var importStatusReads = 0
+    private static var importRetried = false
     private static let image: [String: Any] = [
         "uri": "at://did:example:library/is.currents.feed.save/1",
         "author": ["did": "did:example:library", "handle": "library.example"],
@@ -36,7 +43,10 @@ final class LibraryTestFixture: URLProtocol {
         let mime: String
         let data: Data
         var statusOverride: Int?
-        if url.host == "preview.example.invalid" {
+        if url.host == "preview.example.invalid", let photo = profilePreviewPhoto(url.lastPathComponent) {
+            mime = "image/webp"
+            data = photo
+        } else if url.host == "preview.example.invalid" {
             mime = "image/png"
             let portrait = url.lastPathComponent == "1" &&
                 ProcessInfo.processInfo.arguments.contains("--test-organize-grids")
@@ -51,7 +61,21 @@ final class LibraryTestFixture: URLProtocol {
             let payload: [String: Any]
             let reloaded = request.value(forHTTPHeaderField: "Cache-Control") == "no-cache"
             let testingImageActions = ProcessInfo.processInfo.arguments.contains("--test-organize-image-actions")
+            let testingPinterest = ProcessInfo.processInfo.arguments.contains("--test-pinterest-import")
+            let testingInspector = ProcessInfo.processInfo.arguments.contains("--test-organize-inspector")
+            let actorQuery = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "actor" })?.value
+            let friend: [String: Any] = ["did": "did:example:friend", "handle": "friend.example",
+                "displayName": "Casey", "avatar": "https://preview.example.invalid/casey",
+                "banner": "https://preview.example.invalid/casey-banner", "pronouns": "she/her",
+                "description": "Finding green spaces and quiet corners in the city.",
+                "followersCount": 2, "followsCount": 4]
             switch url.lastPathComponent {
+            case "is.currents.actor.searchActors": payload = ["actors": [friend]]
+            case "is.currents.graph.getFollowers": payload = ["followers": [friend]]
+            case "is.currents.graph.getFollows": payload = ["follows": [friend]]
+            case "is.currents.actor.getProfile" where actorQuery == "did:example:friend":
+                payload = friend
             case "is.currents.actor.getProfile", "profile":
                 var name = "Library"
                 if request.httpMethod == "PUT" {
@@ -66,12 +90,22 @@ final class LibraryTestFixture: URLProtocol {
                 }
                 payload = ["did": Self.actor.did, "handle": Self.actor.handle, "displayName": name,
                            "avatar": Self.actor.avatar ?? "", "description": "Archive of printed matter",
-                           "pronouns": "they/them", "website": "https://library.example"]
+                           "pronouns": "they/them", "banner": "https://preview.example.invalid/banner",
+                           "website": "https://library.example", "followersCount": 1, "followsCount": 1]
+            case "is.currents.feed.getActorCollections" where actorQuery == "did:example:friend":
+                let root = "at://did:example:friend/is.currents.feed.collection/"
+                payload = ["collections": [
+                    ["uri": root + "1", "name": "City gardens", "saveCount": 12,
+                     "previews": ["fern", "poppies", "moss", "blossoms"].map { ["url": "https://preview.example.invalid/" + $0] }],
+                    ["uri": root + "2", "name": "Quiet corners", "saveCount": 8,
+                     "previews": ["1", "3", "interior", "2"].map { ["url": "https://preview.example.invalid/" + $0] }]
+                ]]
             case "is.currents.feed.getActorCollections":
                 let root = Self.root
                 var collections: [[String: Any]] = ["Architecture", "Typography", "Posters", "Streets", "Maps", "Books", "Letters"].enumerated().map { index, name in
                     ["uri": root + String(index), "name": reloaded && index == 0 ? "Architecture refreshed" : name,
                      "saveCount": 12, "sectionCount": index == 0 ? 9 : 0,
+                     "lastSavedAt": index == 1 ? "2026-12-01T10:00:00Z" : "2026-11-30T10:00:00Z",
                      "previews": (0..<4).map { ["url": "https://preview.example.invalid/\(($0 + index) % 4)"] }]
                 }
                 collections.insert(["uri": root + "section", "name": "Interiors", "parentUri": root + "0",
@@ -104,7 +138,9 @@ final class LibraryTestFixture: URLProtocol {
                      "author": ["did": Self.actor.did, "handle": Self.actor.handle]]
                 ]]
             case "is.currents.feed.getFeed":
-                if reloaded && ProcessInfo.processInfo.arguments.contains("--test-slow-refresh") {
+                if !reloaded && Self.slowStart {
+                    Thread.sleep(forTimeInterval: 5)
+                } else if reloaded && ProcessInfo.processInfo.arguments.contains("--test-slow-refresh") {
                     Thread.sleep(forTimeInterval: 3)
                 }
                 let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -126,19 +162,37 @@ final class LibraryTestFixture: URLProtocol {
                 payload = ["saves": valid ? Self.saves("Similar poster", count: 1) : []]
             case "is.currents.feed.getUnsortedSaves":
                 payload = ["saves": Self.saves(reloaded ? "Unsorted refreshed" : "Unsorted image", count: 12)]
+            case "is.currents.feed.getRelatedSaves" where testingInspector:
+                var related = Self.saves("Related poster", count: 1)[0]
+                related["uri"] = "at://did:example:friend/is.currents.feed.save/related"
+                related["author"] = ["did": "did:example:friend", "handle": "friend.example"]
+                payload = ["saves": [related]]
             case "is.currents.feed.getCollectionSaves":
                 let collection = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                     .queryItems?.first(where: { $0.name == "collection" })?.value
                 if let collection, collection == Self.root + "0" || collection == Self.root + "section" {
                     let isRoot = collection == Self.root + "0"
+                    var images = Self.saves(isRoot ? "Architecture save" : "Interiors save", count: isRoot ? 98 : 1)
+                    if testingInspector && isRoot {
+                        var image = images[0]
+                        var content = image["content"] as? [String: Any] ?? [:]
+                        content["palette"] = ["#9B5740", "#DDBFA1"]
+                        content["attribution"] = ["credit": "Sample photographer"]
+                        image["content"] = content
+                        image["text"] = "A note about the building"
+                        image["originUrl"] = "https://architecture.example/poster"
+                        image["createdAt"] = "2026-12-01T10:00:00Z"
+                        image["viewer"] = ["saves": [["collectionUri": collection, "saveUri": image["uri"] as! String]]]
+                        images[0] = image
+                    }
                     payload = [
                         "collection": ["uri": collection, "name": isRoot ? "Architecture" : "Interiors",
                                        "saveCount": isRoot ? (reloaded ? 124 : 123) : 1],
-                        "saves": Self.saves(isRoot ? "Architecture save" : "Interiors save", count: isRoot ? 98 : 1)
+                        "saves": images
                     ]
                 } else if let collection, collection == "at://did:example:friend/is.currents.feed.collection/1" {
                     payload = [
-                        "collection": ["uri": collection, "name": "City gardens", "previews": [["url": "https://preview.example.invalid/2"]]],
+                        "collection": ["uri": collection, "name": "City gardens", "cid": "fixture-garden-cid", "previews": [["url": "https://preview.example.invalid/2"]]],
                         "saves": []
                     ]
                 } else {
@@ -159,6 +213,8 @@ final class LibraryTestFixture: URLProtocol {
                 payload = ["saves": [image]] // TAP has yet to index newly written memberships.
             case "save-suggestions": payload = ["suggestions": [Self.image["uri"] as! String: Self.root + "1"]]
             case "preferences": payload = ["defaultFeed": "general", "saveSuggestionMode": "recommended"]
+            case "status" where url.path == "/api/supporter/status":
+                payload = ["subscribed": true, "active": true]
             case "social":
                 payload = ["unseenCount": 1, "items": [
                     ["did": "did:example:friend", "handle": "friend.example", "displayName": "Casey",
@@ -169,11 +225,29 @@ final class LibraryTestFixture: URLProtocol {
                 ]]
             case "follow": payload = ["uri": "at://did:example:library/is.currents.graph.follow/fixture-follow"]
             case "attribution": payload = ["updated": 1]
+            case "alt" where testingInspector:
+                let form = requestBody().flatMap { String(data: $0, encoding: .utf8) }
+                var fields = URLComponents()
+                fields.percentEncodedQuery = form
+                if url.path == "/api/save/1/alt" && request.httpMethod == "PUT" &&
+                    fields.queryItems == [URLQueryItem(name: "alt", value: "Updated poster description")] {
+                    payload = ["alt": "Updated poster description"]
+                } else {
+                    statusOverride = 400
+                    payload = [:]
+                }
             case "bulk": payload = ["applied": 1, "skipped": 0, "failed": 0]
-            case "collection": payload = ["uri": Self.root + "new"]
+            case "collection" where !testingPinterest: payload = ["uri": Self.root + "new"]
             case "favourite": payload = ["uri": "at://did:example:library/is.currents.graph.favourite/fixture-star"]
             case "resave": payload = ["uri": "at://did:example:library/is.currents.feed.save/new-" + UUID().uuidString]
-            default: payload = ["saves": []]
+            default:
+                if testingPinterest && (url.path.hasPrefix("/api/import/") || url.path == "/api/collection") {
+                    let result = pinterestResponse(url)
+                    statusOverride = result.status
+                    payload = result.payload
+                } else {
+                    payload = ["saves": []]
+                }
             }
             data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         }
@@ -192,6 +266,95 @@ final class LibraryTestFixture: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    private func profilePreviewPhoto(_ key: String) -> Data? {
+        guard ProcessInfo.processInfo.arguments.contains("--test-profile-preview"),
+              let name = ["banner": "afternoon-room", "0": "two-tawny-owls",
+                          "1": "letterpress", "2": "glazed-teapot", "3": "indigo-building",
+                          "casey": "cat-in-sunlight", "casey-banner": "golden-woods",
+                          "fern": "fern", "poppies": "field-poppies", "moss": "lit-moss",
+                          "blossoms": "feed-blossoms", "interior": "feed-interior"][key] else { return nil }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try? Data(contentsOf: root.appendingPathComponent("frontend/static/landing/\(name).webp"))
+    }
+
+    private func pinterestResponse(_ url: URL) -> (status: Int, payload: [String: Any]) {
+        Self.importLock.lock()
+        defer { Self.importLock.unlock() }
+        let board = ["id": "design", "name": "Design archive", "pinCount": 3, "url": "/sample/design/"] as [String: Any]
+        let other = ["id": "travel", "name": "Travel", "pinCount": 4, "url": "/sample/travel/"] as [String: Any]
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        switch url.path {
+        case "/api/import/pinterest/boards":
+            guard query.contains(where: { $0.name == "username" && $0.value == "https://www.pinterest.com/sample/" }) else { return (400, [:]) }
+            return (200, ["username": "sample", "boards": [board, other]])
+        case "/api/import/pinterest/sections":
+            guard query.contains(where: { $0.name == "boardId" && $0.value == "design" }) else { return (400, [:]) }
+            return (200, ["sections": [["id": "type", "title": "Type", "url": "/sample/design/type/"]]])
+        case "/api/collection":
+            guard let body = requestBody(), let form = String(data: body, encoding: .utf8) else { return (400, [:]) }
+            var components = URLComponents()
+            components.percentEncodedQuery = form
+            let name = components.queryItems?.first(where: { $0.name == "name" })?.value
+            let parent = components.queryItems?.first(where: { $0.name == "parent" })?.value
+            let root = Self.importCollections == 0 && name == "Design archive" && parent == ""
+            let section = Self.importCollections == 1 && name == "Type" && parent == Self.root + "pinterest-root"
+            guard root || section else { return (400, [:]) }
+            Self.importCollections += 1
+            return (200, ["uri": Self.root + (root ? "pinterest-root" : "pinterest-section")])
+        case "/api/import/pinterest/jobs":
+            guard let body = requestBody(),
+                  let job = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let id = job["importSessionId"] as? String, UUID(uuidString: id) != nil,
+                  job["pinterestBoardId"] as? String == "design", job["pinterestUsername"] as? String == "sample",
+                  job["pinterestPinCount"] as? Int == 3 else { return (400, [:]) }
+            if Self.importJobs == 0 {
+                guard job["collectionUri"] as? String == Self.root + "pinterest-root",
+                      job["filterSectionPins"] as? Bool == true,
+                      job["pinterestBoardUrl"] as? String == "/sample/design/" else { return (400, [:]) }
+                Self.importID = id
+                Self.importJobs = 1
+                return (502, [:]) // The server accepted this job before the response was lost.
+            }
+            guard Self.importJobs == 1, id == Self.importID,
+                  job["collectionUri"] as? String == Self.root + "pinterest-section",
+                  job["pinterestSectionId"] as? String == "type",
+                  job["pinterestBoardUrl"] as? String == "/sample/design/type/",
+                  job["filterSectionPins"] as? Bool == false else { return (400, [:]) }
+            Self.importJobs = 2
+            return (200, ["jobId": "section"])
+        case "/api/import/sessions":
+            let entries = Self.importID.isEmpty ? [] : [["sessionId": Self.importID, "username": "sample",
+                                                        "startedAt": "2026-12-01T10:00:00Z"]]
+            return (200, ["sessions": entries])
+        case "/api/import/sessions/\(Self.importID)/retry":
+            Self.importRetried = true
+            return (200, ["retried": 1, "skipped": 0])
+        case "/api/import/sessions/\(Self.importID)":
+            let showProgress = Self.importJobs == 2 && !Self.importRetried && Self.importStatusReads < 4
+            let showListing = showProgress && Self.importStatusReads == 0
+            if Self.importJobs == 2 { Self.importStatusReads += 1 }
+            let jobs: [[String: Any]] = (0..<Self.importJobs).map { index in
+                if index == 1 && showProgress {
+                    return ["jobId": "job-1", "boardName": "Design archive › Type",
+                            "status": showListing ? "listing" : "running", "phase": showListing ? "listing" : "saving",
+                            "queued": showListing ? 0 : 1, "running": 0, "done": 0, "failed": 0,
+                            "listed": showListing ? NSNull() : 1, "missing": 0, "unsupported": 0,
+                            "canRetry": false, "listingIncomplete": false, "outcome": ""]
+                }
+                let missing = index == 1 && !Self.importRetried
+                return ["jobId": "job-\(index)", "boardName": index == 0 ? "Design archive" : "Design archive › Type",
+                        "status": "done", "phase": "", "queued": 0, "running": 0,
+                        "done": index == 1 && Self.importRetried ? 2 : 1, "failed": 0, "listed": 1,
+                        "missing": missing ? 1 : 0, "unsupported": 0, "canRetry": missing,
+                        "listingIncomplete": false, "outcome": missing ? "partial" : "complete"]
+            }
+            return (200, ["sessionId": Self.importID, "jobs": jobs])
+        default:
+            return (404, [:])
+        }
+    }
 
     private func requestBody() -> Data? {
         if let body = request.httpBody { return body }

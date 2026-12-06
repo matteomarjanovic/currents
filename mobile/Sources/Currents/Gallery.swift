@@ -21,11 +21,12 @@ struct Gallery: View {
     let query: [URLQueryItem]
     let empty: String
     var header: AnyView? = nil
+    var pinnedHeader: AnyView? = nil
     var horizontal = false
     var collectionSections: [CollectionItem]? = nil
     var refreshRevision = 0
     var refreshHeader: (() async -> Void)? = nil
-    var updateCollectionCount: ((Int) -> Void)? = nil
+    var updateCollection: ((CollectionItem) -> Void)? = nil
     var organizeCollection: CollectionItem? = nil
     var organizeOptions: AnyView? = nil
     var organizing = false
@@ -108,6 +109,9 @@ struct Gallery: View {
                     verticalGallery(visible)
                 }
             }
+        }
+        .overlay {
+            if showsInitialProgress { CenteredProgress(title: "Loading images") }
         }
         .task {
             if !loaded {
@@ -238,7 +242,8 @@ struct Gallery: View {
                     if selected.contains(save.uri) { selected.remove(save.uri) }
                     else { selected.insert(save.uri) }
                 } label: {
-                    MediaTile(save: save, width: 384, ratio: 1.0, reveal: false, cornerRadius: 2.0)
+                    MediaTile(save: save, width: 384, ratio: 1.0, reveal: false,
+                              cornerRadius: 2.0, thumbnailAlignment: Alignment.center)
                         .overlay(alignment: .bottomTrailing) {
                             let checked = selected.contains(save.uri)
                             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
@@ -272,7 +277,7 @@ struct Gallery: View {
             #if SKIP
             ComposeView { context in
                 StaggeredGallery(context, columns: count, spacing: masonrySpacing, saves: visible,
-                    header: header, footer: AnyView(footer),
+                    header: header, pinnedHeader: pinnedHeader, footer: AnyView(footer),
                     sectionsTitle: sections.isEmpty ? nil : AnyView(LibrarySectionHeading(title: "Sections")),
                     sectionsRail: sections.isEmpty ? nil : AnyView(CollectionSectionRail(items: sections)),
                     savesTitle: collectionSections == nil ? nil : AnyView(LibrarySectionHeading(title: "Saves")),
@@ -282,9 +287,17 @@ struct Gallery: View {
             #else
             let width = max(1.0, geometry.size.width - 2 * masonrySpacing)
             let columns = masonryColumns(visible, width: width, count: count)
-            RefreshableScrollView(refresh: refresh) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if collectionSections != nil {
+            RefreshableScrollView(refresh: refresh, softTopEdge: endpoint == "getFeed") {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: pinnedHeader == nil ? [] : [.sectionHeaders]) {
+                    if let pinnedHeader {
+                        heading
+                        Section {
+                            masonry(columns, sequence: visible).padding(.top, 12)
+                            footer.padding(.horizontal, masonrySpacing)
+                        } header: {
+                            pinnedHeader
+                        }
+                    } else if collectionSections != nil {
                         if let header { header.padding(.horizontal, masonrySpacing) }
                         if !sections.isEmpty {
                             Section {
@@ -329,12 +342,14 @@ struct Gallery: View {
 
     private func tile(_ save: Save, sequence: [Save], square: Bool = false, preserveAspect: Bool = false) -> some View {
         Button {
-            if actions == nil { navigation.open(save, in: sequence) }
+            if actions == nil {
+                navigation.open(save, in: sequence, exploreStyle: endpoint == "getRelatedSaves")
+            }
         } label: {
             if preserveAspect {
                 Color.clear.aspectRatio(1, contentMode: .fit).overlay {
                     MediaTile(save: save, width: 384, ratio: save.content.aspect,
-                              reveal: false, cornerRadius: 2.0)
+                              reveal: false, cornerRadius: 2.0, thumbnailAlignment: Alignment.center)
                 }
                 #if !SKIP
                 .contentShape([.interaction, .accessibility], Rectangle())
@@ -342,7 +357,8 @@ struct Gallery: View {
             } else {
                 MediaTile(save: save, width: square ? 384 : horizontal ? 240 : 480,
                           ratio: horizontal || square ? 1.0 : max(0.5, save.content.aspect),
-                          reveal: false, cornerRadius: square ? 2.0 : nil)
+                          reveal: false, cornerRadius: square ? 2.0 : (horizontal ? nil : 16.0),
+                          thumbnailAlignment: square ? Alignment.center : Alignment.top)
                     #if !SKIP
                     .contentShape([.interaction, .accessibility], Rectangle())
                     #endif
@@ -357,6 +373,10 @@ struct Gallery: View {
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in actions = save })
     }
 
+    private var showsInitialProgress: Bool {
+        !horizontal && (endpoint != "getRelatedSaves" || header == nil) && !loaded && !refreshing && problem == nil
+    }
+
     private var footer: some View {
         VStack(spacing: 12) {
             if loaded && saves.isEmpty && problem == nil { Text(empty).foregroundStyle(CurrentsStyle.subtle) }
@@ -367,7 +387,7 @@ struct Gallery: View {
                 }
             } else if cursor != nil && !refreshing {
                 ProgressView("Loading images")
-            } else if busy && !refreshing { ProgressView("Loading images") }
+            } else if busy && !refreshing && !showsInitialProgress { ProgressView("Loading images") }
         }.frame(maxWidth: .infinity).padding(.vertical, 12).padding(.bottom, 8)
         .task(id: "\(pageVersion):\(cursor ?? "")") { if cursor != nil && problem == nil { await load(reset: false) } }
     }
@@ -404,8 +424,8 @@ struct Gallery: View {
             expired = false
             if reset {
                 pageVersion += 1
-                if let collection = page.collection, let updateCollectionCount {
-                    updateCollectionCount(collection.saveCount ?? 0)
+                if let collection = page.collection, let updateCollection {
+                    updateCollection(collection)
                 }
             }
         } catch {
@@ -423,12 +443,13 @@ struct MediaTile: View {
     let ratio: Double
     let reveal: Bool
     var cornerRadius: CGFloat? = nil
+    var thumbnailAlignment: Alignment = .top
     @Environment(Session.self) private var session
 
     var body: some View {
         CurrentsStyle.muted
             .aspectRatio(ratio, contentMode: .fit)
-            .overlay(alignment: width <= 480 && cornerRadius == nil ? .top : .center) {
+            .overlay(alignment: width <= 480 ? thumbnailAlignment : .center) {
                 if session.prefs.visibility(save) == "show" || (session.prefs.visibility(save) == "blur" && reveal) {
                     AsyncImage(url: save.content.url(width: width)) { phase in
                         if let image = phase.image {

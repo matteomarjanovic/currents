@@ -69,13 +69,18 @@ private struct ActivityNotifications: View {
                     }
                 }
             }
-            if busy { ProgressView("Loading activity") }
-            else if let problem {
+            if busy {
+                if !items.isEmpty { ProgressView("Loading activity") }
+            } else if let problem {
                 Text(problem)
                 Button("Try again") { Task { await load() } }
             } else if cursor != nil { Button("Load more") { Task { await load() } } }
             else if items.isEmpty { Text("When someone follows you, they’ll appear here.") }
-        }.task { await load() }
+        }
+        .overlay {
+            if busy && items.isEmpty { CenteredProgress(title: "Loading activity") }
+        }
+        .task { await load() }
     }
 
     private func followButton(_ actor: Actor, viewerDID: String) -> some View {
@@ -101,20 +106,10 @@ private struct ActivityNotifications: View {
 
     private func toggleFollow(_ actor: Actor, viewerDID: String, existing: String) async {
         guard session.viewer?.did == viewerDID, !nav.changingActivityFollows.contains(actor.did) else { return }
-        nav.changingActivityFollows.insert(actor.did)
-        defer { nav.changingActivityFollows.remove(actor.did) }
         followProblem = nil
         needsSignIn = false
         do {
-            let record: String
-            if existing.isEmpty {
-                record = try await session.api.follow(actor.did)
-            } else {
-                try await session.api.unfollow(existing, viewerDID: viewerDID)
-                record = ""
-            }
-            guard session.viewer?.did == viewerDID else { return }
-            nav.activityFollowEdits[actor.did] = record
+            try await nav.toggleFollow(actor.did, existing: existing, session: session)
         } catch {
             guard session.viewer?.did == viewerDID else { return }
             if case APIError.scopeMissing = error { needsSignIn = true }
@@ -204,12 +199,17 @@ private struct ModerationNotifications: View {
                     }
                 } header: { Text(item.source == "label_applied" ? "Label applied" : "Suggested label") }
             }
-            if busy { ProgressView("Loading moderation notices") }
-            else if let problem {
+            if busy {
+                if !notices.isEmpty { ProgressView("Loading moderation notices") }
+            } else if let problem {
                 Text(problem)
                 Button("Try again") { Task { await load() } }
             } else if notices.isEmpty { Text("No pending content labels.") }
-        }.disabled(busy).task { await load() }
+        }
+        .overlay {
+            if busy && notices.isEmpty { CenteredProgress(title: "Loading moderation notices") }
+        }
+        .disabled(busy).task { await load() }
     }
 
     private func load() async {

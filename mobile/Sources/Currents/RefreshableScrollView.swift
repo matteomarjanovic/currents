@@ -6,6 +6,7 @@ import UIKit
 
 struct RefreshableScrollView<Content: View>: View {
     let refresh: () async -> Void
+    var softTopEdge = false
     @ViewBuilder let content: () -> Content
 
     #if os(iOS) && !SKIP
@@ -15,9 +16,7 @@ struct RefreshableScrollView<Content: View>: View {
 
     var body: some View {
         #if os(iOS) && !SKIP
-        ScrollView {
-            content().background(ScrollRefreshGesture(pulled: { pull = $0 }, refresh: refreshFromPull))
-        }
+        scrollView
         .scrollBounceBehavior(.always)
         .overlay(alignment: .top) {
             if !refreshing && pull >= 16 {
@@ -43,6 +42,17 @@ struct RefreshableScrollView<Content: View>: View {
     }
 
     #if os(iOS) && !SKIP
+    @ViewBuilder private var scrollView: some View {
+        let scroll = ScrollView {
+            content().background(ScrollRefreshGesture(pulled: { pull = $0 }, refresh: refreshFromPull))
+        }
+        if #available(iOS 26, *), softTopEdge {
+            scroll.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            scroll
+        }
+    }
+
     private func refreshFromPull() async {
         guard !refreshing else { return }
         refreshing = true

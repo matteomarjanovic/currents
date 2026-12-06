@@ -14,8 +14,12 @@ import SkipKeychain
     func restore() async {
         #if os(iOS) && DEBUG && targetEnvironment(simulator)
         if LibraryTestFixture.enabled {
+            if LibraryTestFixture.slowStart {
+                try? await Task.sleep(for: .seconds(8))
+                if Task.isCancelled { return }
+            }
             URLProtocol.registerClass(LibraryTestFixture.self)
-            viewer = LibraryTestFixture.actor
+            viewer = ProcessInfo.processInfo.arguments.contains("--test-signed-out") ? nil : LibraryTestFixture.actor
             ready = true
             return
         }

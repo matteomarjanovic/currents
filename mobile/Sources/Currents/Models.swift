@@ -8,6 +8,12 @@ struct Actor: Decodable {
     var youFollow: Bool? = nil
     var followUri: String? = nil
     var description: String? = nil
+    var followersCount: Int? = nil
+    var followsCount: Int? = nil
+    var viewer: Relationship? = nil
+
+    struct Relationship: Decodable { let following: String? }
+
     var pronouns: String? = nil
     var website: String? = nil
     var banner: String? = nil
@@ -18,12 +24,15 @@ struct ImageContent: Decodable {
     let imageUrl: String?
     let width: Int?
     let height: Int?
-    let alt: String?
+    var alt: String?
     let attribution: Attribution?
+    var palette: [String]? = nil
+    var dominantColor: String? = nil
 
     struct Attribution: Decodable {
         let credit: String?
         let license: String?
+        var url: String? = nil
     }
 
     var aspect: Double {
@@ -51,14 +60,21 @@ struct ImageContent: Decodable {
 struct Save: Decodable, Identifiable {
     let uri: String
     let author: Actor
-    let content: ImageContent
+    var content: ImageContent
     let text: String?
     let originUrl: String?
-    let labels: [MediaLabel]?
-    let viewer: Viewer?
+    var labels: [MediaLabel]?
+    var viewer: Viewer?
+    var createdAt: String? = nil
+    var originAtprotoRef: RecordRef? = nil
+    var resaveOf: RecordRef? = nil
 
     struct MediaLabel: Decodable { let val: String }
-    struct Viewer: Decodable { let saves: [Membership]? }
+    struct Viewer: Decodable {
+        let saves: [Membership]?
+        var attribution: ImageContent.Attribution? = nil
+    }
+    struct RecordRef: Codable { let uri: String; let cid: String }
     struct Membership: Decodable {
         let collectionUri: String
         let saveUri: String
@@ -84,7 +100,7 @@ struct SavesPage: Decodable {
 
 struct CollectionItem: Decodable, Identifiable {
     let uri: String
-    let name: String
+    var name: String
     var parentUri: String?
     let saveCount: Int?
     var previews: [Preview]? = nil

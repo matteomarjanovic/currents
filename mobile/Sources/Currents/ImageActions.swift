@@ -207,7 +207,6 @@ struct ImageActions: View {
             LazyVStack(alignment: .leading, spacing: 6) {
                 if organize == nil && parent == nil && mode != .destinations {
                     actionPages
-                    if mode != .actions { Divider().padding(.vertical, 4) }
                 }
                 if let error { Text(error).font(.callout).padding(.horizontal, 4) }
                 if mode != .actions {
@@ -217,8 +216,10 @@ struct ImageActions: View {
                         else {
                             if organize == nil && parent == nil && mode == .grid && nav.mode == .explore {
                                 Text("Save in…")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.secondary)
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(CurrentsStyle.ink.opacity(0.55))
+                                    .padding(.top, -12)
+                                    .padding(.bottom, 5)
                                     .accessibilityAddTraits(.isHeader)
                             }
                             if let parent {
@@ -324,15 +325,8 @@ struct ImageActions: View {
     }
 
     private func remove(_ membership: Save.Membership, moveToProfile: Bool) {
-        guard let viewer = session.viewer else { return }
         perform {
-            // Keep a copy before removing the only collection membership.
-            if moveToProfile && !nav.destinations(for: save).contains("") {
-                let moved = try await session.api.resave(membership.saveUri, destination: "")
-                nav.didSave(save, membership: moved, viewer: viewer)
-            }
-            try await session.api.removeSave(membership.saveUri, viewerDID: viewer.did)
-            nav.didRemove(saveURI: membership.saveUri)
+            try await commands.remove(membership, moveToProfile: moveToProfile)
             if organize != nil && steps.isEmpty { finish() }
         }
     }
@@ -497,6 +491,17 @@ struct ImageActionCommands {
 
     var link: URL {
         CurrentsAPI.address("/profile/\(save.author.handle)/save/" + String(save.uri.split(separator: "/").last ?? ""))
+    }
+
+    func remove(_ membership: Save.Membership, moveToProfile: Bool) async throws {
+        guard let viewer = session.viewer else { return }
+        // Keep a copy before removing the only collection membership.
+        if moveToProfile && !nav.destinations(for: save).contains("") {
+            let moved = try await session.api.resave(membership.saveUri, destination: "")
+            nav.didSave(save, membership: moved, viewer: viewer)
+        }
+        try await session.api.removeSave(membership.saveUri, viewerDID: viewer.did)
+        nav.didRemove(saveURI: membership.saveUri)
     }
 
     func perform(_ action: ImageAction) async throws {

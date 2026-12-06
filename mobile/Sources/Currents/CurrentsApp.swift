@@ -11,7 +11,14 @@ public struct CurrentsRootView: View {
     public var body: some View {
         Group {
             if session.ready {
-                ContentView(nav: navigation).id(session.viewer?.did ?? "guest")
+                if let viewer = session.viewer {
+                    ContentView(nav: navigation).id(viewer.did)
+                        .sheet(isPresented: $incoming.presented) {
+                            NavigationStack { SharedImagesView(share: incoming) }
+                        }
+                } else {
+                    SignInView()
+                }
             } else if let problem = session.problem {
                 VStack(spacing: 16) {
                     Text(problem)
@@ -21,12 +28,11 @@ public struct CurrentsRootView: View {
                     }
                 }.padding()
             } else {
-                ProgressView("Opening Currents")
+                CenteredProgress(title: "Opening Currents")
             }
         }
-        .sheet(isPresented: $incoming.presented) {
-            NavigationStack { SharedImagesView(share: incoming) }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CurrentsStyle.wash.ignoresSafeArea())
         .onChange(of: session.viewer?.did) { previous, _ in
             if previous == nil { navigation.path = [] }
             else { navigation = MobileNavigation() }

@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(iOS) && !SKIP
-import UIKit
-#endif
 
 struct CollectionScreen: View {
     let item: CollectionItem
@@ -12,18 +9,13 @@ struct CollectionScreen: View {
     @State private var sections: [CollectionItem] = []
     @State private var sectionRequestVersion = 0
     @State private var sectionsLoaded = false
-    @State private var indexedItemCount: Int?
-    @State private var showsLargeTitle = false
-    @State private var actionSheet = ""
-    @State private var confirmDelete = false
-    @State private var busy = false
-    @State private var problem: String?
-    @State private var targets: [CollectionItem] = []
-    @State private var loadingTargets = true
-
+    @State private var indexedCollection: CollectionItem?
+    @State private var favouriteProblem: String?
+    private var favouriteItem: CollectionItem { indexedCollection ?? item }
+    private var favourited: Bool { nav.favouriteURI(for: favouriteItem) != nil }
+    private var ownsCollection: Bool { session.viewer?.did == ownerDID }
     private var collection: CollectionItem { nav.collectionDetails(for: item) }
     private var ownerDID: String { String(item.uri.split(separator: "/").dropFirst().first ?? "") }
-    private var ownsCollection: Bool { session.viewer?.did == ownerDID }
     private var isSection: Bool { !(collection.parentUri ?? "").isEmpty }
     private var sectionCount: Int { sectionsLoaded ? visibleSections.count : max(collection.sectionCount ?? 0, visibleSections.count) }
     private var visibleSections: [CollectionItem] {
@@ -35,7 +27,7 @@ struct CollectionScreen: View {
     }
 
     private var countSubtitle: String? {
-        guard let count = indexedItemCount ?? collection.saveCount else { return nil }
+        guard let count = indexedCollection.map { $0.saveCount ?? 0 } ?? collection.saveCount else { return nil }
         let items = count == 1 ? "1 item" : "\(count) items"
         let sections = sectionCount
         if sections == 0 { return items }
@@ -43,230 +35,79 @@ struct CollectionScreen: View {
         return "\(items) · \(sectionLabel)"
     }
 
-    private var titledGallery: some View {
-        gallery.toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 2) {
-                    Text(item.name).font(.headline).lineLimit(1)
-                    if let countSubtitle {
-                        Text(countSubtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                            .accessibilityIdentifier("collectionCompactCounts")
-                    }
-                }.opacity(showsLargeTitle ? 0.0 : 1.0).accessibilityHidden(showsLargeTitle)
-            }
-        }
-    }
-
-    private var largeHeading: AnyView? {
+    @ViewBuilder private func titledGallery(options: AnyView?) -> some View {
         #if os(iOS) && !SKIP
-        if #available(iOS 18, *) {
-            return AnyView(
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("collectionLargeTitle")
-                    if let countSubtitle {
-                        Text(countSubtitle).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8).padding(.bottom, 12)
-                .onScrollVisibilityChange(threshold: 0.6) { showsLargeTitle = $0 }
-            )
+        if #available(iOS 26, *) {
+            gallery(options: options)
+                .navigationBarTitleDisplayMode(.large)
+                .navigationSubtitle(countSubtitle ?? "")
+        } else {
+            gallery(options: options).navigationBarTitleDisplayMode(.large)
         }
+        #else
+        gallery(options: options)
         #endif
-        return nil
     }
 
-    private var gallery: some View {
+    private func gallery(options: AnyView?) -> some View {
         Gallery(endpoint: "getCollectionSaves", query: [URLQueryItem(name: "collection", value: item.uri)],
-                empty: "No saves in this collection yet.", header: largeHeading, collectionSections: visibleSections,
+                empty: "No saves in this collection yet.", collectionSections: visibleSections,
                 refreshHeader: { await loadSections(reload: true) },
-                updateCollectionCount: { indexedItemCount = $0 },
+                updateCollection: { updated in
+                    indexedCollection = updated
+                    nav.reconcileFavourites(with: [updated])
+                },
                 organizeCollection: organizing ? collection : nil,
-                organizeOptions: organizing ? AnyView(options) : nil, organizing: organizing)
+                organizeOptions: options, organizing: organizing)
             .background(CurrentsStyle.wash)
-            .navigationTitle(item.name).inlineTitle()
+            .navigationTitle(collection.name)
     }
 
     var body: some View {
-        titledGallery
-            .task(id: item.uri) { await loadSections() }
-            .sheet(isPresented: Binding(get: { !actionSheet.isEmpty }, set: { if !$0 { actionSheet = "" } })) {
-                NavigationStack {
-                    if actionSheet == "Section" {
-                        NewCollectionView(items: [], fixedParent: collection) { section in
-                            sectionRequestVersion += 1
-                            nav.newCollections[section.uri] = section
-                            sections.insert(section, at: 0)
-                            actionSheet = ""
-                        }
-                    } else {
-                        moveSheet
+        Group {
+            if organizing {
+                CollectionActions(item: item, sectionCount: sectionCount, didDelete: {
+                    for section in sections where section.parentUri == item.uri {
+                        nav.deletedCollectionURIs.insert(section.uri)
                     }
+                    dismiss()
+                }) { actions in
+                    titledGallery(options: AnyView(Menu { actions } label: { Image(systemName: "ellipsis") }
+                        .accessibilityLabel("Collection options")))
                 }
-                .interactiveDismissDisabled(busy)
-                #if os(iOS) && !SKIP
-                .presentationDetents([.medium, .large])
-                .presentationContentInteraction(.resizes)
-                .presentationDragIndicator(.visible)
-                #endif
-            }
-            .alert("Delete \(item.name)?", isPresented: $confirmDelete) {
-                Button("Delete", role: .destructive) { deleteCollection() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(sectionCount > 0
-                    ? "This deletes the collection, its sections, and all saves inside them. This can’t be undone."
-                    : "This deletes the collection and all its saves. This can’t be undone.")
-            }
-            .alert("Collection actions", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
-                Button("OK") { problem = nil }
-            } message: { Text(problem ?? "") }
-    }
-
-    private var options: some View {
-        Menu {
-            let handle = item.author?.handle ?? (ownsCollection ? session.viewer?.handle : nil) ?? ""
-            let key = String(item.uri.split(separator: "/").last ?? "")
-            ShareLink(item: CurrentsAPI.address("/profile/\(handle.isEmpty ? ownerDID : handle)/collection/\(key)")) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-            if ownsCollection {
-                let pinned = collection.viewer?.pinned == true
-                Button { pin(!pinned) } label: {
-                    Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
-                }
-                if !isSection {
-                    Button { actionSheet = "Section" } label: { Label("Create section", systemImage: "folder.badge.plus") }
-                }
-                Button { actionSheet = "Move" } label: { Label("Move into", systemImage: "folder") }
-                    .disabled(sectionCount > 0)
-            }
-            Menu {
-                Picker("Grid layout", selection: Binding(get: { nav.organizeGridStyle }, set: { style in
-                    nav.organizeGridStyle = style
-                    if let viewer = session.viewer {
-                        UserDefaults.standard.set(style.rawValue, forKey: "organizeGridStyle." + viewer.did)
-                    }
-                })) {
-                    ForEach(OrganizeGridStyle.allCases, id: \.self) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                #if !SKIP
-                .pickerStyle(.inline)
-                #endif
-            } label: {
-                Label("View options", systemImage: "square.grid.3x3")
-            }
-            if ownsCollection {
-                Divider()
-                Button(role: .destructive) { confirmDelete = true } label: {
-                    Label {
-                        Text("Delete collection")
-                    } icon: {
-                        deleteIcon
-                    }
-                }
-            }
-        } label: {
-            if busy { ProgressView() }
-            else { Image(systemName: "ellipsis") }
-        }
-        .accessibilityLabel("Collection options")
-        .disabled(busy)
-    }
-
-    private var deleteIcon: Image {
-        #if os(iOS) && !SKIP
-        if let symbol = UIImage(systemName: "trash") {
-            return Image(uiImage: symbol.withTintColor(.systemRed, renderingMode: .alwaysOriginal))
-                .renderingMode(.original)
-        }
-        #endif
-        return Image(systemName: "trash")
-    }
-
-    private var moveSheet: some View {
-        List {
-            if loadingTargets { ProgressView("Loading collections") }
-            else {
-                if isSection {
-                    Button { move(into: "") } label: { Label("My library", systemImage: "books.vertical") }
-                }
-                ForEach(targets) { target in
-                    Button { move(into: target.uri) } label: {
-                        HStack(spacing: 12) {
-                            CollectionThumbnail(item: target, prefs: session.prefs, size: 36)
-                            Text(target.name)
-                        }.frame(minHeight: 44)
-                    }
-                }
-                if !isSection && targets.isEmpty { Text("No other collections yet.").foregroundStyle(.secondary) }
+            } else {
+                titledGallery(options: nil)
             }
         }
-        .disabled(busy)
-        .navigationTitle("Move into").inlineTitle()
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { actionSheet = "" }.disabled(busy) }
-        }
-        .task {
-            guard ownsCollection else { return }
-            loadingTargets = true
-            defer { loadingTargets = false }
-            do {
-                let items = try await session.api.collections(ownerDID, reload: true)
-                try Task.checkCancellation()
-                targets = nav.mergeNewCollections(with: items).filter {
-                    ($0.parentUri ?? "").isEmpty && $0.uri != item.uri && $0.uri != collection.parentUri
-                }.sorted { $0.name.lowercased() < $1.name.lowercased() }
-            } catch {
-                if !Task.isCancelled {
-                    actionSheet = ""
-                    problem = session.message(for: error)
+            if !ownsCollection && session.viewer != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task {
+                            do { try await nav.toggleFavourite(favouriteItem, session: session) }
+                            catch { favouriteProblem = session.message(for: error) }
+                        }
+                    } label: {
+                        #if SKIP
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(favourited ? Color.yellow : CurrentsStyle.subtle)
+                        #else
+                        Image(systemName: favourited ? "star.fill" : "star")
+                            .foregroundStyle(favourited ? Color.yellow : CurrentsStyle.ink)
+                        #endif
+                    }
+                    .tint(favourited ? Color.yellow : CurrentsStyle.ink)
+                    .accessibilityLabel(favourited ? "Remove from favourites" : "Add to favourites")
+                    .disabled(nav.changingFavourites.contains(item.uri) || (!favourited && (favouriteItem.cid ?? "").isEmpty))
                 }
             }
         }
-    }
-
-    private func pin(_ pinned: Bool) {
-        perform {
-            try await session.api.setCollectionPinned(item.uri, pinned: pinned)
-            nav.changedCollectionPins[item.uri] = pinned
-        }
-    }
-
-    private func move(into target: String) {
-        let source = collection
-        guard sectionCount == 0 else { return }
-        perform {
-            try await session.api.moveCollection(source, into: target, viewerDID: ownerDID)
-            nav.changedCollectionParents[item.uri] = target
-            nav.newCollections[item.uri] = nav.collectionDetails(for: source)
-            actionSheet = ""
-        }
-    }
-
-    private func deleteCollection() {
-        perform {
-            try await session.api.deleteCollection(item.uri, viewerDID: ownerDID)
-            nav.deletedCollectionURIs.insert(item.uri)
-            for section in visibleSections { nav.deletedCollectionURIs.insert(section.uri) }
-            dismiss()
-        }
-    }
-
-    private func perform(_ action: @escaping () async throws -> Void) {
-        guard ownsCollection, !busy else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            do { try await action() }
-            catch {
-                actionSheet = ""
-                problem = session.message(for: error)
-            }
-        }
+        .alert("Collection favourites", isPresented: Binding(get: { favouriteProblem != nil }, set: {
+            if !$0 { favouriteProblem = nil }
+        })) {
+            Button("OK") { favouriteProblem = nil }
+        } message: { Text(favouriteProblem ?? "") }
+        .task(id: item.uri) { await loadSections() }
     }
 
     private func loadSections(reload: Bool = false) async {

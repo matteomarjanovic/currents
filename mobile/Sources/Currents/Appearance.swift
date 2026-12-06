@@ -1,4 +1,18 @@
 import SwiftUI
+#if os(iOS) && !SKIP
+import UIKit
+#endif
+
+func destructiveMenuSymbol(_ name: String) -> Image {
+    #if os(iOS) && !SKIP
+    // UIKit menus preserve the color of an original-rendering action image.
+    if let symbol = UIImage(systemName: name) {
+        return Image(uiImage: symbol.withTintColor(.systemRed, renderingMode: .alwaysOriginal))
+            .renderingMode(.original)
+    }
+    #endif
+    return Image(systemName: name)
+}
 
 enum CurrentsStyle {
     static let paper = Color("Paper", bundle: .module)
@@ -16,6 +30,22 @@ enum CurrentsStyle {
 
 enum FeedLevel: String, CaseIterable {
     case personal = "Personal", general = "General", collection = "Collection"
+}
+
+struct CenteredProgress: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ProgressView().accessibilityHidden(true)
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 enum OrganizeGridStyle: String, CaseIterable {

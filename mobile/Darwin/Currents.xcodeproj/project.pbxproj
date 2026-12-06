@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -17,6 +17,8 @@
 		775F2A0C058611DDC5BBFAE1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D603CB2FFC3CDF6E4BE8780B /* Foundation.framework */; };
 		8F957BC318D51A1C1ED66C3E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D603CB2FFC3CDF6E4BE8780B /* Foundation.framework */; };
 		A1E1BC69B8FAC6AB6AAAE74A /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 343086B436CB7A40E047797A /* ShareViewController.swift */; };
+		A41E2360332827DE30D04102 /* currents-icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A41E2360332827DE30D04101 /* currents-icon.icon */; };
+		A41E2360332827DE30D04103 /* currents-icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A41E2360332827DE30D04101 /* currents-icon.icon */; };
 		A6B645B6DCC060CBA0C5A52F /* instrumentsans_regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F7450956540E4EEF10E49DDA /* instrumentsans_regular.ttf */; };
 /* End PBXBuildFile section */
 
@@ -78,11 +80,12 @@
 		49F90C2B2A52156200F06D93 /* Main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Main.swift; path = Sources/Main.swift; sourceTree = SOURCE_ROOT; };
 		49F90C2F2A52156300F06D93 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		49F90C312A52156300F06D93 /* Entitlements.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Entitlements.plist; sourceTree = "<group>"; };
+		A41E2360332827DE30D04101 /* currents-icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = "currents-icon.icon"; sourceTree = "<group>"; };
 		B990A3A19ED767AEF2FDABA4 /* ExploreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExploreTests.swift; sourceTree = "<group>"; };
 		C47616E7505029AE67BD4E2D /* ShareExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		D603CB2FFC3CDF6E4BE8780B /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		EAF8F82B628926AC71D3E07E /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		F7450956540E4EEF10E49DDA /* instrumentsans_regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; name = instrumentsans_regular.ttf; path = ../Android/app/src/main/res/font/instrumentsans_regular.ttf; sourceTree = "<group>"; };
+		F7450956540E4EEF10E49DDA /* instrumentsans_regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; name = instrumentsans_regular.ttf; path = ../Android/app/src/main/res/font/instrumentsans_regular.ttf; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -161,6 +164,7 @@
 			isa = PBXGroup;
 			children = (
 				49F90C2B2A52156200F06D93 /* Main.swift */,
+				A41E2360332827DE30D04101 /* currents-icon.icon */,
 				49F90C2F2A52156300F06D93 /* Assets.xcassets */,
 				49F90C312A52156300F06D93 /* Entitlements.plist */,
 				4900101C2BACEA710000DE33 /* Info.plist */,
@@ -176,7 +180,6 @@
 				EAF8F82B628926AC71D3E07E /* Info.plist */,
 				C47616E7505029AE67BD4E2D /* ShareExtension.entitlements */,
 			);
-			name = ShareExtension;
 			path = ShareExtension;
 			sourceTree = "<group>";
 		};
@@ -193,7 +196,6 @@
 			children = (
 				B990A3A19ED767AEF2FDABA4 /* ExploreTests.swift */,
 			);
-			name = UITests;
 			path = UITests;
 			sourceTree = "<group>";
 		};
@@ -281,6 +283,9 @@
 				"zh-Hans",
 			);
 			mainGroup = 49F90C1F2A52156200F06D93;
+			packageReferences = (
+				A41E2360332827DE30D04104 /* XCLocalSwiftPackageReference ".." */,
+			);
 			productRefGroup = 496BDBEC2B89A47800C09264 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -297,6 +302,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A41E2360332827DE30D04102 /* currents-icon.icon in Resources */,
 				499CD4402AC5B799001AE8D8 /* Assets.xcassets in Resources */,
 				496BDBEE2B8A7E9C00C09264 /* Localizable.xcstrings in Resources */,
 				A6B645B6DCC060CBA0C5A52F /* instrumentsans_regular.ttf in Resources */,
@@ -314,6 +320,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A41E2360332827DE30D04103 /* currents-icon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -388,6 +395,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* Currents.xcconfig */;
 			buildSettings = {
+				CURRENT_PROJECT_VERSION = 24;
 				ENABLE_PREVIEWS = YES;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
@@ -398,6 +406,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* Currents.xcconfig */;
 			buildSettings = {
+				CURRENT_PROJECT_VERSION = 24;
 				ENABLE_PREVIEWS = YES;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
@@ -555,9 +564,17 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		A41E2360332827DE30D04104 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		491F27812DA55B72004926EE /* Currents */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = A41E2360332827DE30D04104 /* XCLocalSwiftPackageReference ".." */;
 			productName = Currents;
 		};
 /* End XCSwiftPackageProductDependency section */

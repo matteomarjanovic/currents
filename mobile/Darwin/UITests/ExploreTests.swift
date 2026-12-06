@@ -5,7 +5,7 @@ final class ExploreTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         let tile = app.buttons.matching(identifier: "saveTile").firstMatch
-        guard tile.waitForExistence(timeout: 30) else { throw XCTSkip("The public Explore feed is unavailable.") }
+        guard tile.waitForExistence(timeout: 30) else { throw XCTSkip("Live Explore requires a signed-in session and a reachable feed.") }
         XCTAssertTrue(app.buttons["Search"].exists)
         XCTAssertTrue(app.segmentedControls["feedTabs"].exists)
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -14,10 +14,9 @@ final class ExploreTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
         snapshot("Explore")
         tile.tap()
-        let history = app.buttons["Image history"]
-        XCTAssertTrue(history.waitForExistence(timeout: 10))
-        let firstHistory = history.identifier
-        XCTAssertTrue(app.buttons["Image actions"].exists)
+        let actions = app.buttons["Image actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Image history"].exists)
         snapshot("Detail")
         for _ in 0..<4 where !app.staticTexts["Related"].isHittable { app.swipeUp() }
         XCTAssertTrue(app.staticTexts["Related"].isHittable)
@@ -25,10 +24,10 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(related.waitForExistence(timeout: 15))
         snapshot("Related")
         related.tap()
-        let nestedHistory = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Image history", firstHistory)).firstMatch
-        XCTAssertTrue(nestedHistory.waitForExistence(timeout: 8))
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Image history"].exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.buttons[firstHistory].waitForExistence(timeout: 8))
+        XCTAssertTrue(related.waitForExistence(timeout: 8))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.segmentedControls["feedTabs"].waitForExistence(timeout: 8))
         tab("Search", in: app).tap()
@@ -37,7 +36,7 @@ final class ExploreTests: XCTestCase {
 
     @MainActor func testLongPressOpensQuickActionsAboveTheGrid() throws {
         let app = XCUIApplication()
-        app.launchArguments.append("--test-library")
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
         app.launch()
         let tile = app.buttons.matching(identifier: "saveTile").firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 20))
@@ -51,6 +50,7 @@ final class ExploreTests: XCTestCase {
         let recommended = app.buttons["Typography"]
         XCTAssertTrue(recommended.waitForExistence(timeout: 5))
         XCTAssertLessThan(profile.frame.minY, recommended.frame.minY)
+        XCTAssertTrue(app.staticTexts["Save in…"].isHittable)
         snapshot("Save sheet")
         if UIDevice.current.userInterfaceIdiom == .phone {
             let y = create.frame.midY / app.frame.height
@@ -112,6 +112,7 @@ final class ExploreTests: XCTestCase {
 
     @MainActor func testNavbarDestinationsAndPageActions() {
         let app = XCUIApplication()
+        app.launchArguments.append("--test-library")
         app.launch()
         let tabs = app.tabBars.firstMatch
         let profile = tab("Profile", in: app)
@@ -171,7 +172,7 @@ final class ExploreTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         let selector = app.segmentedControls["feedTabs"]
-        XCTAssertTrue(selector.waitForExistence(timeout: 20))
+        guard selector.waitForExistence(timeout: 20) else { throw XCTSkip("Explore requires a signed-in session.") }
         selector.buttons["General"].tap()
         guard app.buttons["saveTile"].firstMatch.waitForExistence(timeout: 25) else { throw XCTSkip("Public feed unavailable") }
         app.swipeUp()
@@ -235,6 +236,80 @@ final class ExploreTests: XCTestCase {
         XCTAssertFalse(app.segmentedControls.buttons["My collections"].exists)
     }
 
+    @MainActor func testSignInLayoutAndHandleEntry() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-signed-out"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Welcome back"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertFalse(tab("Explore", in: app).exists)
+        for provider in ["Bluesky", "Eurosky", "Blacksky"] {
+            XCTAssertTrue(app.buttons["Log in with \(provider)"].exists)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["Sign up"].firstMatch.exists)
+        let submit = app.buttons["Log in"]
+        XCTAssertFalse(submit.isEnabled)
+        snapshot("Native sign-in")
+
+        let field = app.textFields["Handle or PDS URL"]
+        field.tap()
+        field.typeText("sample.example")
+        XCTAssertEqual(field.value as? String, "sample.example")
+        XCTAssertTrue(submit.isEnabled)
+    }
+
+    @MainActor func testProfileRelationshipsAndCollectionFavourite() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let profile = tab("Profile", in: app)
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let followers = app.buttons["1 Follower"]
+        XCTAssertTrue(followers.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["1 Following"].exists)
+        followers.tap()
+        let person = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Casey")).firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 8))
+        person.tap()
+        let follow = app.buttons["Follow"]
+        XCTAssertTrue(follow.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["@friend.example · she/her"].exists)
+        XCTAssertTrue(app.buttons.matching(identifier: "collectionCover").firstMatch.waitForExistence(timeout: 8))
+        let followingCount = app.buttons["4 Following"]
+        XCTAssertTrue(followingCount.exists)
+        XCTAssertLessThan(abs(follow.frame.minX - followingCount.frame.maxX), 24)
+        let followHeight = follow.frame.height
+        snapshot("Other user profile - Follow")
+        follow.tap()
+        let following = app.buttons["Following"]
+        XCTAssertTrue(following.waitForExistence(timeout: 8))
+        XCTAssertEqual(following.frame.height, followHeight, accuracy: 2)
+        XCTAssertTrue(app.buttons["3 Followers"].exists)
+        snapshot("Other user profile - Following")
+        following.tap()
+        XCTAssertTrue(follow.waitForExistence(timeout: 8))
+        app.buttons["4 Following"].tap()
+        let list = app.navigationBars["Following"]
+        XCTAssertTrue(list.waitForExistence(timeout: 8))
+        XCTAssertTrue(person.waitForExistence(timeout: 8))
+        list.buttons.element(boundBy: 0).tap()
+        let garden = app.buttons.matching(identifier: "collectionCover")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "City gardens")).firstMatch
+        XCTAssertTrue(garden.waitForExistence(timeout: 8))
+        garden.tap()
+        let star = app.buttons["Add to favourites"]
+        XCTAssertTrue(star.waitForExistence(timeout: 8))
+        star.tap()
+        let remove = app.buttons["Remove from favourites"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        snapshot("Favourite collection star")
+        remove.tap()
+        XCTAssertTrue(star.waitForExistence(timeout: 8))
+    }
+
     @MainActor func testEditProfileFromMoreMenu() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -246,6 +321,11 @@ final class ExploreTests: XCTestCase {
         let more = app.buttons["More profile options"]
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         more.tap()
+        for item in ["Blog", "Feedback", "Sign out"] {
+            XCTAssertTrue(app.buttons[item].exists)
+        }
+        XCTAssertFalse(app.buttons["Import from Pinterest"].exists)
+        snapshot("Profile More menu")
         app.buttons["Edit profile"].tap()
         let editor = app.navigationBars["Edit profile"]
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
@@ -266,6 +346,115 @@ final class ExploreTests: XCTestCase {
         editor.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Edited Library"].waitForExistence(timeout: 8))
         XCTAssertFalse(editor.exists)
+
+        more.tap()
+        app.buttons["Sign out"].tap()
+        XCTAssertTrue(app.staticTexts["Welcome back"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+    }
+
+    @MainActor func testPinterestImportFromOrganize() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-pinterest-import"]
+        app.launch()
+        let organize = tab("Organize", in: app)
+        XCTAssertTrue(organize.waitForExistence(timeout: 20))
+        organize.tap()
+
+        func openImport() {
+            let add = app.buttons["Add"]
+            XCTAssertTrue(add.waitForExistence(timeout: 8))
+            add.tap()
+            XCTAssertTrue(app.buttons["Create collection"].exists)
+            XCTAssertTrue(app.buttons["Upload images"].exists)
+            app.buttons["Import from Pinterest"].tap()
+        }
+
+        openImport()
+        let sheet = app.navigationBars["Import from Pinterest"]
+        let input = app.textFields["Pinterest username or link"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("https://www.pinterest.com/sample/")
+        sheet.buttons["Load boards"].tap()
+        let travel = app.buttons["pinterestBoard.travel"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 8))
+        travel.tap()
+        XCTAssertFalse(travel.isSelected)
+        snapshot("Pinterest board selection")
+        sheet.buttons["Import"].tap()
+        let resume = app.buttons["Continue setup"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        XCTAssertTrue(app.staticTexts["1 of 2 images saved"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Saving images…"].exists)
+        XCTAssertTrue(app.staticTexts["Imports continue in the background."].exists)
+        let boardDetails = app.buttons["View board details"]
+        boardDetails.tap()
+        XCTAssertTrue(app.staticTexts["Design archive › Type"].waitForExistence(timeout: 5))
+        snapshot("Pinterest boards saving")
+        XCTAssertTrue(app.staticTexts["2 images saved"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Pinterest didn’t return 1 save."].firstMatch.exists)
+        snapshot("Pinterest import progress")
+        let retry = app.buttons["Retry missing images"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), app.debugDescription)
+        sheet.buttons["Close"].tap()
+
+        openImport()
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["2 images saved"].exists)
+        app.buttons["View import history"].tap()
+        XCTAssertTrue(app.navigationBars["Import history"].waitForExistence(timeout: 8))
+        let previous = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "@sample")).firstMatch
+        XCTAssertTrue(previous.waitForExistence(timeout: 8))
+        previous.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["3 images saved"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Import complete."].exists)
+        let start = app.buttons["Start new import"]
+        XCTAssertTrue(start.exists)
+        XCTAssertGreaterThan(start.frame.midX, app.frame.midX)
+        boardDetails.tap()
+        XCTAssertTrue(app.staticTexts["Design archive › Type"].waitForExistence(timeout: 5))
+        snapshot("Pinterest retry complete")
+    }
+
+    @MainActor func testScrollingProfilePreviews() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let profile = tab("Profile", in: app)
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let bio = app.staticTexts["Archive of printed matter"]
+        XCTAssertTrue(bio.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["@library.example · they/them"].exists)
+        XCTAssertTrue(app.buttons.matching(identifier: "collectionCover").firstMatch.waitForExistence(timeout: 8))
+        let heading = app.staticTexts["Library"]
+        XCTAssertTrue(heading.isHittable)
+        XCTAssertFalse(app.navigationBars["Library"].exists)
+        snapshot("Expanded profile")
+        app.swipeUp()
+        XCTAssertFalse(bio.isHittable)
+        let compactTitle = app.navigationBars["Library"]
+        XCTAssertTrue(compactTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(compactTitle.staticTexts["@library.example"].exists)
+        snapshot("Scrolled profile")
+        let picker = app.segmentedControls["profileTabs"]
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertLessThan(abs(picker.frame.minY - compactTitle.frame.maxY), 24)
+        picker.buttons["Unsorted"].tap()
+        XCTAssertTrue(bio.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Unsorted image"].waitForExistence(timeout: 8))
+        snapshot("Unsorted profile")
+        app.swipeUp()
+        XCTAssertFalse(bio.isHittable)
+        XCTAssertTrue(compactTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertLessThan(abs(picker.frame.minY - compactTitle.frame.maxY), 24)
     }
 
     @MainActor func testProfileCoversAndOrganizeCollections() {
@@ -413,6 +602,7 @@ final class ExploreTests: XCTestCase {
         let tile = app.buttons["Sample poster"]
         XCTAssertTrue(tile.waitForExistence(timeout: 20))
         tile.tap()
+        XCTAssertFalse(app.buttons["Image history"].exists)
         let collections = app.buttons["In other collections"]
         for _ in 0..<2 where !collections.isHittable { app.swipeUp() }
         XCTAssertTrue(collections.waitForExistence(timeout: 8))
@@ -453,6 +643,47 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Report image"].buttons["Send"].exists)
     }
 
+    @MainActor func testStartupUsesSystemAppearanceAndCenteredLoading() {
+        continueAfterFailure = false
+        let dark = XCUIDevice.shared.appearance == .dark
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-slow-start", "-appearance", dark ? "Light" : "Dark"]
+        app.launch()
+
+        let opening = app.staticTexts["Opening Currents"]
+        XCTAssertTrue(opening.waitForExistence(timeout: 2))
+        snapshot(dark ? "Dark startup" : "Light startup")
+        XCTAssertEqual(opening.frame.midY, app.frame.midY, accuracy: 55)
+        let brightness = backgroundBrightness(app.screenshot().image)
+        if dark { XCTAssertLessThan(brightness, 0.25) }
+        else { XCTAssertGreaterThan(brightness, 0.75) }
+
+        let loading = app.staticTexts["Loading images"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 8))
+        snapshot("Centered feed loading")
+        XCTAssertEqual(loading.frame.midX, app.frame.midX, accuracy: 12)
+        XCTAssertEqual(loading.frame.midY, app.frame.midY, accuracy: 65)
+        XCTAssertTrue(app.buttons["Sample poster"].waitForExistence(timeout: 8))
+        XCTAssertFalse(loading.exists)
+
+        tab("Profile", in: app).tap()
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["Moderation"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Appearance"].exists)
+        for section in ["Account", "Feed", "Subscription"] {
+            XCTAssertTrue(app.buttons[section].exists)
+        }
+        app.buttons["Feed"].tap()
+        let feed = app.navigationBars["Feed"]
+        XCTAssertTrue(feed.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Excluded collections"].waitForExistence(timeout: 8))
+        feed.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Settings saved."].waitForExistence(timeout: 8))
+        feed.buttons.element(boundBy: 0).tap()
+        app.buttons["Subscription"].tap()
+        XCTAssertTrue(app.staticTexts["Subscribed"].waitForExistence(timeout: 8))
+    }
+
     @MainActor func testNativeRefreshIndicatorWithSlowFeed() {
         let app = XCUIApplication()
         app.launchArguments += ["--test-library", "--test-slow-refresh"]
@@ -468,6 +699,56 @@ final class ExploreTests: XCTestCase {
         snapshot("Native refresh indicator")
         XCTAssertTrue(app.buttons["General refreshed"].waitForExistence(timeout: 8))
         XCTAssertTrue(indicator.waitForNonExistence(timeout: 3))
+    }
+
+    @MainActor func testOrganizeImageDetailsAndRelated() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-organize-inspector"]
+        app.launch()
+        let organize = tab("Organize", in: app)
+        XCTAssertTrue(organize.waitForExistence(timeout: 20))
+        organize.tap()
+        let cover = app.buttons.matching(identifier: "collectionCover")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Architecture")).firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+        cover.tap()
+        let image = app.buttons["Architecture save"]
+        XCTAssertTrue(image.waitForExistence(timeout: 8))
+        image.tap()
+
+        let segments = app.segmentedControls["organizeImageTabs"]
+        XCTAssertTrue(segments.waitForExistence(timeout: 8))
+        XCTAssertTrue(segments.buttons["Details"].isSelected)
+        XCTAssertTrue(app.buttons["Find similar in library"].exists)
+        XCTAssertTrue(app.staticTexts["Palette"].exists)
+        snapshot("Organize image details")
+        segments.buttons["Related"].tap()
+        let related = app.buttons["Related poster"]
+        XCTAssertTrue(related.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Architecture save"].isHittable)
+        snapshot("Organize related images")
+        related.tap()
+        XCTAssertTrue(app.buttons["Image actions"].waitForExistence(timeout: 8))
+        XCTAssertFalse(segments.isHittable)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(segments.buttons["Related"].isSelected)
+        XCTAssertTrue(related.waitForExistence(timeout: 8))
+
+        segments.buttons["Details"].tap()
+        let altEdit = app.buttons["Edit Alt text"]
+        for _ in 0..<4 where !altEdit.isHittable { app.swipeUp() }
+        XCTAssertTrue(altEdit.isHittable)
+        altEdit.tap()
+        let editor = app.navigationBars["Alt text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let input = app.descendants(matching: .any)["organizeImageAltInput"].firstMatch
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3)).tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Architecture save".count) + "Updated poster description")
+        XCTAssertEqual(input.value as? String, "Updated poster description")
+        editor.buttons["Save"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Updated poster description"].exists)
     }
 
     @MainActor func testOrganizeImageActions() {
@@ -660,8 +941,8 @@ final class ExploreTests: XCTestCase {
 
         tab("Profile", in: app).tap()
         app.buttons["Settings"].tap()
-        app.buttons["Content preferences"].tap()
-        let preferences = app.navigationBars["Content preferences"]
+        app.buttons["Moderation"].tap()
+        let preferences = app.navigationBars["Moderation"]
         XCTAssertTrue(preferences.waitForExistence(timeout: 8))
         preferences.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Preferences saved."].waitForExistence(timeout: 8))
@@ -686,18 +967,10 @@ final class ExploreTests: XCTestCase {
         let counts = app.staticTexts["123 items · 9 sections"]
         XCTAssertTrue(counts.waitForExistence(timeout: 8))
         XCTAssertLessThan(bar.buttons["Select"].frame.maxX, more.frame.minX)
-        let largeTitle = app.staticTexts["collectionLargeTitle"]
-        for _ in 0..<2 where !largeTitle.isHittable { app.swipeDown() }
-        XCTAssertTrue(largeTitle.isHittable)
         snapshot("Collection toolbar")
         app.swipeUp()
-        snapshot("Collection toolbar counts while scrolling")
-        let compactCounts = app.staticTexts["collectionCompactCounts"]
-        XCTAssertTrue(compactCounts.isHittable)
-        XCTAssertEqual(compactCounts.label, "123 items · 9 sections")
-        XCTAssertLessThanOrEqual(compactCounts.frame.maxY, bar.frame.maxY)
-        for _ in 0..<3 where !largeTitle.isHittable { app.swipeDown() }
-        XCTAssertTrue(largeTitle.isHittable)
+        snapshot("Collection toolbar while scrolling")
+        app.swipeDown()
         pullToRefresh(app)
         XCTAssertTrue(app.staticTexts["124 items · 9 sections"].waitForExistence(timeout: 8))
 
@@ -728,6 +1001,9 @@ final class ExploreTests: XCTestCase {
         XCTAssertFalse(lobby.exists)
         bar.buttons.element(boundBy: 0).tap()
 
+        app.buttons["Sort collections"].tap()
+        XCTAssertTrue(app.buttons["Alphabetical"].exists)
+        app.buttons["Recent activity"].tap()
         let typography = covers.matching(NSPredicate(format: "label BEGINSWITH %@", "Typography")).firstMatch
         XCTAssertTrue(typography.waitForExistence(timeout: 8))
         typography.tap()
@@ -741,6 +1017,17 @@ final class ExploreTests: XCTestCase {
         typographyBar.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(typography.waitForExistence(timeout: 8))
         XCTAssertTrue(covers.firstMatch.label.hasPrefix("Typography"))
+        XCTAssertTrue(typography.label.contains("Pinned"))
+        typography.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Move into"].exists)
+        XCTAssertFalse(app.buttons["Grid options"].exists)
+        app.buttons["Edit"].tap()
+        let edit = app.navigationBars["Edit collection"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["Name"].value as? String, "Typography")
+        edit.buttons["Save"].tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 8))
         typography.tap()
         typographyMore.tap()
         app.buttons["Move into"].tap()
@@ -821,7 +1108,7 @@ final class ExploreTests: XCTestCase {
 
     @MainActor private func chooseGrid(_ title: String, in app: XCUIApplication) {
         app.navigationBars["Architecture"].buttons["Collection options"].tap()
-        app.buttons["View options"].tap()
+        app.buttons["Grid options"].tap()
         let option = app.buttons[title]
         XCTAssertTrue(option.waitForExistence(timeout: 8))
         option.tap()
@@ -846,6 +1133,18 @@ final class ExploreTests: XCTestCase {
         context.draw(cg, in: CGRect(x: 0, y: 0, width: 32, height: 32))
         let shades = stride(from: 0, to: pixels.count, by: 4).map { pixels[$0] / 8 }
         return Set(shades).count > 8
+    }
+
+    private func backgroundBrightness(_ image: UIImage) -> Double {
+        guard let cg = image.cgImage, let sample = cg.cropping(to: CGRect(
+            x: cg.width / 4, y: cg.height / 4, width: 1, height: 1
+        )) else { return 1 }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return 1 }
+        context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Double(pixel.prefix(3).max() ?? 255) / 255
     }
 
     private func snapshot(_ name: String) {

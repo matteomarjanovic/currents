@@ -8,6 +8,12 @@ enum MobileTab: String {
 struct ImageRun {
     var selected: Save
     let images: [Save]
+    var exploreStyle = false
+}
+
+struct FollowListRoute {
+    let did: String
+    let followers: Bool
 }
 
 struct UnsortedRoute {
@@ -31,16 +37,20 @@ struct UnsortedRoute {
             runs.removeValue(forKey: key)
             collections.removeValue(forKey: key)
             actors.removeValue(forKey: key)
+            followLists.removeValue(forKey: key)
             unsortedActors.removeValue(forKey: key)
             similarLibrarySaves.removeValue(forKey: key)
+            colorSearches.removeValue(forKey: key)
         }
         paths[tab] = next
     }
     var runs: [String: ImageRun] = [:]
     var collections: [String: CollectionItem] = [:]
+    var followLists: [String: FollowListRoute] = [:]
     var actors: [String: Actor] = [:]
     var unsortedActors: [String: UnsortedRoute] = [:]
     var similarLibrarySaves: [String: String] = [:]
+    var colorSearches: [String: [URLQueryItem]] = [:]
     func openCollection(_ item: CollectionItem) {
         let key = UUID().uuidString
         collections[key] = item
@@ -51,6 +61,43 @@ struct UnsortedRoute {
         let key = UUID().uuidString
         actors[key] = actor
         path.append(key)
+    }
+
+    func openFollowList(_ did: String, followers: Bool) {
+        let key = UUID().uuidString
+        followLists[key] = FollowListRoute(did: did, followers: followers)
+        path.append(key)
+    }
+
+    func toggleFollow(_ did: String, existing: String, session: Session) async throws {
+        guard let viewer = session.viewer, viewer.did != did,
+              !changingActivityFollows.contains(did) else { return }
+        changingActivityFollows.insert(did)
+        defer { changingActivityFollows.remove(did) }
+        let record: String
+        if existing.isEmpty { record = try await session.api.follow(did) }
+        else {
+            try await session.api.unfollow(existing, viewerDID: viewer.did)
+            record = ""
+        }
+        if session.viewer?.did == viewer.did { activityFollowEdits[did] = record }
+    }
+
+    func toggleFavourite(_ item: CollectionItem, session: Session) async throws {
+        guard let viewer = session.viewer, !changingFavourites.contains(item.uri) else { return }
+        changingFavourites.insert(item.uri)
+        defer { changingFavourites.remove(item.uri) }
+        let favourite: String?
+        if let existing = favouriteURI(for: item) {
+            try await session.api.removeFavourite(existing, viewerDID: viewer.did)
+            favourite = nil
+        } else {
+            favourite = try await session.api.addFavourite(item)
+        }
+        guard session.viewer?.did == viewer.did else { return }
+        var edited = item
+        edited.viewer = CollectionItem.Viewer(pinned: item.viewer?.pinned, favourite: favourite)
+        editedFavourites[item.uri] = edited
     }
 
     func openUnsorted(_ did: String, selecting: String? = nil) {
@@ -64,6 +111,14 @@ struct UnsortedRoute {
         similarLibrarySaves[key] = save.uri
         path.append(key)
     }
+
+    func openColorResults(_ color: String, inLibrary: Bool) {
+        let key = UUID().uuidString
+        var query = [URLQueryItem(name: "color", value: color)]
+        if inLibrary { query.append(URLQueryItem(name: "library", value: "true")) }
+        colorSearches[key] = query
+        path.append(key)
+    }
     var mode: MobileTab = .explore
     var search = ""
     var searchType = "images"
@@ -74,6 +129,7 @@ struct UnsortedRoute {
     var changingActivityFollows: Set<String> = []
     var hidden: Set<String> = []
     var newCollections: [String: CollectionItem] = [:]
+    var editedCollections: [String: CollectionItem] = [:]
     var changedCollectionParents: [String: String] = [:]
     var changedCollectionPins: [String: Bool] = [:]
     var deletedCollectionURIs: Set<String> = []
@@ -107,6 +163,10 @@ struct UnsortedRoute {
 
     func mergeNewCollections(with indexed: [CollectionItem]) -> [CollectionItem] {
         for item in indexed {
+            if let edited = editedCollections[item.uri], item.name == edited.name,
+               (item.description ?? "") == (edited.description ?? "") {
+                editedCollections.removeValue(forKey: item.uri)
+            }
             if let pending = newCollections[item.uri], (item.parentUri ?? "") == (pending.parentUri ?? "") {
                 newCollections.removeValue(forKey: item.uri)
             }
@@ -119,6 +179,10 @@ struct UnsortedRoute {
 
     func collectionDetails(for item: CollectionItem) -> CollectionItem {
         var current = item
+        if let edited = editedCollections[item.uri] {
+            current.name = edited.name
+            current.description = edited.description
+        }
         if let parent = changedCollectionParents[item.uri] { current.parentUri = parent.isEmpty ? nil : parent }
         if let pinned = changedCollectionPins[item.uri] {
             current.viewer = CollectionItem.Viewer(pinned: pinned, favourite: item.viewer?.favourite)
@@ -130,9 +194,21 @@ struct UnsortedRoute {
         deletedCollectionURIs.contains(item.uri) || deletedCollectionURIs.contains(item.parentUri ?? "")
     }
 
+    var collectionSort = "name"
+
     func libraryOrder(_ items: [CollectionItem]) -> [CollectionItem] {
         let visible = items.map { collectionDetails(for: $0) }.filter { !isCollectionDeleted($0) }
-        return visible.filter { $0.viewer?.pinned == true } + visible.filter { $0.viewer?.pinned != true }
+        return visible.sorted { first, second in
+            let firstPinned = first.viewer?.pinned == true
+            let secondPinned = second.viewer?.pinned == true
+            if firstPinned != secondPinned { return firstPinned }
+            if collectionSort == "recent" {
+                let firstActivity = first.lastSavedAt ?? first.createdAt ?? ""
+                let secondActivity = second.lastSavedAt ?? second.createdAt ?? ""
+                if firstActivity != secondActivity { return firstActivity > secondActivity }
+            }
+            return first.name.lowercased() < second.name.lowercased()
+        }
     }
 
     private var indexedMemberships: [String: [Save.Membership]] = [:]
@@ -175,9 +251,9 @@ struct UnsortedRoute {
 
     var exploreDestination: String?
 
-    func open(_ save: Save, in images: [Save]) {
+    func open(_ save: Save, in images: [Save], exploreStyle: Bool = false) {
         let key = UUID().uuidString
-        runs[key] = ImageRun(selected: save, images: images)
+        runs[key] = ImageRun(selected: save, images: images, exploreStyle: exploreStyle)
         path.append(key)
     }
 }
@@ -191,9 +267,11 @@ struct MobileStack<Content: View>: View {
         NavigationStack(path: nav.binding(for: tab)) {
             content()
                 .navigationDestination(for: String.self) { key in
-                if let run = nav.runs[key] { SaveDetail(key: key, run: run) }
+                if key == "settings", tab == .profile { SettingsView() }
+                else if let run = nav.runs[key] { SaveDetail(key: key, run: run, organizing: tab == .organize && !run.exploreStyle) }
                 else if let collection = nav.collections[key] { CollectionScreen(item: collection, organizing: tab == .organize) }
                 else if let actor = nav.actors[key] { ActorLibrary(actor: actor) }
+                else if let list = nav.followLists[key] { ActorFollowList(route: list) }
                 else if let unsorted = nav.unsortedActors[key] {
                     Gallery(endpoint: "getUnsortedSaves", query: [URLQueryItem(name: "actor", value: unsorted.did)],
                             empty: "No unsorted images.", organizing: tab == .organize, initialSelection: unsorted.selecting)
@@ -202,6 +280,9 @@ struct MobileStack<Content: View>: View {
                     Gallery(endpoint: "findSimilarInLibrary", query: [URLQueryItem(name: "uri", value: uri)],
                             empty: "No similar images in your library.", organizing: true)
                         .navigationTitle("Similar in library").inlineTitle()
+                } else if let query = nav.colorSearches[key] {
+                    Gallery(endpoint: "searchSavesByColor", query: query, empty: "No matching images.")
+                        .navigationTitle("Color search").inlineTitle()
                 }
             }
         }
@@ -217,7 +298,6 @@ struct ContentView: View {
     @State private var feedCollectionProblem: String?
 
     @State private var signOutFailed = false
-    @AppStorage("appearance") private var appearance = "System"
 
     var body: some View {
         tabs
@@ -225,7 +305,6 @@ struct ContentView: View {
         .font(CurrentsStyle.font(16))
         .foregroundStyle(CurrentsStyle.ink)
         .tint(CurrentsStyle.ink)
-        .preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .onChange(of: nav.mode) { _, _ in nav.exploreDestination = nil }
         .onChange(of: nav.deletedCollectionURIs) { _, _ in
             if let feedCollection, nav.isCollectionDeleted(feedCollection) {
@@ -246,8 +325,7 @@ struct ContentView: View {
                     }
                 } else if panel == "Edit profile", let viewer = session.viewer {
                     ProfileEditor(viewerDID: viewer.did)
-                } else if panel == "Settings" { AccountView() }
-                else if panel == "Notifications" { NotificationsView() }
+                } else if panel == "Notifications" { NotificationsView() }
                 else { SignInView().navigationTitle("Log in") }
             }.environment(nav)
         }
@@ -416,7 +494,6 @@ struct ContentView: View {
                 if let actor = session.viewer { ActorLibrary(actor: actor) }
                 else { SignInView() }
             }
-            .navigationTitle("Profile").inlineTitle()
             .toolbar { ToolbarItemGroup(placement: .primaryAction) { profileActions } }
         }
     }
@@ -446,18 +523,33 @@ struct ContentView: View {
     @ViewBuilder private var profileActions: some View {
         Button { panel = session.viewer == nil ? "Login" : "Notifications" } label: { Image(systemName: "bell") }
             .accessibilityLabel("Notifications")
-        Button { panel = "Settings" } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+        Button { nav.path.append("settings") } label: {
+            Image(systemName: "gearshape")
+        }.accessibilityLabel("Settings")
         Menu {
             if session.viewer != nil {
                 Button { panel = "Edit profile" } label: { Label("Edit profile", systemImage: "pencil") }
-                Link("Import from Pinterest", destination: CurrentsAPI.address("/import/pinterest"))
             }
-            Link("Blog", destination: CurrentsAPI.address("/blog"))
-            Link("Feedback", destination: CurrentsAPI.address("/feedback"))
+            Link(destination: CurrentsAPI.address("/blog")) {
+                #if SKIP
+                Label("Blog", systemImage: "list.bullet")
+                #else
+                Label("Blog", systemImage: "newspaper")
+                #endif
+            }
+            Link(destination: CurrentsAPI.address("/feedback")) {
+                Label("Feedback", systemImage: "message")
+            }
             if session.viewer != nil {
-                Button("Sign out", role: .destructive) {
+                Button(role: .destructive) {
                     Task {
                         do { try await session.signOut() } catch { signOutFailed = true }
+                    }
+                } label: {
+                    Label {
+                        Text("Sign out")
+                    } icon: {
+                        destructiveMenuSymbol("arrow.forward.square").foregroundStyle(Color.red)
                     }
                 }
             }

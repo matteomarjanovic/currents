@@ -15,6 +15,10 @@ struct LibraryView: View {
     @State private var action = ""
     @State private var draft = ""
     @State private var query = ""
+    @State private var sorting = false
+    @State private var sortProblem: String?
+    private struct SortPreference: Decodable { let organizeCollectionSort: String? }
+
 
     var body: some View {
         MobileStack(tab: MobileTab.organize) {
@@ -37,18 +41,55 @@ struct LibraryView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityIdentifier("organizeTabs")
                 }
+                if tab == "Collections" {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Picker("Sort by", selection: Binding(get: { nav.collectionSort }, set: { sort in
+                                Task { await saveSort(sort) }
+                            })) {
+                                Text("Alphabetical").tag("name")
+                                Text("Recent activity").tag("recent")
+                            }
+                        } label: {
+                            #if SKIP
+                            Label("Sort collections", systemImage: "list.bullet")
+                            #else
+                            Label("Sort collections", systemImage: "arrow.up.arrow.down")
+                            #endif
+                        }
+                        .disabled(sorting)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Create collection") { action = "Collection" }
-                        Button("Upload images") { action = "Upload" }
+                        Button { action = "Collection" } label: {
+                            #if SKIP
+                            Label("Create collection", systemImage: "plus.circle.fill")
+                            #else
+                            Label("Create collection", systemImage: "folder.badge.plus")
+                            #endif
+                        }
+                        Button { action = "Upload" } label: {
+                            Label("Upload images", systemImage: "square.and.arrow.up")
+                        }
+                        Button { action = "Pinterest" } label: {
+                            Label("Import from Pinterest", systemImage: "square.and.arrow.down")
+                        }
                     } label: { Label("Add", systemImage: "plus") }
                 }
             }
         }
         .task(id: viewer.did) { await refresh() }
+        .task(id: viewer.did) { await loadSort() }
+        .alert("Collection sort", isPresented: Binding(get: { sortProblem != nil }, set: { if !$0 { sortProblem = nil } })) {
+            Button("OK") { sortProblem = nil }
+        } message: { Text(sortProblem ?? "") }
         .sheet(isPresented: Binding(get: { !action.isEmpty }, set: { if !$0 { action = "" } })) {
             if action == "Upload" {
                 NavigationStack { UploadView(items: items) }
+            } else if action == "Pinterest" {
+                NavigationStack { PinterestImportView(viewerDID: viewer.did) }
+                    .onDisappear { Task { await refresh(reload: true) } }
             } else {
                 NavigationStack {
                     NewCollectionView(items: items) { item in
@@ -78,6 +119,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var collections: some View {
         let roots = nav.libraryOrder(items).filter { ($0.parentUri ?? "").isEmpty }
+        Group {
         #if SKIP
         ComposeView { context in
             CollectionBrowserGrid(context, items: roots,
@@ -87,7 +129,6 @@ struct LibraryView: View {
                 refreshing: refreshing, onRefresh: { Task { await refreshCollections() } },
                 card: { item in AnyView(CollectionCover(item: item)) })
         }
-        .background(CurrentsStyle.wash)
         #else
         RefreshableScrollView(refresh: refreshCollections) {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -104,8 +145,14 @@ struct LibraryView: View {
                 }
             }.padding(.bottom, 16)
         }
-        .background(CurrentsStyle.wash)
         #endif
+        }
+        .background(CurrentsStyle.wash)
+        .overlay {
+            if loading && roots.isEmpty && !refreshing && problem == nil {
+                CenteredProgress(title: "Loading collections")
+            }
+        }
     }
 
     private var unsortedTitle: some View {
@@ -121,14 +168,38 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func collectionStatus(empty: Bool) -> some View {
-        if loading && !refreshing { ProgressView("Loading collections").padding(12) }
-        else if let problem {
+        if let problem {
             VStack(alignment: .leading, spacing: 8) {
                 Text(problem)
                 Button("Try again") { Task { await refresh() } }
             }.padding(12)
-        } else if empty {
+        } else if empty && !loading {
             Text("No collections yet.").foregroundStyle(.secondary).padding(12)
+        }
+    }
+
+    private func loadSort() async {
+        sorting = true
+        defer { sorting = false }
+        do {
+            let data = try await session.api.request("/api/preferences")
+            try Task.checkCancellation()
+            nav.collectionSort = try JSONDecoder().decode(SortPreference.self, from: data).organizeCollectionSort ?? "name"
+        } catch { if !Task.isCancelled { sortProblem = session.message(for: error) } }
+    }
+
+    private func saveSort(_ sort: String) async {
+        guard !sorting else { return }
+        sorting = true
+        defer { sorting = false }
+        let previous = nav.collectionSort
+        nav.collectionSort = sort
+        do {
+            let body = try JSONEncoder().encode(["organizeCollectionSort": sort])
+            _ = try await session.api.request("/api/preferences", method: "PUT", body: body, type: "application/json")
+        } catch {
+            nav.collectionSort = previous
+            sortProblem = session.message(for: error)
         }
     }
 
@@ -188,9 +259,9 @@ struct CollectionSectionRail: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 ForEach(items) { item in
-                    CollectionCover(item: item).frame(width: 128)
+                    CollectionCover(item: item, thumbnailWidth: 128.0).frame(width: 128)
                 }
             }.padding(.horizontal, 12)
         }
