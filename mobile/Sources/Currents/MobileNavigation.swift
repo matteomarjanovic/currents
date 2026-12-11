@@ -5,6 +5,12 @@ enum MobileTab: String {
     case profile = "Profile", explore = "Explore", organize = "Organize", search = "Search"
 }
 
+struct SaveNotice {
+    let id = UUID()
+    let message: String
+    let success: Bool
+}
+
 struct ImageRun {
     var selected: Save
     let images: [Save]
@@ -119,10 +125,28 @@ struct UnsortedRoute {
         colorSearches[key] = query
         path.append(key)
     }
-    var mode: MobileTab = .explore
-    var search = ""
-    var searchType = "images"
-    var color = ""
+    private(set) var searchLibrary: LibrarySearchScope?
+    private(set) var searchEntry = UUID()
+    var mode: MobileTab = .explore {
+        didSet {
+            guard mode == .search, oldValue != .search else { return }
+            searchLibrary = nil
+            if oldValue == .organize {
+                let key = paths[.organize]?.last ?? ""
+                if let item = collections[key] {
+                    let collection = collectionDetails(for: item)
+                    searchLibrary = LibrarySearchScope(uri: collection.uri, name: collection.name,
+                        sectionURIs: (collection.parentUri ?? "").isEmpty ? nil : [])
+                } else if unsortedActors[key] != nil {
+                    searchLibrary = LibrarySearchScope(uri: "", name: "Unsorted")
+                } else {
+                    searchLibrary = .library
+                }
+            }
+            setPath([], for: .search)
+            searchEntry = UUID()
+        }
+    }
     var level = FeedLevel.general
     var organizeGridStyle = OrganizeGridStyle.square
     var activityFollowEdits: [String: String] = [:]
@@ -239,6 +263,9 @@ struct UnsortedRoute {
         removedSaveURIs.insert(saveURI)
     }
 
+    var saveNotice: SaveNotice?
+    var savesInFlight: Set<String> = []
+
     func didSave(_ save: Save, membership: Save.Membership, viewer: Actor?) {
         let key = save.content.blobCid ?? save.uri
         var pending = pendingMemberships[key] ?? []
@@ -305,6 +332,26 @@ struct ContentView: View {
         .font(CurrentsStyle.font(16))
         .foregroundStyle(CurrentsStyle.ink)
         .tint(CurrentsStyle.ink)
+        .overlay(alignment: .top) {
+            if let notice = nav.saveNotice {
+                Label(notice.message, systemImage: notice.success ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(CurrentsStyle.surface.clipShape(Capsule()))
+                    .shadow(color: .black.opacity(0.13), radius: 8, y: 3)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: nav.saveNotice?.id.uuidString ?? "") {
+            guard let notice = nav.saveNotice else { return }
+            do {
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+                if nav.saveNotice?.id == notice.id { nav.saveNotice = nil }
+            } catch {}
+        }
         .onChange(of: nav.mode) { _, _ in nav.exploreDestination = nil }
         .onChange(of: nav.deletedCollectionURIs) { _, _ in
             if let feedCollection, nav.isCollectionDeleted(feedCollection) {
@@ -348,7 +395,7 @@ struct ContentView: View {
                 Tab("Explore", systemImage: "safari", value: MobileTab.explore) { explore }
                 Tab("Organize", systemImage: "folder", value: MobileTab.organize) { organize }
                 Tab(value: MobileTab.profile) { profile } label: { ProfileTabLabel(actor: session.viewer) }
-                Tab(value: MobileTab.search, role: .search) { search }
+                Tab("Search", systemImage: "magnifyingglass", value: MobileTab.search) { search }
             }
         } else {
             TabView(selection: $nav.mode) {

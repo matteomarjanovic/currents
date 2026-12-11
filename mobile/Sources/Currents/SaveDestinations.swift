@@ -30,6 +30,31 @@ func orderedDestinations(_ items: [CollectionItem], parent: String?, last: Strin
     return result
 }
 
+extension View {
+    @ViewBuilder func saveSheetButtonStyle() -> some View {
+        #if os(iOS) && !SKIP
+        buttonStyle(SaveSheetTapStyle())
+        #else
+        buttonStyle(.plain)
+        #endif
+    }
+}
+
+#if os(iOS) && !SKIP
+private struct SaveSheetTapStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        // Wait for a completed tap so a press that becomes a sheet drag can't activate a row.
+        configuration.label
+            .opacity(isEnabled ? 1 : 0.4)
+            .onTapGesture {
+                if isEnabled { configuration.trigger() }
+            }
+    }
+}
+#endif
+
 struct SaveDestinationRow: View {
     let title: String
     let subtitle: String
@@ -38,7 +63,11 @@ struct SaveDestinationRow: View {
     let saved: Bool
     let opensSections: Bool
     let prefs: Moderation
+    var saving = false
     var actionHint: String? = nil
+    #if !SKIP
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
     let action: () -> Void
 
     var body: some View {
@@ -51,16 +80,28 @@ struct SaveDestinationRow: View {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if saved { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Color.clear.frame(width: 20, height: 20).accessibilityHidden(true)
                 if opensSections { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
             }.padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             #if !SKIP
             .contentShape(Rectangle())
             #endif
         }
-        .buttonStyle(.plain)
+        .saveSheetButtonStyle()
+        .overlay(alignment: .trailing) {
+            Group {
+                if saved || saving { Image(systemName: "checkmark").transition(.opacity) }
+            }
+            .frame(width: 20, height: 20)
+            .padding(.trailing, opensSections ? 20.0 : 0.0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            #if !SKIP
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: saved || saving)
+            #endif
+        }
         .accessibilityLabel(title)
-        .accessibilityValue(saved ? subtitle + ", saved" : subtitle)
+        .accessibilityValue(saved ? subtitle + ", saved" : saving ? subtitle + ", saving" : subtitle)
         .accessibilityHint(opensSections ? "Show destinations" : actionHint ?? (saved ? "Remove this save" : "Save here"))
     }
 }

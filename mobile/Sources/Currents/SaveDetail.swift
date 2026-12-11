@@ -162,11 +162,11 @@ struct SaveDetail: View {
 
     @ViewBuilder private var actionsMenu: some View {
         let menu = Menu {
-            ForEach(ImageAction.allCases, id: \.self) { action in
+            ForEach(ImageAction.allCases.filter { $0 != .create }, id: \.self) { action in
                 if action == .share {
                     ShareLink(item: commands.link) { Label(action.rawValue, systemImage: action.symbol) }
                 } else {
-                    let title = action == .create || action == .report ? action.rawValue + "…" : action.rawValue
+                    let title = action == .report ? action.rawValue + "…" : action.rawValue
                     Button { runAction(action) } label: { Label(title, systemImage: action.symbol) }
                 }
             }

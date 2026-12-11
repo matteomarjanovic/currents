@@ -66,6 +66,9 @@ struct ActorLibrary: View {
     @State private var problem: String?
 
     @State private var showsCompactTitle = false
+    #if os(iOS) && !SKIP
+    @State private var profileTabsPinned = false
+    #endif
     @State private var profile: Actor?
     @State private var profileProblem: String?
     private var displayedActor: Actor { session.viewer?.did == actor.did ? actor : profile ?? actor }
@@ -84,9 +87,21 @@ struct ActorLibrary: View {
         let page = content.navigationBarTitleDisplayMode(.inline)
         if #available(iOS 26, *) {
             page.navigationTitle(showsCompactTitle ? title : "")
-                .navigationSubtitle(showsCompactTitle ? handle : "")
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    if profileTabsPinned { profileTabBar(identifier: "profilePinnedTabs") }
+                }
+                .toolbar {
+                    if showsCompactTitle {
+                        ToolbarItem(placement: .title) { compactIdentity }
+                    }
+                }
         } else if #available(iOS 18, *) {
             page.navigationTitle(showsCompactTitle ? title : "")
+                .toolbar {
+                    if showsCompactTitle {
+                        ToolbarItem(placement: .principal) { compactIdentity }
+                    }
+                }
         } else {
             page.navigationTitle(title)
         }
@@ -95,13 +110,40 @@ struct ActorLibrary: View {
         #endif
     }
 
+    #if os(iOS) && !SKIP
+    private var compactIdentity: some View {
+        HStack(spacing: 7) {
+            ActorAvatar(actor: displayedActor, size: 28)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    @ViewBuilder private var scrollTrackedProfileHeader: some View {
+        if #available(iOS 18, *) {
+            profileHeader.onScrollVisibilityChange(threshold: 0.01) { visible in
+                profileTabsPinned = !visible
+            }
+        } else {
+            profileHeader
+        }
+    }
+    #endif
+
     @ViewBuilder private var content: some View {
         if tab == "Unsorted" {
+            #if os(iOS) && !SKIP
+            let header = AnyView(scrollTrackedProfileHeader.padding(.horizontal, 12))
+            #else
+            let header = AnyView(profileHeader.padding(.horizontal, 12))
+            #endif
             Gallery(endpoint: "getUnsortedSaves",
                     query: [URLQueryItem(name: "actor", value: actor.did)],
                     empty: "No unsorted images.",
-                    header: AnyView(profileHeader.padding(.horizontal, 12)),
-                    pinnedHeader: AnyView(profileTabs),
+                    header: header,
+                    pinnedHeader: AnyView(inlineProfileTabs),
                     refreshHeader: { await loadProfile() })
         } else {
             let roots = items.map { nav.collectionDetails(for: $0) }
@@ -115,9 +157,13 @@ struct ActorLibrary: View {
                     card: { item in AnyView(CollectionCover(item: item)) })
             }
             #else
-            RefreshableScrollView(refresh: refreshCollections) {
+            RefreshableScrollView(refresh: refreshCollections, softTopEdge: true) {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    #if os(iOS)
+                    scrollTrackedProfileHeader.padding(.horizontal, 12)
+                    #else
                     profileHeader.padding(.horizontal, 12)
+                    #endif
                     Section {
                         VStack(spacing: 16) {
                             CollectionGrid(items: roots)
@@ -125,7 +171,7 @@ struct ActorLibrary: View {
                         }
                         .padding(.top, 12)
                     } header: {
-                        profileTabs
+                        inlineProfileTabs
                     }
                 }
                 .padding(.bottom, 16)
@@ -211,21 +257,39 @@ struct ActorLibrary: View {
         .padding(.vertical, 8)
     }
 
-    private var profileTabs: some View {
-        floatingProfilePicker
+    private var profileTabs: some View { profileTabBar(identifier: "profileTabs") }
+
+    private func profileTabBar(identifier: String) -> some View {
+        floatingProfilePicker(identifier: identifier)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private var floatingProfilePicker: some View {
+    @ViewBuilder private var inlineProfileTabs: some View {
+        #if os(iOS) && !SKIP
+        if #available(iOS 26, *) {
+            Group {
+                if profileTabsPinned { profileTabs.hidden().accessibilityHidden(true) }
+                else { profileTabs }
+            }
+            .onChange(of: tab) { _, _ in profileTabsPinned = false }
+        } else {
+            profileTabs
+        }
+        #else
+        profileTabs
+        #endif
+    }
+
+    @ViewBuilder private func floatingProfilePicker(identifier: String) -> some View {
         let picker = Picker("Profile content", selection: $tab) {
             Text("Collections").tag("Collections")
             Text("Unsorted").tag("Unsorted")
         }
         .pickerStyle(.segmented)
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityIdentifier("profileTabs")
+        .accessibilityIdentifier(identifier)
 
         #if SKIP
         picker.background(CurrentsStyle.surface.clipShape(Capsule()))

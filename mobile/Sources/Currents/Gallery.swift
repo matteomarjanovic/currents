@@ -287,7 +287,7 @@ struct Gallery: View {
             #else
             let width = max(1.0, geometry.size.width - 2 * masonrySpacing)
             let columns = masonryColumns(visible, width: width, count: count)
-            RefreshableScrollView(refresh: refresh, softTopEdge: endpoint == "getFeed") {
+            RefreshableScrollView(refresh: refresh, softTopEdge: endpoint == "getFeed" || pinnedHeader != nil) {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: pinnedHeader == nil ? [] : [.sectionHeaders]) {
                     if let pinnedHeader {
                         heading
@@ -343,7 +343,8 @@ struct Gallery: View {
     private func tile(_ save: Save, sequence: [Save], square: Bool = false, preserveAspect: Bool = false) -> some View {
         Button {
             if actions == nil {
-                navigation.open(save, in: sequence, exploreStyle: endpoint == "getRelatedSaves")
+                let globalSearch = !organizing && (endpoint == "searchSaves" || endpoint == "searchSavesByColor")
+                navigation.open(save, in: sequence, exploreStyle: endpoint == "getRelatedSaves" || globalSearch)
             }
         } label: {
             if preserveAspect {

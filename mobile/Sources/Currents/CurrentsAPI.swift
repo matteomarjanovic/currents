@@ -69,6 +69,9 @@ struct CurrentsAPI {
                fault["error"] == "ScopeMissing" { throw APIError.scopeMissing }
             if status == 403, let fault = try? JSONDecoder().decode([String: String].self, from: data),
                fault["error"] == "SupporterRequired" {
+                if path == "/xrpc/is.currents.feed.searchSavesByColor" {
+                    throw AppProblem(message: "You’ve used your free color searches. You can still reuse colors you’ve already tried.")
+                }
                 throw AppProblem(message: "This feature is available to Currents supporters.")
             }
             let message: String

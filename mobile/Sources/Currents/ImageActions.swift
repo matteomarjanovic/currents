@@ -29,6 +29,7 @@ struct ImageActions: View {
     @State private var loading = true
     @State private var loadFailed = false
     @State private var busy = false
+    @State private var savingDestination: String?
     @State private var error: String?
     @State private var keepOpenAfterSaving = false
     @State private var removalPreference = "ask"
@@ -227,7 +228,7 @@ struct ImageActions: View {
                             } else if canChooseDestination("") {
                                 SaveDestinationRow(title: "Profile", subtitle: "Public · Unsorted", item: nil,
                                     avatar: actor, saved: nav.destinations(for: save).contains(""),
-                                    opensSections: false, prefs: session.prefs, actionHint: destinationActionHint,
+                                    opensSections: false, prefs: session.prefs, saving: savingDestination == "", actionHint: destinationActionHint,
                                     action: { select(nil) })
                             }
                             ForEach(orderedDestinations(items, parent: parent?.uri, last: last, suggestion: suggestion)) { item in
@@ -240,7 +241,7 @@ struct ImageActions: View {
                         }
                     } else { Button("Log in to save") { steps.append("login") }.frame(minHeight: 48) }
                 }
-                if busy { ProgressView("Please wait").padding(4) }
+                if busy && savingDestination == nil { ProgressView("Please wait").padding(4) }
             }.padding(.horizontal, 16).padding(.bottom, 16).disabled(busy)
         }
         .toolbar {
@@ -253,7 +254,7 @@ struct ImageActions: View {
         let saved = nav.destinations(for: save).contains(item.uri)
         return SaveDestinationRow(title: title, subtitle: children > 0 ? "Public · " + count : "Public",
             item: item, avatar: nil, saved: saved,
-            opensSections: children > 0, prefs: session.prefs, actionHint: destinationActionHint) {
+            opensSections: children > 0, prefs: session.prefs, saving: savingDestination == item.uri, actionHint: destinationActionHint) {
                 if children > 0 { steps.append(item.uri) } else { select(item) }
             }.disabled(children == 0 && !canChooseDestination(item.uri))
     }
@@ -290,12 +291,32 @@ struct ImageActions: View {
             prepareRemoval(existing)
             return
         }
-        perform {
+        let key = save.content.blobCid ?? save.uri
+        guard !busy, let viewer = session.viewer, nav.savesInFlight.insert(key).inserted else { return }
+        let closesAfterSelection = !keepOpenAfterSaving
+        perform(savingTo: uri) {
+            defer { nav.savesInFlight.remove(key) }
             let source = nav.removedSaveURIs.contains(save.uri) ? memberships.first?.saveUri : save.uri
             guard let source else { throw AppProblem(message: "This image’s original save was removed.") }
-            let membership = try await session.api.resave(source, destination: uri)
-            nav.didSave(save, membership: membership, viewer: session.viewer)
-            if !keepOpenAfterSaving { finish() }
+
+            async let request = session.api.resave(source, destination: uri)
+            if closesAfterSelection {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                finish()
+            }
+            do {
+                let membership = try await request
+                guard session.viewer?.did == viewer.did else { return }
+                nav.didSave(save, membership: membership, viewer: viewer)
+                nav.saveNotice = SaveNotice(message: "Image saved", success: true)
+            } catch {
+                guard session.viewer?.did == viewer.did else { return }
+                if closesAfterSelection {
+                    nav.saveNotice = SaveNotice(message: session.message(for: error), success: false)
+                } else {
+                    throw error
+                }
+            }
         }
     }
 
@@ -382,7 +403,7 @@ struct ImageActions: View {
                                     .disabled(action == .create && session.viewer != nil && (loading || loadFailed))
                             }
                         }
-                    }.buttonStyle(.plain).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 6)
+                    }.saveSheetButtonStyle().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 6)
                 }
             }
             #if os(iOS) || SKIP
@@ -455,12 +476,16 @@ struct ImageActions: View {
         finish()
     }
 
-    private func perform(_ action: @escaping () async throws -> Void) {
+    private func perform(savingTo destination: String? = nil, _ action: @escaping () async throws -> Void) {
         guard !busy else { return }
         error = nil
+        savingDestination = destination
         busy = true
         Task {
-            defer { busy = false }
+            defer {
+                savingDestination = nil
+                busy = false
+            }
             do { try await action() } catch { self.error = session.message(for: error) }
         }
     }

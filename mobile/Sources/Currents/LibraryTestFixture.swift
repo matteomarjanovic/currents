@@ -154,6 +154,21 @@ final class LibraryTestFixture: URLProtocol {
                     let title = personal ? "Personal refreshed" : "General refreshed"
                     payload = ["feed": reloaded ? Self.saves(title, count: 1) : [Self.image]]
                 }
+            case "is.currents.feed.searchSaves", "is.currents.feed.searchLibrarySaves", "is.currents.feed.searchSavesByColor":
+                let args = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let query = args.first { $0.name == "q" }?.value ?? ""
+                let collections = args.filter { $0.name == "collections" }.compactMap { $0.value }
+                if url.lastPathComponent == "is.currents.feed.searchSavesByColor" {
+                    let color = args.first { $0.name == "color" }?.value
+                    let library = args.contains { $0.name == "library" && $0.value == "true" }
+                    let name = library && query.isEmpty ? "Blue library result" : !library && query == "ocean" ? "Blue ocean result" : ""
+                    payload = ["saves": color == "#0284c7" && !name.isEmpty ? Self.saves(name, count: 1) : []]
+                } else if url.lastPathComponent == "is.currents.feed.searchLibrarySaves" {
+                    let valid = query == "poster" && Set(collections) == Set([Self.root + "section", Self.root + "1"])
+                    payload = ["saves": valid ? Self.saves("Filtered poster result", count: 1) : []]
+                } else {
+                    payload = ["saves": query == "ocean" ? Self.saves("Ocean result", count: 1) : []]
+                }
             case "is.currents.feed.getLibrarySaves":
                 payload = ["saves": Self.saves(reloaded ? "Library refreshed" : "Sample poster", count: 32)]
             case "is.currents.feed.findSimilarInLibrary":
@@ -214,7 +229,8 @@ final class LibraryTestFixture: URLProtocol {
             case "save-suggestions": payload = ["suggestions": [Self.image["uri"] as! String: Self.root + "1"]]
             case "preferences": payload = ["defaultFeed": "general", "saveSuggestionMode": "recommended"]
             case "status" where url.path == "/api/supporter/status":
-                payload = ["subscribed": true, "active": true]
+                let trial = ProcessInfo.processInfo.arguments.contains("--test-color-trial")
+                payload = ["subscribed": !trial, "active": !trial, "colorTrialsLeft": trial ? 5 : 0]
             case "social":
                 payload = ["unseenCount": 1, "items": [
                     ["did": "did:example:friend", "handle": "friend.example", "displayName": "Casey",

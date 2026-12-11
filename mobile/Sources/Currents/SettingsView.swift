@@ -42,8 +42,12 @@ private struct IndexedFeedSettings: Decodable {
     let excludedCollections: [String]?
 }
 
-private struct SupporterStatus: Decodable {
+struct SupporterStatus: Decodable {
     let subscribed: Bool
+    let active: Bool?
+    let colorTrialsLeft: Int?
+
+    var allowsSupporterFeatures: Bool { active ?? subscribed }
 }
 
 private struct PreferenceSettings: View {

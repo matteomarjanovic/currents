@@ -13,8 +13,6 @@ struct LibraryView: View {
     @State private var problem: String?
     @State private var tab = "Collections"
     @State private var action = ""
-    @State private var draft = ""
-    @State private var query = ""
     @State private var sorting = false
     @State private var sortProblem: String?
     private struct SortPreference: Decodable { let organizeCollectionSort: String? }
@@ -108,13 +106,7 @@ struct LibraryView: View {
     }
 
     private var allSaves: some View {
-        Gallery(endpoint: query.isEmpty ? "getLibrarySaves" : "searchLibrarySaves",
-                query: query.isEmpty ? [] : [URLQueryItem(name: "q", value: query)],
-                empty: "No saves here yet.", organizing: true)
-            .id(query)
-            .searchable(text: $draft, prompt: "Search your library")
-            .onSubmit(of: .search) { query = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .onChange(of: draft) { _, value in if value.isEmpty { query = "" } }
+        Gallery(endpoint: "getLibrarySaves", query: [], empty: "No saves here yet.", organizing: true)
     }
 
     @ViewBuilder private var collections: some View {

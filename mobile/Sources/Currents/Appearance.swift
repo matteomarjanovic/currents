@@ -63,8 +63,9 @@ enum OrganizeGridStyle: String, CaseIterable {
 struct SolidPill: View {
     let title: String
     var body: some View {
-        Text(title).font(CurrentsStyle.font(14)).fontWeight(.semibold)
-            .padding(.horizontal, 20).padding(.vertical, 9)
+        Text(title).font(CurrentsStyle.font(17)).fontWeight(.semibold)
+            .padding(.horizontal, 32).padding(.vertical, 12)
+            .frame(minWidth: 112, minHeight: 48)
             .foregroundStyle(CurrentsStyle.surface).background(CurrentsStyle.fill).clipShape(Capsule())
     }
 }

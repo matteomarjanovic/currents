@@ -34,6 +34,55 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
     }
 
+    @MainActor func testSlowSwipeFromQuickActionsCollection() {
+        checkSlowSaveSheetSwipe(from: "Typography", detail: false)
+    }
+
+    @MainActor func testSlowSwipeFromQuickActionsButton() {
+        checkSlowSaveSheetSwipe(from: "New collection", detail: false)
+    }
+
+    @MainActor func testSlowSwipeFromSaveDestination() {
+        checkSlowSaveSheetSwipe(from: "Typography", detail: true)
+    }
+
+    @MainActor private func checkSlowSaveSheetSwipe(from label: String, detail: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("--test-library")
+        app.launch()
+        let tile = app.buttons.matching(identifier: "saveTile").firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        if detail {
+            tile.tap()
+            let save = app.buttons["Save"]
+            XCTAssertTrue(save.waitForExistence(timeout: 8))
+            save.tap()
+        } else {
+            tile.press(forDuration: 0.7)
+        }
+        let title = app.navigationBars[detail ? "Save to" : "Quick actions"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let initialY = title.frame.minY
+        let button = app.buttons[label]
+        XCTAssertTrue(button.waitForExistence(timeout: 8))
+        let start = button.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.65, thenDragTo: start.withOffset(.init(dx: 0, dy: -300)),
+                    withVelocity: XCUIGestureVelocity(rawValue: 125), thenHoldForDuration: 0)
+        XCTAssertTrue(title.exists)
+        XCTAssertLessThan(title.frame.minY, initialY - 100)
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertFalse((app.buttons["Typography"].value as? String)?.contains("saved") == true)
+        button.tap()
+        if label == "New collection" {
+            XCTAssertTrue(app.navigationBars["New collection"].waitForExistence(timeout: 5))
+        } else {
+            XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Image saved"].waitForExistence(timeout: 5))
+            if detail { XCTAssertTrue(app.buttons["Saved"].exists) }
+        }
+    }
+
     @MainActor func testLongPressOpensQuickActionsAboveTheGrid() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--test-library", "--test-profile-preview"]
@@ -112,7 +161,7 @@ final class ExploreTests: XCTestCase {
 
     @MainActor func testNavbarDestinationsAndPageActions() {
         let app = XCUIApplication()
-        app.launchArguments.append("--test-library")
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
         app.launch()
         let tabs = app.tabBars.firstMatch
         let profile = tab("Profile", in: app)
@@ -151,21 +200,158 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("ocean")
-        XCTAssertTrue(app.buttons["Search images for “ocean”"].waitForExistence(timeout: 5))
-        app.buttons["Search collections for “ocean”"].tap()
+        let scopes = app.segmentedControls.containing(.button, identifier: "Users").firstMatch
+        XCTAssertTrue(scopes.buttons["Images"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Ocean result"].waitForExistence(timeout: 8))
+        let palette = app.buttons["Search by color"]
+        XCTAssertTrue(palette.isHittable)
+        XCTAssertLessThan(field.frame.maxY, scopes.frame.minY)
+        snapshot("Search scope bar")
+        scopes.buttons["Collections"].tap()
+        XCTAssertTrue(scopes.buttons["Collections"].isSelected)
+        scopes.buttons["Users"].tap()
+        XCTAssertTrue(scopes.buttons["Users"].isSelected)
+        scopes.buttons["Images"].tap()
         XCTAssertEqual(app.sheets.count, 0)
-        // The search-role tab folds the other destinations into a return control.
-        if !explore.exists {
-            tabs.buttons.matching(NSPredicate(format: "value == %@", "Collapsed")).firstMatch.tap()
-        }
-        explore.tap()
-        XCTAssertTrue(selector.waitForExistence(timeout: 5))
-        search.tap()
-        if showSearch.isHittable { showSearch.tap() }
-        field.tap()
-        XCTAssertEqual(field.value as? String, "ocean")
         app.buttons["Search by color"].tap()
-        XCTAssertTrue(app.textFields["Hex color"].exists || app.buttons["Log in to search by color"].exists)
+        XCTAssertTrue(app.textFields["Hex color"].waitForExistence(timeout: 8))
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["Blue ocean result"].waitForExistence(timeout: 8))
+        XCTAssertEqual(palette.value as? String, "#0284c7")
+        snapshot("Search color token")
+        let filter = app.buttons["Edit search scope"]
+        XCTAssertTrue(filter.isHittable)
+        XCTAssertEqual(filter.value as? String, "All images")
+        filter.tap()
+        XCTAssertTrue(app.navigationBars["Search in"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Library"].isHittable)
+    }
+
+    @MainActor func testSearchScopesRemainVisibleAfterReopening() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--test-library")
+        app.launch()
+        let search = tab("Search", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("ocean")
+        let scopes = app.segmentedControls["searchScopes"]
+        XCTAssertTrue(scopes.isHittable)
+        let cancel = app.buttons["Cancel"]
+        if cancel.isHittable { cancel.tap() }
+        tab("Explore", in: app).tap()
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        XCTAssertTrue(scopes.isHittable)
+        XCTAssertTrue(scopes.buttons["Users"].isHittable)
+    }
+
+    @MainActor func testSearchKeepsTabBarAfterSubmitting() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let search = tab("Search", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("ocean")
+        let keyboardSearch = app.keyboards.buttons["Search"]
+        XCTAssertTrue(keyboardSearch.waitForExistence(timeout: 8))
+        keyboardSearch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        let palette = app.buttons["Search by color"]
+        XCTAssertTrue(palette.isHittable)
+        XCTAssertTrue(search.isHittable)
+        XCTAssertTrue(tab("Explore", in: app).isHittable)
+        let filter = app.buttons["Edit search scope"]
+        let scopes = app.segmentedControls["searchScopes"]
+        XCTAssertEqual(filter.frame.midY, palette.frame.midY, accuracy: 2)
+        XCTAssertEqual(scopes.frame.midY, palette.frame.midY, accuracy: 2)
+        XCTAssertLessThan(scopes.frame.maxX, filter.frame.minX)
+        XCTAssertLessThan(filter.frame.maxX, palette.frame.minX)
+        XCTAssertGreaterThan(palette.frame.midY, field.frame.midY)
+        XCTAssertLessThan(palette.frame.midY - field.frame.midY, 65)
+        snapshot("Search actions with keyboard dismissed")
+    }
+
+    @MainActor func testSearchUsesOrganizeCollectionScope() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let organize = tab("Organize", in: app)
+        XCTAssertTrue(organize.waitForExistence(timeout: 20))
+        organize.tap()
+        let architecture = app.buttons.matching(identifier: "collectionCover")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Architecture")).firstMatch
+        XCTAssertTrue(architecture.waitForExistence(timeout: 8))
+        architecture.tap()
+        let search = tab("Search", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let filter = app.buttons["Edit search scope"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        XCTAssertEqual(filter.value as? String, "Architecture")
+        filter.tap()
+        let root = app.buttons["Architecture"]
+        XCTAssertTrue(root.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Interiors"].exists)
+        root.tap()
+        let sectionPage = app.navigationBars["Architecture"]
+        XCTAssertTrue(sectionPage.waitForExistence(timeout: 8))
+        let whole = app.buttons["Whole collection"]
+        XCTAssertTrue(whole.isSelected)
+        whole.tap()
+        let section = app.buttons["Interiors"]
+        XCTAssertTrue(section.waitForExistence(timeout: 8))
+        section.tap()
+        XCTAssertTrue(section.isSelected)
+        snapshot("Search collection sections")
+        sectionPage.buttons.firstMatch.tap()
+        let collectionFilter = app.textFields["Filter collections"]
+        XCTAssertTrue(collectionFilter.waitForExistence(timeout: 8))
+        collectionFilter.tap()
+        collectionFilter.typeText("Typography")
+        let typography = app.buttons["Typography"]
+        XCTAssertTrue(typography.waitForExistence(timeout: 8))
+        XCTAssertEqual(typography.value as? String, "12 saves")
+        snapshot("Search filters with thumbnails")
+        typography.tap()
+        app.buttons["Done"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("poster")
+        XCTAssertTrue(app.buttons["Filtered poster result"].waitForExistence(timeout: 8))
+        snapshot("Search two collections")
+        filter.tap()
+        let clear = app.buttons["Clear filters"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 8))
+        clear.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Filtered poster result"].waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.segmentedControls["searchScopes"].exists)
+    }
+
+    @MainActor func testSearchShowsSharedColorAllowanceAndLibraryGate() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-color-trial"]
+        app.launch()
+        let organize = tab("Organize", in: app)
+        XCTAssertTrue(organize.waitForExistence(timeout: 20))
+        organize.tap()
+        tab("Search", in: app).tap()
+        XCTAssertTrue(app.staticTexts["Supporter feature"].waitForExistence(timeout: 8))
+        app.buttons["Search by color"].tap()
+        XCTAssertTrue(app.staticTexts["5 free color searches remaining."].waitForExistence(timeout: 8))
+        snapshot("Color search allowance")
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["Blue library result"].waitForExistence(timeout: 8))
     }
 
     @MainActor func testExploreSelectorStaysVisibleWhileScrolling() throws {
@@ -441,9 +627,9 @@ final class ExploreTests: XCTestCase {
         XCTAssertFalse(bio.isHittable)
         let compactTitle = app.navigationBars["Library"]
         XCTAssertTrue(compactTitle.waitForExistence(timeout: 5))
-        XCTAssertTrue(compactTitle.staticTexts["@library.example"].exists)
+        XCTAssertFalse(compactTitle.staticTexts["@library.example"].exists)
         snapshot("Scrolled profile")
-        let picker = app.segmentedControls["profileTabs"]
+        let picker = app.segmentedControls["profilePinnedTabs"]
         XCTAssertTrue(picker.isHittable)
         XCTAssertLessThan(abs(picker.frame.minY - compactTitle.frame.maxY), 24)
         picker.buttons["Unsorted"].tap()
@@ -637,6 +823,7 @@ final class ExploreTests: XCTestCase {
         app.buttons["Image actions"].tap()
         XCTAssertTrue(app.buttons["Download"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Copy link"].exists)
+        XCTAssertFalse(app.buttons["New collection…"].exists)
         snapshot("Image detail action menu")
         app.buttons["Report…"].tap()
         XCTAssertTrue(app.navigationBars["Report image"].waitForExistence(timeout: 8))
