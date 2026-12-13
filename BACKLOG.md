@@ -23,6 +23,13 @@ proposing new work; delete an entry when it ships.
 
 ## Engineering
 
+- **Search quality and compression experiments.** Compare text-only HNSW
+  search depths 200 and 350 against 100 under cold cache and concurrent load.
+  Review individual regressions and keep feed settings separate. Benchmark INT8
+  with FP32 rescoring and multi-bit RaBitQ on production-like queries, including
+  selective colors. Revisit DiskANN only at comparable recall. See the
+  [measurements and experiment designs](docs/SCALING.md#text-search-depth).
+
 - **Post-quantum migration.** Track provider and protocol authentication
   upgrades. Private HTTPS for the cross-VM inference link is deferred.
   See [the audit and action plan](docs/POST_QUANTUM.md).

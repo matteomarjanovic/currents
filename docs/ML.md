@@ -20,7 +20,7 @@ Every unique image in the system is represented by a **visual identity** row (`v
 
 The `save_count` field tracks how many saves reference this visual identity (maintained by a DB trigger). The `canonical_save_uri` points to the representative save for this image — the one surfaced in feed and search results.
 
-Embeddings are stored as `VECTOR(768)` columns in PostgreSQL via **pgvector**, indexed with **HNSW** (`vector_cosine_ops`) for fast approximate nearest-neighbor search.
+Embeddings are stored as `VECTOR(768)` columns in PostgreSQL via **pgvector**. Approximate searches use the FP16 HNSW expression index (`halfvec_cosine_ops`) when the appview detects a valid `idx_vi_embedding_half` at startup, falling back to FP32 HNSW (`vector_cosine_ops`) elsewhere. Deduplication and exact color-pool ranking use the original FP32 values. See [the staging comparison](SCALING.md#staging-index-trial-december-2026).
 
 ## Search
 

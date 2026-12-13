@@ -1453,15 +1453,15 @@ func TestHybridColorGate(t *testing.T) {
 	// Plenty of coverage, but a visibly different hue: burnt orange sits in the
 	// band that pure color search still admits and hybrid no longer does.
 	farURI := mkImage("far", dominantEmb,
-		`[{"hex":"#be4614","fraction":0.6},{"hex":"#101010","fraction":0.3}]`)
+		`[{"hex":"#be4c14","fraction":0.6},{"hex":"#101010","fraction":0.3}]`)
 
 	lab, err := hexToLab(queryHex)
 	if err != nil {
 		t.Fatalf("hexToLab: %v", err)
 	}
-	// State the premise rather than trusting the fixture: #be4614 has to land
+	// State the premise rather than trusting the fixture: #be4c14 has to land
 	// between the two thresholds for this test to mean anything.
-	farLab, err := hexToLab("#be4614")
+	farLab, err := hexToLab("#be4c14")
 	if err != nil {
 		t.Fatalf("hexToLab(far): %v", err)
 	}
@@ -1486,6 +1486,20 @@ func TestHybridColorGate(t *testing.T) {
 	}
 	if got := uris(hybrid); !equalStrings(got, []string{dominantURI}) {
 		t.Fatalf("hybrid = %v, want only %v (the accent match is below the coverage floor)", got, dominantURI)
+	}
+
+	// Exercise both optional query paths even on a fresh database, where
+	// the production indexes are installed separately from migrations.
+	indexed := *s
+	indexed.hasHalfIndex = true
+	indexed.hasHybridColorIndex = true
+	exact, err := indexed.SearchHybridSavesPage(ctx, queryEmb, lab, "", false, nil, 10, 0)
+	if err != nil || !equalStrings(uris(exact), uris(hybrid)) {
+		t.Fatalf("indexed hybrid = %v, want %v, err = %v", uris(exact), uris(hybrid), err)
+	}
+	related, err := indexed.GetRelatedSavesPageByURI(ctx, accentURI, "", 10, 0)
+	if err != nil || len(related.Rows) != 2 {
+		t.Fatalf("half precision related = %v, err = %v", uris(related), err)
 	}
 
 	// The scoped variants rebind the collection placeholder, so exercise both.
