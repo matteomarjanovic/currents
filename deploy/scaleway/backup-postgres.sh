@@ -2,7 +2,7 @@
 set -eu
 umask 077
 
-backup_dir=/mnt/pgdata/currents-backups
+backup_dir=/var/lib/currents-backups
 mountpoint -q /mnt/pgdata
 install -d -m 700 "$backup_dir"
 stamp=$(date -u +%Y-%m-%dT%H%M%SZ)

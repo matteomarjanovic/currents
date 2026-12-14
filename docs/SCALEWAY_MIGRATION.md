@@ -903,9 +903,10 @@ Three layers, cheapest first:
    validates the archive catalog, uploads both the dump and a SHA-256 sidecar
    under `s3://obj-curr-db-backups/postgres/`, and removes its root-only local
    temporary files. The bucket's 30-day lifecycle rule handles retention.
-   Dump and restore staging uses `/mnt/pgdata/currents-backups` on Block Storage.
-   The scripts require the volume to be mounted and create the staging
-   directory with mode 0700.
+   Both scripts stage archives and checksums in `/var/lib/currents-backups`
+   on the system disk (root only, mode 0700). They still require the PostgreSQL
+   volume at `/mnt/pgdata`. A full restore test creates its temporary database
+   on that volume, so allow room there for a second copy and its indexes.
 
    The first run on 2026-08-17 captured the 4.8 GB rehearsal database as
    `currents-2026-08-17T101732Z.dump`: 993,408,454 bytes, uploaded in about four
