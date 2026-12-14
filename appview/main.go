@@ -35,6 +35,12 @@ func main() {
 		Action: runServer,
 		Commands: []*cli.Command{
 			{
+				Name:   "pdq-replay",
+				Usage:  "rebuild staging PDQ groups in the separate replay schema",
+				Action: runPDQReplay,
+				Flags:  []cli.Flag{&cli.IntFlag{Name: "through", Usage: "last snapshot position to process", Required: true}},
+			},
+			{
 				Name:   "purge-deleted-accounts",
 				Usage:  "inspect confirmed AT Protocol account deletions; remove indexed content only with --apply",
 				Action: runServer,
@@ -336,6 +342,11 @@ func main() {
 				EnvVars: []string{"TAP_ADMIN_PASSWORD"},
 			},
 			&cli.StringFlag{
+				Name:    "pdq-url",
+				Usage:   "Private staging PDQ service for visual identity assignment",
+				EnvVars: []string{"PDQ_URL"},
+			},
+			&cli.StringFlag{
 				Name:    "inference-url",
 				Usage:   "Base URL of the inference FastAPI server",
 				Value:   "http://localhost:8000",
@@ -629,6 +640,16 @@ func runServer(cctx *cli.Context) error {
 		Inference:    inferenceClient,
 		Labeler:      labelerIssuer,
 		IngestSource: ingestSource,
+	}
+	if endpoint := cctx.String("pdq-url"); endpoint != "" {
+		if cctx.String("service-hostname") != "dev.currents.is" {
+			return fmt.Errorf("PDQ ingestion is staging-only")
+		}
+		if _, err := store.pool.Exec(ctx, pdqSchema); err != nil {
+			return fmt.Errorf("prepare PDQ fingerprints: %w", err)
+		}
+		tapHandler.PDQURL = endpoint
+		slog.Info("PDQ ingestion enabled", "max_distance", pdqMaxDistance)
 	}
 	importWorker := &ImportWorker{
 		Context:   ctx,

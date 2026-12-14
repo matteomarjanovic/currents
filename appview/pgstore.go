@@ -2128,12 +2128,20 @@ func (m *PgStore) FindNearestVI(ctx context.Context, embedding []float32, thresh
 // umapEmbedding may be nil when the inference server has no UMAP model loaded;
 // junkScore may be nil when no feed junk head is loaded.
 func (m *PgStore) CreateVI(ctx context.Context, blobDID, blobCID string, embedding []float32, umapEmbedding []float32, junkScore *float32) (string, error) {
+	return createVI(ctx, m.pool, blobDID, blobCID, embedding, umapEmbedding, junkScore)
+}
+
+type viQueryer interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func createVI(ctx context.Context, db viQueryer, blobDID, blobCID string, embedding, umapEmbedding []float32, junkScore *float32) (string, error) {
 	var id string
 	var umapVec interface{}
 	if len(umapEmbedding) > 0 {
 		umapVec = pgvector.NewVector(umapEmbedding)
 	}
-	err := m.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO visual_identity (canonical_blob_did, canonical_blob_cid, embedding, umap_embedding, junk_score)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
@@ -2369,16 +2377,23 @@ func (m *PgStore) ListVIsMissingColorsBatch(ctx context.Context, afterID string,
 // entries of a dominant_colors palette JSON. Delete+insert in one tx, so it
 // is idempotent.
 func (m *PgStore) SetVIColors(ctx context.Context, viID string, dominantColors json.RawMessage) error {
-	var colors []dominantColor
-	if err := json.Unmarshal(dominantColors, &colors); err != nil {
-		return fmt.Errorf("parsing dominant colors: %w", err)
-	}
-
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+
+	if err := setVIColors(ctx, tx, viID, dominantColors); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func setVIColors(ctx context.Context, tx pgx.Tx, viID string, dominantColors json.RawMessage) error {
+	var colors []dominantColor
+	if err := json.Unmarshal(dominantColors, &colors); err != nil {
+		return fmt.Errorf("parsing dominant colors: %w", err)
+	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM visual_identity_color WHERE visual_identity_id = $1`, viID); err != nil {
 		return err
@@ -2395,7 +2410,7 @@ func (m *PgStore) SetVIColors(ctx context.Context, viID string, dominantColors j
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // UpdateSaveDominantColorsByCID refreshes the stored palette on every save of a

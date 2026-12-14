@@ -15,12 +15,86 @@ Because images and text share the same embedding space, text-to-image retrieval 
 
 Every unique image in the system is represented by a **visual identity** row (`visual_identity` table). When a save is indexed via the TAP listener:
 
-1. If the image blob CID already exists → reuse the existing visual identity.
-2. Otherwise → fetch the blob, call `/embed/image`, and create a new visual identity with the embedding, dominant-color palette, and a `save_count` of 1.
+1. Reuse a known resave's identity, then check for an existing identity with the same blob CID.
+2. For a new blob, fetch it and call `/embed/image`. Apply moderation to that exact CID. Staging uses the PDQ path below. Elsewhere, `FindNearestVI` uses the FP32 HNSW index, with a cosine distance cutoff of 0.02.
+3. Reuse the matching visual identity or create one with an embedding and palette. Each save retains its own dimensions and palette. A higher quality copy can become the representative save.
 
-The `save_count` field tracks how many saves reference this visual identity (maintained by a DB trigger). The `canonical_save_uri` points to the representative save for this image — the one surfaced in feed and search results.
+The `save_count` field tracks how many saves reference this visual identity (maintained by a DB trigger). The `canonical_save_uri` points to the representative save surfaced in feed and search results.
 
-Embeddings are stored as `VECTOR(768)` columns in PostgreSQL via **pgvector**. Approximate searches use the FP16 HNSW expression index (`halfvec_cosine_ops`) when the appview detects a valid `idx_vi_embedding_half` at startup, falling back to FP32 HNSW (`vector_cosine_ops`) elsewhere. Deduplication and exact color-pool ranking use the original FP32 values. See [the staging comparison](SCALING.md#staging-index-trial-december-2026).
+Embeddings are stored as `VECTOR(768)` columns in PostgreSQL via **pgvector**. Approximate searches use the FP16 HNSW expression index (`halfvec_cosine_ops`) when the appview detects a valid `idx_vi_embedding_half` at startup, falling back to FP32 HNSW elsewhere. Exact color-pool ranking uses the original FP32 values. See [the staging comparison](SCALING.md#staging-index-trial-december-2026).
+
+### Staging ingestion with PDQ
+
+Include `-f experiments/pdq/compose.yml` after `-f docker-compose.mac-mini.yml`
+when starting staging. This sets `PDQ_URL` for the appview and its repair
+mode, restricted to `dev.currents.is`. The appview creates the
+[staging fingerprint table](../appview/pdq.sql) on startup.
+
+The worker hashes the original bytes already fetched during enrichment.
+Each new file is compared with one fixed fingerprint per active identity.
+PostgreSQL counts differing bits exactly. The closest match at **64 bits or
+fewer** wins, breaking ties by identity ID. A PDQ quality of zero indicates
+a featureless file, so these only reuse exact files or explicit resaves.
+Only the founding hash participates in matching. Changing the displayed
+copy cannot extend the group through a chain of near matches.
+
+Identity assignment, the per-blob fingerprint, save links, canonical
+selection and new palettes commit together. The transaction serializes
+PDQ assignment after network calls. Worker errors follow the existing
+failed-enrichment and repair path. SigLIP2 still supplies embeddings,
+moderation scores and recommendations.
+
+Historical groups keep their existing memberships. For a bounded batch,
+run `python3 experiments/pdq/backfill.py --limit 500` on the staging Mac.
+This fingerprints missing representatives in newest-first order and
+rechecks the canonical CID before inserting. It does not regroup old saves.
+New near-copies can match only identities that already have a fingerprint.
+Measure coverage, scan cost and write contention before a larger rollout.
+
+### Chronological shadow replay on staging
+
+The [replay snapshot](../experiments/pdq/replay.sql) freezes distinct
+image CIDs in order of earliest available save timestamp and then CID.
+This approximates upload order. Resaves can inherit a date, imported
+records can arrive late, and deleted originals may have no surviving record.
+The December 14 snapshot has 1,259,471 files, including 33,825 without
+a previous identity. New arrivals after the snapshot use live ingestion.
+
+The replay uses the same PDQ preprocessing and inclusive 64-bit distance.
+It reads blobs from their PDSes, verifies their CIDs, and writes only
+to the local `pdq_replay` schema. Downloads overlap, but matching and
+checkpoints follow the frozen file order. Each file joins the nearest
+earlier anchor, with ties going to the oldest. Quality-zero files stand
+alone. A better display copy cannot become a new matching anchor.
+The in-memory candidate index uses 16 hash slices and checks full distances
+for every possible match. It rebuilds from committed anchors on restart.
+
+Run these commands from the staging checkout with the private PDQ worker
+and database running. The snapshot script preserves an existing queue.
+
+```sh
+docker exec -i currents-db-1 psql -X -v ON_ERROR_STOP=1 -U appview -d appview < experiments/pdq/replay.sql
+docker compose -f docker-compose.mac-mini.yml -f experiments/pdq/compose.yml -f experiments/pdq/replay.yml up -d --build --no-deps pdq-replay
+docker exec -i currents-db-1 psql -X -U appview -d appview < experiments/pdq/status.sql
+```
+
+The default stop is position 10,000. For the entire frozen December batch,
+prefix the Compose command with `PDQ_THROUGH=1259471`. Repeating it resumes
+after the last atomic 100-file batch. One database session lock prevents
+competing workers. A failed batch is retried on restart. Individual files
+that remain unavailable after retries have a failure reason and no group.
+Recovering such a file later requires checking the effect on subsequent
+groups before including it.
+
+The pilot took about 27 minutes before retrying two oversized JPEGs.
+All 10,000 files ultimately succeeded. An exhaustive check confirmed the
+nearest eligible anchor for every match. There were 9,780 proposed groups
+against 9,882 original groups, with 220 non-anchor files. The
+`pdq_replay.representatives` view selects the highest-quality surviving
+save, using resolution, alt text and stable order to break ties.
+Before any activation, compare the proposed groups and reconcile later
+arrivals, removals and unavailable sources with current saves. The replay
+does not update live memberships or write records to PDSes.
 
 ### Perceptual hashing experiment (December 2026)
 
@@ -129,6 +203,10 @@ The sample window moves with the date. Existing round-two pairs are
 preserved on retry. Labeling does not modify visual identities.
 
 ### Staging PDQ comparison
+
+Normal grids now show stored groups. For comparison, signed-in admins can
+append `?pdq=preview` to an Explore or image search URL to apply the former
+extra 64-bit display filter to loaded tiles, including historical items.
 
 The [admin preview](https://dev.currents.is/admin/pdq) holds the current
 ranked page fixed while switching between Current, PDQ and Changes. It
