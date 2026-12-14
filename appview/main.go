@@ -887,6 +887,7 @@ func runServer(cctx *cli.Context) error {
 	go wipeWorker.Run()
 	slog.Info("pds wipe worker started")
 	go maintenance.Run()
+	go tapHandler.runScheduledRepairs(ctx)
 	slog.Info("repository maintenance started")
 	go store.RunGlobalFeedRefresh(ctx)
 	go runBlueskyLabelStream(ctx, dir, store)

@@ -41,6 +41,12 @@ const (
 
 var errImageTooLarge = errors.New("Images must be 20 MB or smaller.")
 
+// Indigo rewinds io.Seekers on OAuth retries while HTTP/2 may still be reading
+// the first request. A bytes.Buffer lets net/http give each attempt its own reader.
+func blobUploadBody(data []byte) io.Reader {
+	return bytes.NewBuffer(data)
+}
+
 // PDSes do not necessarily validate Currents lexicons. Check supplied blob
 // metadata before writing a record, including direct uploads and resave refs.
 func validateSaveBlobSize(blob any) error {
@@ -685,7 +691,7 @@ func (s *Server) CreateSave(w http.ResponseWriter, r *http.Request) {
 		var uploadOut struct {
 			Blob lexutil.LexBlob `json:"blob"`
 		}
-		if err := c.LexDo(r.Context(), "POST", contentType, "com.atproto.repo.uploadBlob", nil, bytes.NewReader(imageBytes), &uploadOut); err != nil {
+		if err := c.LexDo(r.Context(), "POST", contentType, "com.atproto.repo.uploadBlob", nil, blobUploadBody(imageBytes), &uploadOut); err != nil {
 			if s.handleSessionError(err, w, r) {
 				return
 			}
@@ -1585,7 +1591,7 @@ func (s *Server) CreateResave(w http.ResponseWriter, r *http.Request) {
 		var uploadOut struct {
 			Blob lexutil.LexBlob `json:"blob"`
 		}
-		if err := c.LexDo(r.Context(), "POST", contentType, "com.atproto.repo.uploadBlob", nil, bytes.NewReader(imageBytes), &uploadOut); err != nil {
+		if err := c.LexDo(r.Context(), "POST", contentType, "com.atproto.repo.uploadBlob", nil, blobUploadBody(imageBytes), &uploadOut); err != nil {
 			if s.handleSessionError(err, w, r) {
 				return
 			}

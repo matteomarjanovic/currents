@@ -170,7 +170,7 @@ Save deletions and moves invalidate the affected collection embeddings in the
 same DB transaction, through a trigger. TAP schedules recomputation for the
 old and new destinations; an empty collection's embedding becomes NULL.
 Recomputation locks the collection row so a concurrent deletion cannot be
-followed by an obsolete medoid being written back. The daily maintenance pass
+followed by an obsolete medoid being written back. The hourly maintenance pass
 also recomputes missing medoids in case a restart lost a debounce timer.
 Migration 054 clears historical embeddings on collections without embedded
 saves. This does not call inference or change any PDS content.
@@ -221,3 +221,16 @@ cancellation, retries, grace periods, stale embeddings and metadata preservation
 cd appview
 TEST_DATABASE_URL=postgres://appview:appview@localhost:55432/appview_test go test ./...
 ```
+
+## Automatic enrichment repair
+
+At startup and hourly, appview queues up to 250 distinct unresolved blobs through
+the live enrichment workers. Pending saves qualify after 15 minutes by record
+creation time (immediately if undated). Transient failures retry after 1, 2, 4,
+8, 16, then 24 hours, measured from the latest failure. Success clears the
+failure history. Invalid, unsupported and unavailable sources are skipped.
+The same scan schedules missing collection medoids through the usual debounce.
+
+Look for `scheduled repair scan` in appview logs. Counts are candidates, not
+completed repairs. `APPVIEW_MODE=repair` still attempts all missing blobs.
+Neither path rewrites PDS records or replaces truncated uploads.

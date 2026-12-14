@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -157,4 +158,51 @@ func TestCancelledEnrichmentIsNotRecordedAsFailure(t *testing.T) {
 	if err := store.pool.QueryRow(context.Background(), `SELECT count(*) FROM blob_enrichment_failure`).Scan(&failures); err != nil || failures != 0 {
 		t.Fatalf("shutdown recorded an enrichment failure: %d, %v", failures, err)
 	}
+}
+
+func TestScheduledEnrichmentEligibility(t *testing.T) {
+	store := newTestStore(t)
+	ctx := t.Context()
+	const did = "did:plc:repair"
+	now := time.Now()
+	for _, cid := range []string{"pending", "recent", "invalid", "unsupported", "source_unavailable", "failed"} {
+		created := now.Add(-time.Hour)
+		if cid == "recent" {
+			created = now
+		}
+		seedImageSave(t, store, "at://"+did+"/is.currents.feed.save/"+cid, did, "", cid, 1, created)
+		if cid != "pending" && cid != "recent" {
+			if err := store.RecordBlobEnrichmentFailure(ctx, cid, cid, "first"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	seedImageSave(t, store, "at://"+did+"/is.currents.feed.save/duplicate", did, "", "pending", 1, now.Add(-time.Hour))
+	check := func(age string, wantRetry bool) {
+		t.Helper()
+		if _, err := store.pool.Exec(ctx, "UPDATE blob_enrichment_failure SET failed_at = now() - $1::text::interval", age); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.dueEnrichmentBlobs(ctx)
+		want := []string{"pending"}
+		if wantRetry {
+			want = []string{"failed", "pending"}
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("age %s, retry %t: got %v, %v", age, wantRetry, got, err)
+		}
+	}
+	check("30 minutes", false)
+	check("90 minutes", true)
+	for i := 1; i <= 6; i++ {
+		if err := store.RecordBlobEnrichmentFailure(ctx, "failed", "failed", "again"); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			check("90 minutes", false)
+			check("121 minutes", true)
+		}
+	}
+	check("23 hours", false)
+	check("25 hours", true)
 }
