@@ -26,10 +26,16 @@
 		if (!admin) goto('/');
 	});
 
-	const navLinks = [
+	const navLinks = $derived([
 		{ href: '/admin', label: 'Overview', exact: true },
-		{ href: '/admin/stats', label: 'Stats', exact: false }
-	];
+		{ href: '/admin/stats', label: 'Stats', exact: false },
+		...(page.url.hostname === 'dev.currents.is'
+			? [
+					{ href: '/admin/dedup', label: 'Duplicates', exact: false },
+					{ href: '/admin/pdq', label: 'PDQ', exact: false }
+				]
+			: [])
+	]);
 </script>
 
 <ModeWatcher />
@@ -46,7 +52,7 @@
 	<div class="min-h-screen">
 		<header class="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
 			<div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
-				<div class="flex items-center gap-4">
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
 					<a href="/admin" class="text-sm font-semibold tracking-tight">Currents · admin</a>
 					<nav class="flex items-center gap-1 text-sm">
 						{#each navLinks as link (link.href)}
@@ -64,7 +70,7 @@
 						{/each}
 					</nav>
 				</div>
-				<span class="text-xs text-muted-foreground">admin</span>
+				<span class="hidden text-xs text-muted-foreground sm:inline">admin</span>
 			</div>
 		</header>
 		<main class="mx-auto max-w-6xl px-4 py-6">

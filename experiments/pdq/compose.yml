@@ -1,0 +1,5 @@
+services:
+  pdq:
+    build: ./experiments/pdq
+    restart: unless-stopped
+    mem_limit: 1g

@@ -22,6 +22,136 @@ The `save_count` field tracks how many saves reference this visual identity (mai
 
 Embeddings are stored as `VECTOR(768)` columns in PostgreSQL via **pgvector**. Approximate searches use the FP16 HNSW expression index (`halfvec_cosine_ops`) when the appview detects a valid `idx_vi_embedding_half` at startup, falling back to FP32 HNSW (`vector_cosine_ops`) elsewhere. Deduplication and exact color-pool ranking use the original FP32 values. See [the staging comparison](SCALING.md#staging-index-trial-december-2026).
 
+### Perceptual hashing experiment (December 2026)
+
+We compared 115 WebP files from `frontend/static/landing` with controlled
+variants in memory. Counts below are pairs accepted out of 115. The last
+two rows test changes we would generally want to keep distinct.
+
+| Variant | SigLIP2 | pHash | dHash | wHash | PDQ | PDQ + pixel checks |
+|---|---:|---:|---:|---:|---:|---:|
+| JPEG quality 55 | 1 | 114 | 115 | 110 | 115 | 115 |
+| Half width and height, JPEG quality 80 | 1 | 113 | 115 | 110 | 115 | 105 |
+| Crop 5% from each edge | 36 | 30 | 26 | 65 | 1 | 0 |
+| Grayscale conversion | 6 | 115 | 115 | 115 | 115 | 9 |
+| Same banner, year changed by one digit | — | 115 | 115 | 115 | 115 | 0 |
+
+SigLIP2 used the local MPS model and pairwise cosine distance ≤ 0.02.
+Identical bytes and lossless PNG re-encodings passed all 115 controls.
+The [ImageHash](https://github.com/JohannesBuchner/imagehash) 4.3.2
+algorithms used 64 bits and up to six differing bits. For
+[Meta PDQ](https://github.com/meta/ThreatExchange/tree/main/pdq) we used
+`pdqhash` 0.2.10 with a 256×256 Lanczos resize and up to 30 differing
+bits out of 256. Without that explicit resize PDQ matched 100 of the
+115 half-size JPEGs. The pixel check compared 16×16 RGB thumbnails
+(mean absolute difference ≤ 3 and maximum ≤ 20 on a 0–255 scale)
+and rejected any 64×64 luminance difference above 20. These are exploratory
+cutoffs tuned on this sample. The changed-year pairs share the same template,
+so zero accepted edits here says little about other fonts and layouts.
+
+### Read-only staging comparison, December 13, 2026
+
+[`experiments/dedup.py`](../experiments/dedup.py) samples distinct blob CIDs
+from the last 30 days of staging saves, excluding explicit resaves. One group
+shares a visual identity. The other shares an origin URL but has different
+visual identities. A source URL can represent a whole page. These initial counts
+measure agreement with the existing grouping before human review.
+
+| Candidate rule | Linked by Currents (120) | Separate on Currents (120) |
+|---|---:|---:|
+| Identical decoded RGB pixels and dimensions | 2 | 0 |
+| pHash | 115 | 14 |
+| dHash | 117 | 14 |
+| wHash | 118 | 19 |
+| PDQ | 115 | 12 |
+| pHash or PDQ | 116 | 14 |
+| Both pHash and PDQ | 114 | 12 |
+| pHash with pixel checks | 102 | 10 |
+| PDQ with pixel checks | 102 | 10 |
+
+Use the local OrbStack staging stack with the inference venv. Keep the
+extra dependencies outside the inference service. The optional `--review`
+flag prints pairs to inspect on stderr. Only aggregate counts go to stdout.
+
+```sh
+hash_deps=$(mktemp -d)
+inference/.venv/bin/python -m pip install --target "$hash_deps" --no-deps ImageHash==4.3.2 PyWavelets==1.10.0 pdqhash==0.2.10
+PYTHONPATH="$hash_deps" inference/.venv/bin/python experiments/dedup.py --review
+```
+
+For the [staging review queue](https://dev.currents.is/admin/dedup), run the
+same command with `--seed`. It inserts completed comparisons into the
+staging-only tables in [dedup-review.sql](../experiments/dedup-review.sql).
+Repeated runs preserve the original measurements and votes for each CID
+pair. Both endpoints require platform admin access and are registered only
+on the staging service. Reviewers see potential disagreements first, then
+the other pairs, without the model predictions. The next visit starts at
+the first unanswered pair. Each decision replaces only that reviewer's vote
+and never changes image grouping.
+
+Join `dedup_review_vote.pair_id` to `dedup_review_pair.id` to compare each
+rule with the human verdict. Report unsure votes separately. Keep the
+priority and control groups separate when analyzing the first reviews,
+since the opening pairs intentionally overrepresent disagreements.
+
+### Standalone hash evaluation
+
+One reviewer marked 135 of 240 first-round pairs same and 105 different.
+At a maximum of seven differing bits, 64-bit dHash found 130 of 135 with
+two false merges. This cutoff was chosen on round one. Freeze it and the
+original six-bit cutoff for round two. Compare pHash, wHash and PDQ
+independently. A false merge combines unrelated saves into one search result
+with one palette, so count those errors separately.
+
+Round two uses fresh blobs and excludes all known visual identities from
+round one. Of 240 pairs, 60 are controls selected without hash scores (30
+linked, 30 separate with the same source URL). The other 180 stress disagreements,
+threshold boundaries, changed detail or aspect ratio and near-neighbor designs.
+Existing groups and embeddings help select review cases only. The reviewer
+sees a shuffled mix. Report the two groups independently with
+[`dedup-results.sql`](../experiments/dedup-results.sql). Neither group
+estimates the frequency of duplicates across the whole service.
+
+To reproduce the staging sample on a fresh copy of the first batch, use
+the same temporary Python dependencies as above. Treat intermediate files
+as private because they contain source identifiers.
+
+```sh
+umask 077
+export PYTHONPATH="$hash_deps"
+inference/.venv/bin/python experiments/dedup_round_two.py > "$hash_deps/pairs.jsonl"
+inference/.venv/bin/python experiments/dedup_designs.py > "$hash_deps/designs.jsonl"
+inference/.venv/bin/python experiments/dedup_select.py "$hash_deps/pairs.jsonl" "$hash_deps/designs.jsonl" --seed
+docker exec -i currents-db-1 psql -X -U appview -d appview < experiments/dedup-results.sql
+```
+
+The sample window moves with the date. Existing round-two pairs are
+preserved on retry. Labeling does not modify visual identities.
+
+### Staging PDQ comparison
+
+The [admin preview](https://dev.currents.is/admin/pdq) holds the current
+ranked page fixed while switching between Current, PDQ and Changes. It
+samples up to two other distinct files from each returned visual identity.
+Only unlabeled results are compared. PDQ alone determines a match at an
+inclusive Hamming distance of 30, 48 or 64 bits (default). Earlier visible
+results win. A hidden tile cannot hide another tile. Unscored originals
+stay visible and unscored alternatives are skipped. Loading more extends
+the comparison. This tests page-level grouping, with no change to stored
+identities, popularity, ranking, or recommendations.
+
+The [reviewed pairs view](https://dev.currents.is/admin/pdq?review=1)
+compares stored PDQ distances with the previous grouping. It only shows
+pairs already judged by this admin, so pending reviews stay blind.
+
+On the staging Mac, include `-f experiments/pdq/compose.yml` after
+`-f docker-compose.mac-mini.yml` and start the `pdq` service alongside
+the appview and frontend. It has no published port. The worker reads
+images through the staging proxy, applies EXIF orientation, converts to
+RGB and resizes to 256×256 with Lanczos, matching the review experiment.
+It caches up to 20,000 successful fingerprints in memory. Restarting it
+clears the cache. Only the staging admin API can request preview comparisons.
+
 ## Search
 
 The `searchSaves` endpoint performs **text-to-image retrieval**:

@@ -746,6 +746,11 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("POST /api/moderation/labels/apply", srv.requireModerator(srv.APIAdminApplyLabel))
 	http.HandleFunc("GET /api/moderation/history", srv.requireModerator(srv.APIAdminHistory))
 	http.HandleFunc("GET /api/moderation/blob/{cid}", srv.requireModerator(srv.APIAdminBlobDetail))
+	if srv.ServiceURL == "https://dev.currents.is" {
+		http.HandleFunc("POST /api/admin/pdq", srv.requireAdmin(srv.pdqPreview))
+		http.HandleFunc("GET /api/admin/dedup", srv.requireAdmin(srv.dedupReviewPairs))
+		http.HandleFunc("PUT /api/admin/dedup/{id}", srv.requireAdmin(srv.dedupReviewVote))
+	}
 	http.HandleFunc("GET /api/admin/overview", srv.requireAdmin(srv.APIAdminOverview))
 	http.HandleFunc("GET /api/admin/stats", srv.requireAdmin(srv.APIAdminStats))
 
