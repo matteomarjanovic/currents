@@ -33,6 +33,7 @@ if a[0] == "exec":
         raise AssertionError(command)
 else:
     assert a[0] == "run"
+    assert os.environ["BACKUP_DIR"] + ":/backups:ro" in a
     i = a.index("cp")
     source, destination = a[i + 1:i + 3]
     checksum = source.endswith(".sha256")
@@ -56,7 +57,7 @@ class BackupPostgresTests(unittest.TestCase):
             binaries.mkdir()
             for name, source in {
                 "docker": DOCKER,
-                "mountpoint": "#!/bin/sh\nexit 0\n",
+                "mountpoint": '#!/bin/sh\n[ "$1" = -q ] && [ "$2" = /mnt/pgdata ]\n',
                 "sha256sum": (
                     "#!/usr/bin/env python3\nimport hashlib,sys\n"
                     "for p in sys.argv[1:]:\n"
@@ -69,7 +70,7 @@ class BackupPostgresTests(unittest.TestCase):
             storage = root / "storage.env"
             storage.write_text("S3_ACCESS_KEY=test\nS3_SECRET_KEY=test\nBACKUPS_S3_BUCKET=test\n")
             calls = root / "calls"
-            script = SCRIPT.replace("/mnt/pgdata", str(data)).replace(
+            script = SCRIPT.replace("/var/lib/currents-backups", str(data / "currents-backups")).replace(
                 "/opt/currents/.env.storage", str(storage)
             )
             result = subprocess.run(

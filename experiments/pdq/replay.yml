@@ -1,0 +1,17 @@
+services:
+  pdq-replay:
+    build: ./appview
+    image: currents-appview:pdq-replay
+    restart: on-failure:5
+    command: ["pdq-replay", "--through", "${PDQ_THROUGH:-10000}"]
+    environment:
+      GOMEMLIMIT: 700MiB
+      SERVICE_HOSTNAME: ${SERVICE_HOSTNAME:-dev.currents.is}
+      DATABASE_URL: postgres://appview:${DB_PASSWORD:-appview}@db:5432/appview?sslmode=disable
+      PDQ_URL: http://pdq:8011
+    mem_limit: 1g
+    cpus: 2
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"

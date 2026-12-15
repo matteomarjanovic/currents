@@ -1252,6 +1252,7 @@
 			<h2 class="text-lg font-medium">Related</h2>
 			<MasonryGrid
 				items={related.items}
+				pdq={active && currentSave}
 				loading={related.loading}
 				imageLoading="eager"
 				longPressSave

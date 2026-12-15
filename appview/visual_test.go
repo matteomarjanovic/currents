@@ -3,10 +3,39 @@ package main
 import (
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
+
+func TestHybridColorCells(t *testing.T) {
+	// A negative coordinate must round down. The upper edge of the
+	// sphere belongs to the cell starting exactly at that edge.
+	cells := hybridColorCells([3]float32{48, -1, 0}, 8)
+	for _, key := range []int32{(-1*128)*32 + 12, (-1*128)*32 + 14, (-1*128-2)*32 + 12} {
+		if !slices.Contains(cells, key) {
+			t.Errorf("missing cell %d", key)
+		}
+	}
+}
+
+func TestHybridColorBounds(t *testing.T) {
+	for _, tc := range []struct {
+		lab         [3]float32
+		want, floor float64
+	}{
+		{[3]float32{50, 0, 0}, 8, 0},
+		{[3]float32{30, -12, 16}, 12, 14},
+		{[3]float32{80, -12, 16}, 12, 14},
+		{[3]float32{80, -69, 50}, 23, 0.7 * math.Hypot(-69, 50)},
+	} {
+		if got, floor := hybridColorBounds(tc.lab); got != tc.want || floor != tc.floor {
+			t.Errorf("hybridColorBounds(%v) = %v, %v, want %v, %v", tc.lab, got, floor, tc.want, tc.floor)
+		}
+	}
+}
 
 func TestInferenceClientEmbedImageParsesMetadata(t *testing.T) {
 	t.Parallel()

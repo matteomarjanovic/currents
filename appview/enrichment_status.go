@@ -56,7 +56,9 @@ func (m *PgStore) RecordBlobEnrichmentFailure(ctx context.Context, blobCID, kind
 		INSERT INTO blob_enrichment_failure (blob_cid, kind, error)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (blob_cid) DO UPDATE
-		SET kind = EXCLUDED.kind, error = EXCLUDED.error, failed_at = now()
+		SET kind = EXCLUDED.kind, error = EXCLUDED.error, failed_at = now(),
+		    retry_count = CASE WHEN EXCLUDED.kind = 'failed' AND blob_enrichment_failure.kind = 'failed'
+		        THEN blob_enrichment_failure.retry_count + 1 ELSE 0 END
 	`, blobCID, kind, message)
 	return err
 }

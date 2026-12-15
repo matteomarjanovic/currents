@@ -43,8 +43,10 @@ type PgStoreConfig struct {
 
 // Implements the [oauth.ClientAuthStore] interface, backed by PostgreSQL via pgx
 type PgStore struct {
-	pool *pgxpool.Pool
-	cfg  *PgStoreConfig
+	pool                *pgxpool.Pool
+	cfg                 *PgStoreConfig
+	hasHybridColorIndex bool
+	hasHalfIndex        bool
 }
 
 type BlobSourceCandidate struct {
@@ -145,6 +147,14 @@ func NewPgStore(ctx context.Context, cfg *PgStoreConfig) (*PgStore, error) {
 	store := &PgStore{pool: pool, cfg: cfg}
 	if err := store.migrate(ctx); err != nil {
 		return nil, fmt.Errorf("failed migrating db: %w", err)
+	}
+	// Staging builds optional indexes concurrently, outside migrations.
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM pg_index WHERE indexrelid = to_regclass('idx_vic_hybrid_cells') AND indisvalid),
+		       EXISTS (SELECT FROM pg_index WHERE indexrelid = to_regclass('idx_vi_embedding_half') AND indisvalid)
+	`).Scan(&store.hasHybridColorIndex, &store.hasHalfIndex); err != nil {
+		pool.Close()
+		return nil, err
 	}
 
 	return store, nil
@@ -1212,6 +1222,7 @@ func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string)
 		`DELETE FROM favourite_collection WHERE viewer_did = $1`,
 		`DELETE FROM follow WHERE follower_did = $1`,
 		`DELETE FROM seen_feature WHERE viewer_did = $1`,
+		`DELETE FROM recent_search WHERE viewer_did = $1`,
 		`DELETE FROM moderation_pref WHERE viewer_did = $1`,
 		`DELETE FROM user_pref WHERE viewer_did = $1`,
 		`DELETE FROM feed_pref WHERE viewer_did = $1`,
@@ -2118,12 +2129,20 @@ func (m *PgStore) FindNearestVI(ctx context.Context, embedding []float32, thresh
 // umapEmbedding may be nil when the inference server has no UMAP model loaded;
 // junkScore may be nil when no feed junk head is loaded.
 func (m *PgStore) CreateVI(ctx context.Context, blobDID, blobCID string, embedding []float32, umapEmbedding []float32, junkScore *float32) (string, error) {
+	return createVI(ctx, m.pool, blobDID, blobCID, embedding, umapEmbedding, junkScore)
+}
+
+type viQueryer interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func createVI(ctx context.Context, db viQueryer, blobDID, blobCID string, embedding, umapEmbedding []float32, junkScore *float32) (string, error) {
 	var id string
 	var umapVec interface{}
 	if len(umapEmbedding) > 0 {
 		umapVec = pgvector.NewVector(umapEmbedding)
 	}
-	err := m.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO visual_identity (canonical_blob_did, canonical_blob_cid, embedding, umap_embedding, junk_score)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
@@ -2359,16 +2378,23 @@ func (m *PgStore) ListVIsMissingColorsBatch(ctx context.Context, afterID string,
 // entries of a dominant_colors palette JSON. Delete+insert in one tx, so it
 // is idempotent.
 func (m *PgStore) SetVIColors(ctx context.Context, viID string, dominantColors json.RawMessage) error {
-	var colors []dominantColor
-	if err := json.Unmarshal(dominantColors, &colors); err != nil {
-		return fmt.Errorf("parsing dominant colors: %w", err)
-	}
-
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+
+	if err := setVIColors(ctx, tx, viID, dominantColors); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func setVIColors(ctx context.Context, tx pgx.Tx, viID string, dominantColors json.RawMessage) error {
+	var colors []dominantColor
+	if err := json.Unmarshal(dominantColors, &colors); err != nil {
+		return fmt.Errorf("parsing dominant colors: %w", err)
+	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM visual_identity_color WHERE visual_identity_id = $1`, viID); err != nil {
 		return err
@@ -2385,7 +2411,7 @@ func (m *PgStore) SetVIColors(ctx context.Context, viID string, dominantColors j
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // UpdateSaveDominantColorsByCID refreshes the stored palette on every save of a
@@ -2633,6 +2659,10 @@ func (m *PgStore) queryANNSavePage(ctx context.Context, query string, args []any
 		return annSavePage{}, err
 	}
 
+	return querySavePage(ctx, tx, query, args, limit)
+}
+
+func querySavePage(ctx context.Context, tx pgx.Tx, query string, args []any, limit int) (annSavePage, error) {
 	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return annSavePage{}, err
@@ -2645,6 +2675,15 @@ func (m *PgStore) queryANNSavePage(ctx context.Context, query string, args []any
 		return annSavePage{}, err
 	}
 	return trimANNPage(result, limit), nil
+}
+
+// annOrder matches the available cosine index. Keep pgx inputs as vector
+// and cast in PostgreSQL so the same bindings work with either index.
+func (m *PgStore) annOrder(source string) string {
+	if m.hasHalfIndex {
+		return "vi.embedding::halfvec(768) <=> " + source + "::vector::halfvec(768)"
+	}
+	return "vi.embedding <=> " + source
 }
 
 // SearchSavesByEmbedding returns saves whose visual identity is nearest to the given embedding,
@@ -2728,7 +2767,7 @@ func (m *PgStore) searchSavesByEmbeddingPage(ctx context.Context, embedding []fl
 		  AND s.author_did <> ALL($5)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
 		  ` + excludeClause + `
-		ORDER BY vi.embedding <=> $1
+		ORDER BY ` + m.annOrder("$1") + `
 		LIMIT $2 OFFSET $4
 	`
 	return m.queryANNSavePage(ctx, query, []any{vec, fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs}, limit, fetchLimit, offset, false)
@@ -2756,7 +2795,7 @@ func (m *PgStore) SearchLibrarySavesPageByEmbedding(ctx context.Context, embeddi
 		  AND s.author_did <> ALL($5)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
 		  ` + scopeClause + `
-		ORDER BY vi.embedding <=> $1
+		ORDER BY ` + m.annOrder("$1") + `
 		LIMIT $2 OFFSET $4
 	`
 	return m.queryANNSavePage(ctx, query, args, limit, fetchLimit, offset, false)
@@ -2774,7 +2813,7 @@ const (
 	// alone, so its gate is the whole color criterion and has to be stricter.
 	// It can afford to be — the text query carries recall.
 	colorHybridMinFraction = 0.05
-	colorHybridMaxDeltaE   = 20.0
+	colorHybridMaxDeltaE   = 23.0
 )
 
 // SearchSavesByColorPage returns saves whose palette contains a color close to
@@ -2829,8 +2868,30 @@ func (m *PgStore) SearchSavesByColorPage(ctx context.Context, lab [3]float32, vi
 // floor buys that depth. Raise it if rare colors under-return.
 const hybridScanFloor = 500
 
+// For small pools, rank every matching image. For medium pools, reuse the
+// complete ID set while walking the semantic index. Never use a partial set.
+const hybridPaletteLimit = 4096
+const hybridMembershipLimit = 32768
+
+func hybridColorIDs(ctx context.Context, tx pgx.Tx, lab [3]float32, radius, minChroma float64) ([][16]byte, int, error) {
+	var ids [][16]byte
+	var count int
+	err := tx.QueryRow(ctx, `
+		SELECT array_agg(DISTINCT visual_identity_id), count(*) FROM (
+			SELECT visual_identity_id FROM visual_identity_color
+			WHERE fraction >= $1::double precision
+			  AND ((floor((lab::real[])[2]/4)::int * 128 + floor((lab::real[])[3]/4)::int) * 32
+			       + floor((lab::real[])[1]/4)::int) = ANY($6::int[])
+			  AND lab <-> $2 <= $3
+			  AND (lab::real[])[2]^2 + (lab::real[])[3]^2 >= $5
+			LIMIT $4
+		) matches`, pgx.QueryExecModeDescribeExec, colorHybridMinFraction, pgvector.NewVector(lab[:]),
+		radius, hybridMembershipLimit+1, minChroma*minChroma, hybridColorCells(lab, radius)).Scan(&ids, &count)
+	return ids, count, err
+}
+
 // SearchHybridSavesPage ranks images by semantic distance to the text embedding,
-// keeping only those whose palette contains a color within colorHybridMaxDeltaE
+// keeping only those whose palette contains a color within the adaptive color radius
 // of the query color covering at least colorHybridMinFraction of the image. Color is a
 // strict membership filter (not blended into the score); semantic relevance alone
 // orders the results. Global scope searches canonical saves network-wide; library
@@ -2841,14 +2902,45 @@ func (m *PgStore) SearchHybridSavesPage(ctx context.Context, embedding []float32
 	joinClause := `FROM visual_identity vi
 		JOIN save s ON s.uri = vi.canonical_save_uri`
 	scopeClause := ""
-	args := []any{pgvector.NewVector(embedding), fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs, pgvector.NewVector(lab[:]), colorHybridMaxDeltaE, colorHybridMinFraction}
+	color := pgvector.NewVector(lab[:])
+	radius, minChroma := hybridColorBounds(lab)
+	args := []any{pgvector.NewVector(embedding), fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs, color, radius, colorHybridMinFraction, minChroma * minChroma}
 	if library || len(collectionURIs) > 0 {
 		joinClause = `FROM save s
 			JOIN visual_identity vi ON vi.id = s.visual_identity_id`
 		scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.author_did = $3`
 		if len(collectionURIs) > 0 {
-			scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.collection_uri = ANY($9)`
+			scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.collection_uri = ANY($10)`
 			args = append(args, collectionURIs)
+		}
+	}
+	colorClause := `EXISTS (SELECT 1 FROM visual_identity_color c WHERE c.visual_identity_id = vi.id AND c.lab <-> $6 <= $7 AND c.fraction >= $8
+		AND (c.lab::real[])[2]^2 + (c.lab::real[])[3]^2 >= $9)`
+	order := m.annOrder("$1")
+	tx, err := m.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return annSavePage{}, err
+	}
+	defer tx.Rollback(ctx)
+	exact := false
+	if m.hasHybridColorIndex && !library && len(collectionURIs) == 0 {
+		ids, count, err := hybridColorIDs(ctx, tx, lab, radius, minChroma)
+		if err != nil {
+			return annSavePage{}, err
+		}
+		if count == 0 {
+			return annSavePage{}, nil
+		}
+		if count <= hybridMembershipLimit {
+			args = append(args[:5], ids)
+			// IS TRUE keeps PostgreSQL from turning membership into a join
+			// that loses the semantic index order.
+			colorClause = `(vi.id IN (SELECT unnest($6::uuid[]))) IS TRUE`
+			exact = count <= hybridPaletteLimit
+			if exact {
+				colorClause = `vi.id = ANY($6::uuid[])`
+				order = `(vi.embedding <=> $1) + 0, vi.id`
+			}
 		}
 	}
 	query := `
@@ -2857,14 +2949,17 @@ func (m *PgStore) SearchHybridSavesPage(ctx context.Context, embedding []float32
 		WHERE vi.embedding IS NOT NULL
 		  AND s.author_did <> ALL($5)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
-		  AND EXISTS (SELECT 1 FROM visual_identity_color c WHERE c.visual_identity_id = vi.id AND c.lab <-> $6 <= $7 AND c.fraction >= $8)
+		  AND ` + colorClause + `
 		  ` + scopeClause + `
-		ORDER BY vi.embedding <=> $1
+		ORDER BY ` + order + `
 		LIMIT $2 OFFSET $4
 	`
-	// Pass a deeper options fetchLimit than the SQL LIMIT ($2 = limit+1): the
-	// color post-filter needs the embedding scan to look past the first page.
-	return m.queryANNSavePage(ctx, query, args, limit, max(fetchLimit, hybridScanFloor), offset, true)
+	if !exact {
+		if err := m.setANNQueryOptions(ctx, tx, offset, max(fetchLimit, hybridScanFloor), true); err != nil {
+			return annSavePage{}, err
+		}
+	}
+	return querySavePage(ctx, tx, query, args, limit)
 }
 
 func searchSavesEFSearch(offset, fetchLimit int) int {
@@ -2943,7 +3038,7 @@ func (m *PgStore) getRelatedSavesPageByURI(ctx context.Context, uri string, view
 			AND s.author_did <> ALL($5)
 			AND vi.id != (SELECT vi_id FROM src)
 			AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
-		ORDER BY vi.embedding <=> (SELECT embedding FROM src)
+		ORDER BY ` + m.annOrder("(SELECT embedding FROM src)") + `
 		LIMIT $2 OFFSET $4
 	`
 	return m.queryANNSavePage(ctx, query, []any{uri, fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs}, limit, fetchLimit, offset, false)
@@ -3013,7 +3108,7 @@ func (m *PgStore) FindSimilarLibrarySavesPageByURI(ctx context.Context, uri, vie
 		  AND s.author_did <> ALL($5)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
 		  ` + scopeClause + `
-		ORDER BY vi.embedding <=> (SELECT embedding FROM src)
+		ORDER BY ` + m.annOrder("(SELECT embedding FROM src)") + `
 		LIMIT $2 OFFSET $4
 	`
 	return m.queryANNSavePage(ctx, query, args, limit, fetchLimit, offset, false)

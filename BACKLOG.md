@@ -5,11 +5,6 @@ proposing new work; delete an entry when it ships.
 
 ## Supporter launch operations
 
-- **Embedding backfill as a deploy routine.** Saves indexed while the inference
-  server was unreachable have `visual_identity_id IS NULL` and are invisible to
-  the paid library search and find-similar. Run the repair pass
-  (`APPVIEW_MODE=repair`) after deploys/outages so paid search coverage stays
-  complete — and consider scheduling it.
 - **Colors backfill as a deploy step.** Visual identities enriched before the
   color-search deploy have no `visual_identity_color` rows and are invisible to
   search-by-color until `appview backfill-colors` runs (one-shot, resumable).
@@ -22,6 +17,13 @@ proposing new work; delete an entry when it ships.
   image grids now release offscreen interactive cards while preserving frames.
 
 ## Engineering
+
+- **Search quality and compression experiments.** Compare text-only HNSW
+  search depths 200 and 350 against 100 under cold cache and concurrent load.
+  Review individual regressions and keep feed settings separate. Benchmark INT8
+  with FP32 rescoring and multi-bit RaBitQ on production-like queries, including
+  selective colors. Revisit DiskANN only at comparable recall. See the
+  [measurements and experiment designs](docs/SCALING.md#text-search-depth).
 
 - **Post-quantum migration.** Track provider and protocol authentication
   upgrades. Private HTTPS for the cross-VM inference link is deferred.

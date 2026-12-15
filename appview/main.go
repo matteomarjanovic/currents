@@ -35,6 +35,12 @@ func main() {
 		Action: runServer,
 		Commands: []*cli.Command{
 			{
+				Name:   "pdq-replay",
+				Usage:  "rebuild staging PDQ groups in the separate replay schema",
+				Action: runPDQReplay,
+				Flags:  []cli.Flag{&cli.IntFlag{Name: "through", Usage: "last snapshot position to process", Required: true}},
+			},
+			{
 				Name:   "purge-deleted-accounts",
 				Usage:  "inspect confirmed AT Protocol account deletions; remove indexed content only with --apply",
 				Action: runServer,
@@ -336,6 +342,11 @@ func main() {
 				EnvVars: []string{"TAP_ADMIN_PASSWORD"},
 			},
 			&cli.StringFlag{
+				Name:    "pdq-url",
+				Usage:   "Private staging PDQ service for visual identity assignment",
+				EnvVars: []string{"PDQ_URL"},
+			},
+			&cli.StringFlag{
 				Name:    "inference-url",
 				Usage:   "Base URL of the inference FastAPI server",
 				Value:   "http://localhost:8000",
@@ -630,6 +641,16 @@ func runServer(cctx *cli.Context) error {
 		Labeler:      labelerIssuer,
 		IngestSource: ingestSource,
 	}
+	if endpoint := cctx.String("pdq-url"); endpoint != "" {
+		if cctx.String("service-hostname") != "dev.currents.is" {
+			return fmt.Errorf("PDQ ingestion is staging-only")
+		}
+		if _, err := store.pool.Exec(ctx, pdqSchema); err != nil {
+			return fmt.Errorf("prepare PDQ fingerprints: %w", err)
+		}
+		tapHandler.PDQURL = endpoint
+		slog.Info("PDQ ingestion enabled", "max_distance", pdqMaxDistance)
+	}
 	importWorker := &ImportWorker{
 		Context:   ctx,
 		Store:     store,
@@ -746,6 +767,11 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("POST /api/moderation/labels/apply", srv.requireModerator(srv.APIAdminApplyLabel))
 	http.HandleFunc("GET /api/moderation/history", srv.requireModerator(srv.APIAdminHistory))
 	http.HandleFunc("GET /api/moderation/blob/{cid}", srv.requireModerator(srv.APIAdminBlobDetail))
+	if srv.ServiceURL == "https://dev.currents.is" {
+		http.HandleFunc("POST /api/admin/pdq", srv.requireAdmin(srv.pdqPreview))
+		http.HandleFunc("GET /api/admin/dedup", srv.requireAdmin(srv.dedupReviewPairs))
+		http.HandleFunc("PUT /api/admin/dedup/{id}", srv.requireAdmin(srv.dedupReviewVote))
+	}
 	http.HandleFunc("GET /api/admin/overview", srv.requireAdmin(srv.APIAdminOverview))
 	http.HandleFunc("GET /api/admin/stats", srv.requireAdmin(srv.APIAdminStats))
 
@@ -823,6 +849,9 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("GET /api/import/sessions/{id}", srv.APIGetImportSession)
 	http.HandleFunc("GET /api/blob/alt", srv.APIGetBlobAlt)
 	http.HandleFunc("POST /api/extract-images", srv.APIExtractImages)
+	http.HandleFunc("GET /api/recent-searches", srv.APIRecentSearches)
+	http.HandleFunc("POST /api/recent-searches", srv.APIRecentSearches)
+	http.HandleFunc("DELETE /api/recent-searches", srv.APIRecentSearches)
 	http.HandleFunc("GET /api/features/seen", srv.APIGetSeenFeatures)
 	http.HandleFunc("POST /api/features/seen/{key}", srv.APIMarkFeatureSeen)
 	http.HandleFunc("PUT /api/collections/pinned", srv.APISetCollectionPinned)
@@ -861,6 +890,7 @@ func runServer(cctx *cli.Context) error {
 	go wipeWorker.Run()
 	slog.Info("pds wipe worker started")
 	go maintenance.Run()
+	go tapHandler.runScheduledRepairs(ctx)
 	slog.Info("repository maintenance started")
 	go store.RunGlobalFeedRefresh(ctx)
 	go runBlueskyLabelStream(ctx, dir, store)

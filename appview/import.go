@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -590,7 +589,7 @@ func (w *ImportWorker) processItem(ctx context.Context, item *ImportItemRow, did
 		Blob lexutil.LexBlob `json:"blob"`
 	}
 	if err := c.LexDo(ctx, "POST", contentType, "com.atproto.repo.uploadBlob", nil,
-		bytes.NewReader(imageBytes), &uploadOut); err != nil {
+		blobUploadBody(imageBytes), &uploadOut); err != nil {
 		var waiting *importUploadWaitError
 		if errors.As(err, &waiting) {
 			_ = w.Store.PauseImportItem(ctx, item.ID)

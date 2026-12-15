@@ -100,7 +100,7 @@ func truncateAll(t *testing.T, s *PgStore) {
 	_, err := s.pool.Exec(context.Background(), `
 		TRUNCATE save, collection, "user", follow, favourite_collection, pinned_collection,
 			global_feed_snapshot,
-			visual_identity, visual_identity_color, cluster, color_trial, seen_feature, feed_pref, hidden_feed_image,
+			visual_identity, visual_identity_color, cluster, color_trial, seen_feature, recent_search, feed_pref, hidden_feed_image,
 			label, external_label, external_label_cursor, blob_moderation_state, review_item, report, moderation_event,
 			import_session, import_upload_budget, admin, operations_job_run, operations_host_snapshot, blob_enrichment_failure,
 			collection_delete_job, orphan_record, jetstream_backfill, jetstream_repo, jetstream_cursor, tap_deleted_repo
@@ -1453,15 +1453,15 @@ func TestHybridColorGate(t *testing.T) {
 	// Plenty of coverage, but a visibly different hue: burnt orange sits in the
 	// band that pure color search still admits and hybrid no longer does.
 	farURI := mkImage("far", dominantEmb,
-		`[{"hex":"#be4614","fraction":0.6},{"hex":"#101010","fraction":0.3}]`)
+		`[{"hex":"#be4c14","fraction":0.6},{"hex":"#101010","fraction":0.3}]`)
 
 	lab, err := hexToLab(queryHex)
 	if err != nil {
 		t.Fatalf("hexToLab: %v", err)
 	}
-	// State the premise rather than trusting the fixture: #be4614 has to land
+	// State the premise rather than trusting the fixture: #be4c14 has to land
 	// between the two thresholds for this test to mean anything.
-	farLab, err := hexToLab("#be4614")
+	farLab, err := hexToLab("#be4c14")
 	if err != nil {
 		t.Fatalf("hexToLab(far): %v", err)
 	}
@@ -1486,6 +1486,20 @@ func TestHybridColorGate(t *testing.T) {
 	}
 	if got := uris(hybrid); !equalStrings(got, []string{dominantURI}) {
 		t.Fatalf("hybrid = %v, want only %v (the accent match is below the coverage floor)", got, dominantURI)
+	}
+
+	// Exercise both optional query paths even on a fresh database, where
+	// the production indexes are installed separately from migrations.
+	indexed := *s
+	indexed.hasHalfIndex = true
+	indexed.hasHybridColorIndex = true
+	exact, err := indexed.SearchHybridSavesPage(ctx, queryEmb, lab, "", false, nil, 10, 0)
+	if err != nil || !equalStrings(uris(exact), uris(hybrid)) {
+		t.Fatalf("indexed hybrid = %v, want %v, err = %v", uris(exact), uris(hybrid), err)
+	}
+	related, err := indexed.GetRelatedSavesPageByURI(ctx, accentURI, "", 10, 0)
+	if err != nil || len(related.Rows) != 2 {
+		t.Fatalf("half precision related = %v, err = %v", uris(related), err)
 	}
 
 	// The scoped variants rebind the collection placeholder, so exercise both.
@@ -1623,5 +1637,53 @@ func TestImportJobExpectedCount(t *testing.T) {
 	}
 	if got := byID[sectionJob]; got.Expected != 0 {
 		t.Errorf("section job: expected=%d, want 0 (not comparable)", got.Expected)
+	}
+}
+
+func TestRecentSearches(t *testing.T) {
+	srv := &Server{Store: newTestStore(t), CookieStore: sessions.NewCookieStore([]byte("recent-test"))}
+	call := func(user, method, body string, status int) []string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/recent-searches", strings.NewReader(body))
+		if user != "" {
+			token, err := srv.encodeSessionToken("did:plc:"+user, "session", user+".test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		srv.APIRecentSearches(res, req)
+		if res.Code != status {
+			t.Fatalf("%s: %d %s", method, res.Code, res.Body.String())
+		}
+		var data struct{ Queries []string }
+		if status == 200 {
+			if err := json.Unmarshal(res.Body.Bytes(), &data); err != nil || data.Queries == nil {
+				t.Fatalf("invalid response %s", res.Body)
+			}
+		}
+		return data.Queries
+	}
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		call("", method, "", 401)
+	}
+	call("alice", "POST", `{"q":" "}`, 400)
+	for _, q := range []string{"clothes", "trees", " clothes "} {
+		call("alice", "POST", fmt.Sprintf(`{"q":%q}`, q), 204)
+	}
+	if got := call("alice", "GET", "", 200); strings.Join(got, ",") != "clothes,trees" {
+		t.Fatal(got)
+	}
+	for i := 0; i < 21; i++ {
+		call("bob", "POST", fmt.Sprintf(`{"q":"%d"}`, i), 204)
+	}
+	call("alice", "DELETE", "", 204)
+	call("alice", "DELETE", "", 204)
+	if got := call("alice", "GET", "", 200); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := call("bob", "GET", "", 200); len(got) != 20 || got[0] != "20" || got[19] != "1" {
+		t.Fatal(got)
 	}
 }

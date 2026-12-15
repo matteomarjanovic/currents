@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -226,7 +225,7 @@ func uploadProfileBlob(ctx context.Context, c *atclient.APIClient, inference *In
 	var uploadOut struct {
 		Blob lexutil.LexBlob `json:"blob"`
 	}
-	if err := c.LexDo(ctx, "POST", contentType, "com.atproto.repo.uploadBlob", nil, bytes.NewReader(data), &uploadOut); err != nil {
+	if err := c.LexDo(ctx, "POST", contentType, "com.atproto.repo.uploadBlob", nil, blobUploadBody(data), &uploadOut); err != nil {
 		return nil, err
 	}
 	blobJSON, _ := json.Marshal(uploadOut.Blob)

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { BalancedMasonryGrid, Frame } from '@masonry-grid/svelte';
 	import { getImageContent, type SaveView } from '$lib/types';
+	import { usePDQ } from '$lib/hooks/use-pdq.svelte';
 	import { tileRatio } from '$lib/image-ratio';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ImageCard from '$lib/components/image-card.svelte';
@@ -26,6 +27,8 @@
 		// The Explore feed opts into the viewer's newly hidden image set so a
 		// successful action removes the tile immediately without affecting other grids.
 		discoveryFeed?: boolean;
+		// Staging discovery only. A related rail also compares against its hero.
+		pdq?: boolean | SaveView;
 		// This grid's own "load the next page". Passing it lets the detail view keep
 		// swiping past what was on screen when the tile was tapped: it asks for another
 		// page as the viewer nears the end of the run, since this grid's scroll sentinel
@@ -47,6 +50,7 @@
 		mobileSave = false,
 		longPressSave = false,
 		discoveryFeed = false,
+		pdq = false,
 		loadMore,
 		onViewFullScreen,
 		onSelectSave,
@@ -57,7 +61,7 @@
 
 	// Drop saves the viewer has set to "hide" before the grid sees them: no
 	// card is rendered, no Frame reserved, and the <img> is never fetched.
-	let visibleItems = $derived(
+	let eligibleItems = $derived(
 		items.filter((i) => !shouldHide(i.labels) && (!discoveryFeed || !isHiddenFeedImage(i)))
 	);
 
@@ -72,6 +76,18 @@
 	let pastStart = $state(false);
 	const busy = new SvelteSet<string>();
 	const focused = new SvelteSet<string>();
+	const matches = usePDQ(
+		() => pdq || discoveryFeed,
+		() => eligibleItems
+	);
+	// A late fingerprint must not unmount an open menu or a focused card.
+	let visibleItems = $derived.by(() => {
+		if (!busy.size && !focused.size) return matches.items;
+		const kept = new Set(matches.items.map((item) => item.uri));
+		return eligibleItems.filter(
+			(item) => kept.has(item.uri) || busy.has(item.uri) || focused.has(item.uri)
+		);
+	});
 	const observedUris = new WeakMap<Element, string>();
 	let cardObserver: IntersectionObserver | undefined;
 

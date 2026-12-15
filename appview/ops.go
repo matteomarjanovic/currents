@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func runRepairPass(ctx context.Context, handler *TapHandler) (RepairStats, error) {
@@ -32,4 +35,51 @@ func runRepairPass(ctx context.Context, handler *TapHandler) (RepairStats, error
 		report.CollectionsRecomputed++
 	}
 	return report, nil
+}
+
+// Keep the operator's full repair pass separate from automatic retries.
+func (m *PgStore) dueEnrichmentBlobs(ctx context.Context) ([]string, error) {
+	rows, err := m.pool.Query(ctx, `
+		SELECT s.pds_blob_cid
+		FROM save s
+		LEFT JOIN blob_enrichment_failure f ON f.blob_cid = s.pds_blob_cid
+		WHERE s.visual_identity_id IS NULL
+		  AND ((f.blob_cid IS NULL AND (s.created_at IS NULL OR s.created_at <= now() - interval '15 minutes'))
+		    OR (f.kind = 'failed' AND f.failed_at <= now() -
+		        interval '1 hour' * least(24, 1 << least(f.retry_count, 5))))
+		GROUP BY s.pds_blob_cid
+		ORDER BY min(coalesce(f.failed_at, s.created_at)) NULLS FIRST, s.pds_blob_cid
+		LIMIT 250
+	`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func (h *TapHandler) runScheduledRepairs(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		blobs, err := h.Store.dueEnrichmentBlobs(ctx)
+		if err != nil {
+			slog.Warn("listing due enrichment repairs", "err", err)
+		}
+		for _, cid := range blobs {
+			h.enqueueBlobEnrichment(cid)
+		}
+		collections, err := h.Store.ListCollectionsMissingEmbedding(ctx)
+		if err != nil {
+			slog.Warn("listing missing collection embeddings", "err", err)
+		}
+		for _, uri := range collections {
+			h.scheduleEmbeddingUpdate(uri)
+		}
+		slog.Info("scheduled repair scan", "blob_candidates", len(blobs), "collection_candidates", len(collections))
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

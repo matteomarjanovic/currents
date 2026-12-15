@@ -1,0 +1,11 @@
+services:
+  appview:
+    environment:
+      PDQ_URL: http://pdq:8011
+    depends_on:
+      pdq:
+        condition: service_started
+  pdq:
+    build: ./experiments/pdq
+    restart: unless-stopped
+    mem_limit: 1g

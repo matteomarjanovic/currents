@@ -77,6 +77,7 @@ type TapHandler struct {
 	Store                       *PgStore
 	Dir                         identity.Directory
 	Inference                   *InferenceClient
+	PDQURL                      string
 	Labeler                     *LabelerIssuer // optional; nil disables label issuance
 	CDNBaseURL                  string
 	IngestSource                string
@@ -586,38 +587,16 @@ func processBlobEnrichment(ctx context.Context, handler *TapHandler, blobCID str
 		}
 	}
 
-	quality := float32(qualityScore(inferResult.Width, inferResult.Height))
-	nearestVI, err := handler.Store.FindNearestVI(ctx, inferResult.Embedding, 0.02)
-	if err != nil {
-		return err
-	}
-
-	if nearestVI != nil {
-		if err := handler.Store.ApplyBlobVisualIdentity(ctx, blobCID, *nearestVI, quality, inferResult.Width, inferResult.Height, inferResult.DominantColors); err != nil {
-			return err
-		}
-		if err := handler.Store.MaybePromoteCanonical(ctx, *nearestVI, source.AuthorDID, blobCID, source.URI, quality); err != nil {
-			return err
-		}
-		if inferResult.JunkScore != nil {
-			if err := handler.Store.SetVIJunkScoreIfNull(ctx, *nearestVI, *inferResult.JunkScore); err != nil {
-				return err
-			}
-		}
-	} else {
-		newVI, err := handler.Store.CreateVI(ctx, source.AuthorDID, blobCID, inferResult.Embedding, inferResult.UMAPEmbedding, inferResult.JunkScore)
+	if handler.PDQURL != "" {
+		fingerprint, err := fetchPDQ(ctx, handler.PDQURL, imageBytes)
 		if err != nil {
+			return fmt.Errorf("PDQ fingerprint: %w", err)
+		}
+		if err := handler.Store.assignPDQ(ctx, source, blobCID, &inferResult, fingerprint); err != nil {
 			return err
 		}
-		if err := handler.Store.ApplyBlobVisualIdentity(ctx, blobCID, newVI, quality, inferResult.Width, inferResult.Height, inferResult.DominantColors); err != nil {
-			return err
-		}
-		if err := handler.Store.SetVIColors(ctx, newVI, inferResult.DominantColors); err != nil {
-			return err
-		}
-		if err := handler.Store.SetVICanonicalSave(ctx, newVI, source.URI); err != nil {
-			return err
-		}
+	} else if err := assignByEmbedding(ctx, handler.Store, source, blobCID, &inferResult); err != nil {
+		return err
 	}
 
 	collections, err := handler.Store.ListCollectionsByBlobCID(ctx, blobCID)
@@ -627,6 +606,44 @@ func processBlobEnrichment(ctx context.Context, handler *TapHandler, blobCID str
 	for _, collectionURI := range collections {
 		handler.scheduleEmbeddingUpdate(collectionURI)
 	}
+	return nil
+}
+
+func assignByEmbedding(ctx context.Context, store *PgStore, source BlobSourceCandidate, blobCID string, inferResult *ImageEmbedding) error {
+	quality := float32(qualityScore(inferResult.Width, inferResult.Height))
+	nearestVI, err := store.FindNearestVI(ctx, inferResult.Embedding, 0.02)
+	if err != nil {
+		return err
+	}
+
+	if nearestVI != nil {
+		if err := store.ApplyBlobVisualIdentity(ctx, blobCID, *nearestVI, quality, inferResult.Width, inferResult.Height, inferResult.DominantColors); err != nil {
+			return err
+		}
+		if err := store.MaybePromoteCanonical(ctx, *nearestVI, source.AuthorDID, blobCID, source.URI, quality); err != nil {
+			return err
+		}
+		if inferResult.JunkScore != nil {
+			if err := store.SetVIJunkScoreIfNull(ctx, *nearestVI, *inferResult.JunkScore); err != nil {
+				return err
+			}
+		}
+	} else {
+		newVI, err := store.CreateVI(ctx, source.AuthorDID, blobCID, inferResult.Embedding, inferResult.UMAPEmbedding, inferResult.JunkScore)
+		if err != nil {
+			return err
+		}
+		if err := store.ApplyBlobVisualIdentity(ctx, blobCID, newVI, quality, inferResult.Width, inferResult.Height, inferResult.DominantColors); err != nil {
+			return err
+		}
+		if err := store.SetVIColors(ctx, newVI, inferResult.DominantColors); err != nil {
+			return err
+		}
+		if err := store.SetVICanonicalSave(ctx, newVI, source.URI); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 

@@ -48,6 +48,26 @@ offset pagination.
 
 ## Hybrid text + color search
 
+### Adaptive matching (December 2026)
+
+The app adapts the color radius to the query's chroma `C = hypot(a, b)`.
+It uses `clamp(0.6 × C, 8, 23)` and requires palette chroma of at least
+`max(0, min(0.7 × C, C − 2))` to keep muted hues distinct from gray. Coverage
+stays at 5%. The fixed ΔE 20 measurements below describe the earlier design.
+
+Global search checks for `idx_vic_hybrid_cells` at startup. See the
+[search index rollout](SCALING.md#search-index-rollout) for setup.
+
+`hybridColorCells` enumerates 4-unit Lab cells touching the search sphere.
+PostgreSQL rechecks distance and chroma on the original palette values.
+Up to 4,096 matching palette rows, it sorts the qualifying images by exact
+cosine distance. Through 32,768 rows it checks the full set of image IDs
+during the semantic index scan. Above that limit, library and collection
+searches, and installations without the index use the per-image palette
+check described below. The limits count palette rows before deduplication.
+
+### Original approach
+
 **The design decision that matters:** *color is a hard filter, semantic
 relevance is the sole ranking.* We do **not** blend a cosine distance and a ΔE
 into one score.

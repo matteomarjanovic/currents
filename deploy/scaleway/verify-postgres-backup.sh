@@ -16,7 +16,7 @@ case "$name" in
 	*/*) echo "backup name must not contain a path" >&2; exit 2 ;;
 esac
 
-backup_dir=/mnt/pgdata/currents-backups
+backup_dir=/var/lib/currents-backups
 mountpoint -q /mnt/pgdata
 install -d -m 700 "$backup_dir"
 archive="$backup_dir/$name"

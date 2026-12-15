@@ -334,6 +334,41 @@ type dominantColor struct {
 	Fraction float64 `json:"fraction"`
 }
 
+// hybridColorBounds uses chroma, the distance from the neutral gray axis in Lab. Keep the
+// radius below that distance for muted hues, with a floor for near-grays.
+func hybridColorBounds(lab [3]float32) (radius, minChroma float64) {
+	chroma := math.Hypot(float64(lab[1]), float64(lab[2]))
+	// A close shade can still be nearly gray. Require 70% of the requested
+	// chroma, fading the floor to zero for neutral queries.
+	return min(colorHybridMaxDeltaE, max(8, 0.6*chroma)), max(0, min(0.7*chroma, chroma-2))
+}
+
+// hybridColorCells lists 4-unit Lab cells intersecting the search sphere.
+// The packing matches idx_vic_hybrid_cells. SQL rechecks the exact distance.
+func hybridColorCells(lab [3]float32, radius float64) []int32 {
+	var lo, hi [3]int
+	for i, value := range lab {
+		lo[i] = int(math.Floor((float64(value) - radius) / 4))
+		hi[i] = int(math.Floor((float64(value) + radius) / 4))
+	}
+	gapSquared := func(cell int, value float32) float64 {
+		gap := max(0, math.Abs(float64(cell*4+2)-float64(value))-2)
+		return gap * gap
+	}
+	var cells []int32
+	for a := lo[1]; a <= hi[1]; a++ {
+		for b := lo[2]; b <= hi[2]; b++ {
+			ab := gapSquared(a, lab[1]) + gapSquared(b, lab[2])
+			for l := lo[0]; l <= hi[0]; l++ {
+				if ab+gapSquared(l, lab[0]) <= radius*radius {
+					cells = append(cells, int32((a*128+b)*32+l))
+				}
+			}
+		}
+	}
+	return cells
+}
+
 // hexToLab converts a #rrggbb color to CIELab (D65). It is the single
 // definition of the color space behind visual_identity_color: both stored
 // palettes and query colors go through it, so ΔE comparisons are consistent.

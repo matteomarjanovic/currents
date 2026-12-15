@@ -198,17 +198,6 @@ func (w *RepositoryMaintenance) Run() {
 				slog.Warn("orphan repair pass", "err", err)
 			}
 			nextRepair = time.Now().Add(24 * time.Hour)
-			// A restart can lose an in-memory debounce timer. Invalidated medoids
-			// remain NULL and are picked up here without re-embedding any images.
-			collections, err := w.Store.ListCollectionsMissingEmbedding(w.Context)
-			if err != nil {
-				slog.Warn("listing missing collection embeddings", "err", err)
-			}
-			for _, uri := range collections {
-				if err := recomputeCollectionEmbedding(w.Context, w.Store, uri); err != nil {
-					slog.Warn("repairing collection embedding", "uri", uri, "err", err)
-				}
-			}
 		}
 		select {
 		case <-w.Context.Done():
