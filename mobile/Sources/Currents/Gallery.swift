@@ -78,6 +78,9 @@ struct Gallery: View {
                 if organizing {
                     organizeLayout(visible)
                         .toolbar {
+                            if !selecting && (organizeCollection != nil || endpoint == "getUnsortedSaves") {
+                                ToolbarItem(placement: .primaryAction) { LibrarySearchButton() }
+                            }
                             ToolbarItem(placement: .primaryAction) {
                                 Button(selecting ? "Cancel" : "Select") {
                                     if selecting { selected.removeAll() }

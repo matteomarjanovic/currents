@@ -29,7 +29,18 @@ struct LibrarySearchScope: Identifiable {
     static let library = LibrarySearchScope(uri: nil, name: "Library")
 }
 
+struct LibrarySearchButton: View {
+    @Environment(MobileNavigation.self) private var nav
+
+    var body: some View {
+        Button { nav.path.append("librarySearch") } label: {
+            Label("Search library", systemImage: "magnifyingglass")
+        }
+    }
+}
+
 struct SearchPage: View {
+    var library: LibrarySearchScope? = nil
     var signIn: () -> Void = {}
     @Environment(MobileNavigation.self) private var nav
     @Environment(Session.self) private var session
@@ -39,7 +50,14 @@ struct SearchPage: View {
     @State private var searchPresented = false
     @State private var showingColors = false
     @State private var showingCollections = false
-    @State private var appliedEntry: UUID?
+    @State private var initialized = false
+    @State private var recent: [String] = []
+    @State private var historyError: String?
+    @State private var historyVersion = 0
+    @State private var historyWrite: Task<Void, Never>?
+    @State private var suggestionsFor = ""
+    @State private var users: [Actor] = []
+    @State private var collections: [CollectionItem] = []
     @State private var filters: [LibrarySearchScope] = []
     @State private var status: SupporterStatus?
     @State private var statusProblem: String?
@@ -56,16 +74,24 @@ struct SearchPage: View {
     var body: some View {
         searchField
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle("Search").inlineTitle()
-        .onAppear { applyEntry() }
-        .onChange(of: nav.searchEntry) { _, _ in applyEntry() }
-        .onChange(of: nav.mode) { _, tab in
-            if tab != .search { searchPresented = false }
+        .navigationTitle(library == nil ? "Search" : "Search Library").inlineTitle()
+        .onAppear {
+            if !initialized {
+                initialized = true
+                if let library { filters = [library] }
+            }
         }
-        .task(id: session.viewer?.did ?? "") { await loadStatus() }
-        .task(id: nav.searchEntry) {
-            guard nav.mode == .search, let scope = nav.searchLibrary, scope.sectionURIs == nil,
-                  let uri = scope.uri else { return }
+        .task(id: session.viewer?.did ?? "") {
+            if library != nil { await loadStatus() }
+        }
+        .task(id: nav.mode) {
+            if nav.mode == .search && library == nil {
+                await historyWrite?.value
+                if !Task.isCancelled { await loadHistory() }
+            }
+        }
+        .task(id: library?.id ?? "") {
+            guard let scope = library, scope.sectionURIs == nil, let uri = scope.uri else { return }
             let owner = String(uri.split(separator: "/").dropFirst().first ?? "")
             let sections = (try? await session.api.collections(owner, parent: uri)) ?? []
             guard !Task.isCancelled, let index = filters.firstIndex(where: { $0.id == scope.id }),
@@ -73,14 +99,24 @@ struct SearchPage: View {
             filters[index].sectionURIs = sections.map { $0.uri }
         }
         .task(id: draft) {
+            let query = draft
+            guard query != result else { return }
+            if query.text.isEmpty && query.color.isEmpty {
+                result = nil
+                return
+            }
             do {
-                try await Task.sleep(nanoseconds: 350_000_000)
-                result = draft
+                try await Task.sleep(nanoseconds: 300_000_000)
+                if library != nil || !query.color.isEmpty || result?.text == query.text {
+                    result = query
+                } else {
+                    await suggest(query.text)
+                }
             } catch {}
         }
         .sheet(isPresented: $showingCollections) {
             LibrarySearchFilters(selection: filters, apply: {
-                filters = $0
+                filters = $0.isEmpty ? [.library] : $0
                 result = draft
                 showingCollections = false
             })
@@ -96,42 +132,166 @@ struct SearchPage: View {
         }
     }
 
-    private func applyEntry() {
-        guard nav.mode == .search, appliedEntry != nav.searchEntry else { return }
-        appliedEntry = nav.searchEntry
-        filters = nav.searchLibrary.map { [$0] } ?? []
-        if !filters.isEmpty { scope = "images" }
-        result = draft
+    private struct History: Decodable { let queries: [String] }
+
+    private func loadHistory() async {
+        let version = historyVersion
+        do {
+            let data = try await session.api.request("/api/recent-searches", reload: true)
+            guard !Task.isCancelled, version == historyVersion else { return }
+            recent = try JSONDecoder().decode(History.self, from: data).queries
+            historyError = nil
+        } catch {
+            if !Task.isCancelled && version == historyVersion { historyError = session.message(for: error) }
+        }
+    }
+
+    private func updateHistory(_ query: String?, removing: Bool = false) {
+        historyVersion += 1
+        let version = historyVersion
+        let api = session.api
+        let previous = historyWrite
+        historyWrite = Task {
+            await previous?.value
+            do {
+                if let query {
+                    let body = try JSONEncoder().encode(["q": query])
+                    let path = removing ? "/api/recent-searches/remove" : "/api/recent-searches"
+                    _ = try await api.request(path, method: "POST", body: body, type: "application/json")
+                } else {
+                    _ = try await api.request("/api/recent-searches", method: "DELETE")
+                }
+                if version == historyVersion { await loadHistory() }
+            } catch {
+                if version == historyVersion { historyError = session.message(for: error) }
+            }
+        }
+    }
+
+    private func submit(_ value: String) {
+        text = value
+        let query = draft
+        result = query
+        searchPresented = true
+        if library == nil && !query.text.isEmpty { updateHistory(query.text) }
+    }
+
+    private func suggest(_ query: String) async {
+        let args = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "3")]
+        let api = session.api
+        async let people = api.request("/xrpc/is.currents.actor.searchActors", query: args)
+        async let folders = api.request("/xrpc/is.currents.feed.searchCollections", query: args)
+        let actors = try? JSONDecoder().decode(ActorsPage.self, from: await people)
+        let matches = try? JSONDecoder().decode(CollectionsPage.self, from: await folders)
+        guard !Task.isCancelled, draft.text == query else { return }
+        users = Array((actors?.actors ?? []).prefix(3))
+        collections = Array((matches?.collections ?? []).prefix(3))
+        suggestionsFor = query
+    }
+
+    private var suggestions: some View {
+        let query = draft.text
+        let history = query.isEmpty ? recent : Array(recent.filter { $0.lowercased().contains(query.lowercased()) }.prefix(5))
+        return List {
+            if !history.isEmpty {
+                Section {
+                    ForEach(history, id: \.self) { value in
+                        Button { submit(value) } label: { Label(value, systemImage: "clock") }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    updateHistory(value, removing: true)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                    }
+                } header: {
+                    HStack {
+                        suggestionHeading("Recent searches")
+                        Spacer()
+                        if query.isEmpty {
+                            Button("Clear") { updateHistory(nil) }.font(.subheadline)
+                        }
+                    }
+                }
+                .compactSuggestionSection()
+            }
+            if let historyError {
+                Text(historyError).font(.footnote).foregroundStyle(.secondary)
+            }
+            if !query.isEmpty && suggestionsFor == query {
+                if !users.isEmpty {
+                    Section {
+                        ForEach(users, id: \.did) { actor in
+                            Button { nav.openProfile(actor) } label: { ActorDirectoryRow(actor: actor) }
+                        }
+                    } header: {
+                        suggestionHeading("Users")
+                    }
+                    .compactSuggestionSection()
+                }
+                if !collections.isEmpty {
+                    Section {
+                        ForEach(collections) { item in
+                            Button { nav.openCollection(item) } label: { SearchCollectionRow(item: item) }
+                        }
+                    } header: {
+                        suggestionHeading("Collections")
+                    }
+                    .compactSuggestionSection()
+                }
+            }
+        }
+        .listStyle(.plain)
+        #if !SKIP
+        .listSectionSpacing(4)
+        .environment(\.defaultMinListHeaderHeight, 28)
+        #endif
+    }
+
+    private func suggestionHeading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var nativeSearchText: Binding<String> {
         Binding(get: { text }, set: { value in
-            if !value.isEmpty || (searchPresented && !showingColors) { text = value }
+            if !value.isEmpty || (searchPresented && !showingColors) {
+                if text != value && library == nil && color.isEmpty { result = nil }
+                text = value
+            }
         })
     }
 
     private var content: some View {
         VStack(spacing: 0) {
+            #if SKIP
             searchActions
-            results
+            #else
+            if library != nil { searchActions }
+            #endif
+            if library == nil && draft.color.isEmpty && (draft.text.isEmpty || result?.text != draft.text) {
+                suggestions
+            } else {
+                results
+            }
         }
     }
 
-    private var scopePicker: some View {
-        Picker("Search scope", selection: $scope) {
-            Text("Images").tag("images")
-            Text("Collections").tag("collections")
-            Text("Users").tag("users")
-        }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("searchScopes")
+    @ViewBuilder private var searchCategories: some View {
+        Text("Images").tag("images")
+        Text("Collections").tag("collections")
+        Text("Users").tag("users")
     }
 
     @ViewBuilder private var searchField: some View {
         #if SKIP
         content.searchable(text: nativeSearchText, isPresented: $searchPresented, prompt: Text("Search"))
+            .onSubmit(of: .search) { submit(text) }
         #else
-        content
+        let field = content
             .searchable(text: nativeSearchText, tokens: searchTokens, isPresented: $searchPresented,
                         placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search")) { token in
                 if token.id == "color" {
@@ -151,7 +311,18 @@ struct SearchPage: View {
                     Text(token.title).lineLimit(1).accessibilityLabel(filterTitle)
                 }
             }
-            .onSubmit(of: .search) { result = draft }
+            .onSubmit(of: .search) { submit(text) }
+        if library == nil {
+            field.searchScopes($scope, activation: .onSearchPresentation) { searchCategories }
+                .toolbar {
+                    if scope == "images" {
+                        ToolbarItem(placement: .topBarTrailing) { colorButton }
+                    }
+                }
+                .searchPresentationToolbarBehavior(.avoidHidingContent)
+        } else {
+            field
+        }
         #endif
     }
 
@@ -170,13 +341,18 @@ struct SearchPage: View {
 
     private var searchActions: some View {
         HStack(spacing: 8) {
-            if filters.isEmpty { scopePicker }
-            else { Spacer(minLength: 0) }
+            #if SKIP
+            if library == nil {
+                Picker("Search scope", selection: $scope) { searchCategories }.pickerStyle(.segmented)
+            } else { Spacer(minLength: 0) }
+            #else
+            Spacer(minLength: 0)
+            #endif
             if scope == "images" {
-                filterButton.modifier(SearchActionSurface())
+                if library != nil { filterButton.modifier(SearchActionSurface()) }
                 #if SKIP
                 if !filters.isEmpty {
-                    Button { filters = []; result = draft } label: {
+                    Button { filters = [.library]; result = draft } label: {
                         Label(filterTitle, systemImage: "xmark")
                     }.accessibilityLabel("Remove library filter")
                 }
@@ -215,9 +391,11 @@ struct SearchPage: View {
             return tokens
         }, set: { tokens in
             guard scope == "images", searchPresented, !showingCollections, !showingColors else { return }
-            if !tokens.contains(where: { $0.id == "library" }) { filters = [] }
-            if !tokens.contains(where: { $0.id == "color" }) { color = "" }
-            result = draft
+            if library != nil && !tokens.contains(where: { $0.id == "library" }) { filters = [.library] }
+            if !color.isEmpty && !tokens.contains(where: { $0.id == "color" }) {
+                color = ""
+                result = nil
+            }
         })
     }
     #endif
@@ -284,7 +462,7 @@ struct SearchPage: View {
             let endpoint = query.color.isEmpty
                 ? (query.library ? "searchLibrarySaves" : "searchSaves")
                 : "searchSavesByColor"
-            Gallery(endpoint: endpoint, query: parameters(query), empty: "No images found.")
+            Gallery(endpoint: endpoint, query: parameters(query), empty: "No images found.", organizing: query.library)
         } else {
             DirectoryResults(query: query.text, type: query.scope)
         }
@@ -595,4 +773,19 @@ private struct SearchColorSheet: View {
         Int((max(0, min(1, component)) * 255).rounded())
     }
     #endif
+}
+
+
+private extension View {
+    @ViewBuilder func compactSuggestionSection() -> some View {
+        #if SKIP
+        self
+        #else
+        if #available(iOS 26, macOS 26, *) {
+            self.listSectionMargins(.vertical, 2)
+        } else {
+            self
+        }
+        #endif
+    }
 }

@@ -7,6 +7,7 @@ final class LibraryTestFixture: URLProtocol {
     static let slowStart = ProcessInfo.processInfo.arguments.contains("--test-slow-start")
     static let actor = Actor(did: "did:example:library", handle: "library.example", avatar: "https://preview.example.invalid/0", displayName: "Library")
 
+    private static var recentSearches = ["ocean waves", "woodland"]
     private static let root = "at://did:example:library/is.currents.feed.collection/"
     private static let importLock = NSLock()
     private static var importID = ""
@@ -71,6 +72,19 @@ final class LibraryTestFixture: URLProtocol {
                 "description": "Finding green spaces and quiet corners in the city.",
                 "followersCount": 2, "followsCount": 4]
             switch url.lastPathComponent {
+            case _ where url.path == "/api/recent-searches" || url.path == "/api/recent-searches/remove":
+                if request.httpMethod != "GET" { statusOverride = 204 }
+                if request.httpMethod == "DELETE" {
+                    Self.recentSearches = []
+                } else if request.httpMethod == "POST", let data = requestBody(),
+                          let query = try? JSONDecoder().decode([String: String].self, from: data)["q"] {
+                    Self.recentSearches.removeAll { $0 == query }
+                    if url.lastPathComponent == "recent-searches" { Self.recentSearches.insert(query, at: 0) }
+                }
+                payload = ["queries": Self.recentSearches]
+            case "is.currents.feed.searchCollections":
+                payload = ["collections": [["uri": Self.root + "ocean", "name": "Ocean photography",
+                    "previews": [["url": "https://preview.example.invalid/3"]]]]]
             case "is.currents.actor.searchActors": payload = ["actors": [friend]]
             case "is.currents.graph.getFollowers": payload = ["followers": [friend]]
             case "is.currents.graph.getFollows": payload = ["follows": [friend]]

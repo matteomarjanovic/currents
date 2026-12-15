@@ -125,28 +125,21 @@ struct UnsortedRoute {
         colorSearches[key] = query
         path.append(key)
     }
-    private(set) var searchLibrary: LibrarySearchScope?
-    private(set) var searchEntry = UUID()
-    var mode: MobileTab = .explore {
-        didSet {
-            guard mode == .search, oldValue != .search else { return }
-            searchLibrary = nil
-            if oldValue == .organize {
-                let key = paths[.organize]?.last ?? ""
-                if let item = collections[key] {
-                    let collection = collectionDetails(for: item)
-                    searchLibrary = LibrarySearchScope(uri: collection.uri, name: collection.name,
-                        sectionURIs: (collection.parentUri ?? "").isEmpty ? nil : [])
-                } else if unsortedActors[key] != nil {
-                    searchLibrary = LibrarySearchScope(uri: "", name: "Unsorted")
-                } else {
-                    searchLibrary = .library
-                }
-            }
-            setPath([], for: .search)
-            searchEntry = UUID()
+    var mode: MobileTab = .explore
+
+    var librarySearchScope: LibrarySearchScope {
+        let stack = paths[.organize] ?? []
+        guard let index = stack.lastIndex(of: "librarySearch"), index > 0 else { return .library }
+        let key = stack[index - 1]
+        if let item = collections[key] {
+            let collection = collectionDetails(for: item)
+            return LibrarySearchScope(uri: collection.uri, name: collection.name,
+                sectionURIs: (collection.parentUri ?? "").isEmpty ? nil : [])
         }
+        if unsortedActors[key] != nil { return LibrarySearchScope(uri: "", name: "Unsorted") }
+        return .library
     }
+
     var level = FeedLevel.general
     var organizeGridStyle = OrganizeGridStyle.square
     var activityFollowEdits: [String: String] = [:]
@@ -295,6 +288,7 @@ struct MobileStack<Content: View>: View {
             content()
                 .navigationDestination(for: String.self) { key in
                 if key == "settings", tab == .profile { SettingsView() }
+                else if key == "librarySearch", tab == .organize { SearchPage(library: nav.librarySearchScope) }
                 else if let run = nav.runs[key] { SaveDetail(key: key, run: run, organizing: tab == .organize && !run.exploreStyle) }
                 else if let collection = nav.collections[key] { CollectionScreen(item: collection, organizing: tab == .organize) }
                 else if let actor = nav.actors[key] { ActorLibrary(actor: actor) }

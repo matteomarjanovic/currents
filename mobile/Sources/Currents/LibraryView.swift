@@ -30,6 +30,9 @@ struct LibraryView: View {
             .navigationTitle("")
             .inlineTitle()
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    LibrarySearchButton()
+                }
                 ToolbarItem(placement: .principal) {
                     Picker("Organize content", selection: $tab) {
                         Text("Collections").tag("Collections")

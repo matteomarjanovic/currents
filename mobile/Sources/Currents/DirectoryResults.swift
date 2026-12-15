@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct ActorsPage: Decodable {
+    let actors: [Actor]
+    let cursor: String?
+}
+
+struct SearchCollectionRow: View {
+    let item: CollectionItem
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CollectionThumbnail(item: item, prefs: session.prefs, size: 40)
+            VStack(alignment: .leading) {
+                Text(item.name)
+                if let author = item.author {
+                    Text("@" + author.handle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(minHeight: 44)
+    }
+}
+
 struct DirectoryResults: View {
     let query: String
     let type: String
@@ -14,7 +37,7 @@ struct DirectoryResults: View {
     var body: some View {
         List {
             ForEach(collections) { item in
-                Button(item.name) { nav.openCollection(item) }
+                Button { nav.openCollection(item) } label: { SearchCollectionRow(item: item) }
             }
             ForEach(actors, id: \.did) { actor in
                 Button { nav.openProfile(actor) } label: {
@@ -33,7 +56,6 @@ struct DirectoryResults: View {
         .task { if actors.isEmpty && collections.isEmpty { await load() } }
     }
 
-    private struct ActorsPage: Decodable { let actors: [Actor]; let cursor: String? }
     private func load() async {
         guard !busy else { return }
         busy = true
@@ -478,7 +500,7 @@ struct CollectionCover: View {
     }
 }
 
-private struct ActorDirectoryRow: View {
+struct ActorDirectoryRow: View {
     let actor: Actor
 
     var body: some View {
