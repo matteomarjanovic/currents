@@ -1222,6 +1222,7 @@ func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string)
 		`DELETE FROM favourite_collection WHERE viewer_did = $1`,
 		`DELETE FROM follow WHERE follower_did = $1`,
 		`DELETE FROM seen_feature WHERE viewer_did = $1`,
+		`DELETE FROM recent_search WHERE viewer_did = $1`,
 		`DELETE FROM moderation_pref WHERE viewer_did = $1`,
 		`DELETE FROM user_pref WHERE viewer_did = $1`,
 		`DELETE FROM feed_pref WHERE viewer_did = $1`,

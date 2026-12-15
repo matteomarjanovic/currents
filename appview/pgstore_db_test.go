@@ -100,7 +100,7 @@ func truncateAll(t *testing.T, s *PgStore) {
 	_, err := s.pool.Exec(context.Background(), `
 		TRUNCATE save, collection, "user", follow, favourite_collection, pinned_collection,
 			global_feed_snapshot,
-			visual_identity, visual_identity_color, cluster, color_trial, seen_feature, feed_pref, hidden_feed_image,
+			visual_identity, visual_identity_color, cluster, color_trial, seen_feature, recent_search, feed_pref, hidden_feed_image,
 			label, external_label, external_label_cursor, blob_moderation_state, review_item, report, moderation_event,
 			import_session, import_upload_budget, admin, operations_job_run, operations_host_snapshot, blob_enrichment_failure,
 			collection_delete_job, orphan_record, jetstream_backfill, jetstream_repo, jetstream_cursor, tap_deleted_repo
@@ -1637,5 +1637,53 @@ func TestImportJobExpectedCount(t *testing.T) {
 	}
 	if got := byID[sectionJob]; got.Expected != 0 {
 		t.Errorf("section job: expected=%d, want 0 (not comparable)", got.Expected)
+	}
+}
+
+func TestRecentSearches(t *testing.T) {
+	srv := &Server{Store: newTestStore(t), CookieStore: sessions.NewCookieStore([]byte("recent-test"))}
+	call := func(user, method, body string, status int) []string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/recent-searches", strings.NewReader(body))
+		if user != "" {
+			token, err := srv.encodeSessionToken("did:plc:"+user, "session", user+".test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		srv.APIRecentSearches(res, req)
+		if res.Code != status {
+			t.Fatalf("%s: %d %s", method, res.Code, res.Body.String())
+		}
+		var data struct{ Queries []string }
+		if status == 200 {
+			if err := json.Unmarshal(res.Body.Bytes(), &data); err != nil || data.Queries == nil {
+				t.Fatalf("invalid response %s", res.Body)
+			}
+		}
+		return data.Queries
+	}
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		call("", method, "", 401)
+	}
+	call("alice", "POST", `{"q":" "}`, 400)
+	for _, q := range []string{"clothes", "trees", " clothes "} {
+		call("alice", "POST", fmt.Sprintf(`{"q":%q}`, q), 204)
+	}
+	if got := call("alice", "GET", "", 200); strings.Join(got, ",") != "clothes,trees" {
+		t.Fatal(got)
+	}
+	for i := 0; i < 21; i++ {
+		call("bob", "POST", fmt.Sprintf(`{"q":"%d"}`, i), 204)
+	}
+	call("alice", "DELETE", "", 204)
+	call("alice", "DELETE", "", 204)
+	if got := call("alice", "GET", "", 200); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := call("bob", "GET", "", 200); len(got) != 20 || got[0] != "20" || got[19] != "1" {
+		t.Fatal(got)
 	}
 }
