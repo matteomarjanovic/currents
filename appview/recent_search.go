@@ -41,6 +41,10 @@ func (s *Server) APIRecentSearches(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid query", 400)
 			return
 		}
+		if r.URL.Path == "/api/recent-searches/remove" {
+			_, err = s.Store.pool.Exec(ctx, `UPDATE recent_search SET queries = array_remove(queries, $2::text) WHERE viewer_did = $1`, viewer, q)
+			break
+		}
 		_, err = s.Store.pool.Exec(ctx, `
    INSERT INTO recent_search (viewer_did, queries) VALUES ($1, ARRAY[$2::text])
    ON CONFLICT (viewer_did) DO UPDATE SET queries =
