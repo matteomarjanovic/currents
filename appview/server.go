@@ -13,6 +13,7 @@ import (
 )
 
 type Server struct {
+	images        imageCache
 	CookieStore   *sessions.CookieStore
 	Dir           identity.Directory
 	OAuth         *oauth.ClientApp
