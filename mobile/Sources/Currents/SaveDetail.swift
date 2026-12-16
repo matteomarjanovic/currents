@@ -9,6 +9,7 @@ struct SaveDetail: View {
     @State private var current: String
     @State private var revealed = false
     @State private var focus = false
+    @State private var safetyAction = ""
     @State private var panel = ""
     @State private var showsCollections = false
     @State private var collectionToOpen: CollectionItem?
@@ -49,6 +50,9 @@ struct SaveDetail: View {
             }
         }
         .navigationTitle("").inlineTitle()
+        .sheet(isPresented: Binding(get: { !safetyAction.isEmpty }, set: { if !$0 { safetyAction = "" } })) {
+            AccountSafetySheet(actor: save.author, action: safetyAction)
+        }
         .toolbar {
             if organizing {
                 ToolbarItem(placement: .principal) {
@@ -169,6 +173,9 @@ struct SaveDetail: View {
                     let title = action == .report ? action.rawValue + "…" : action.rawValue
                     Button { runAction(action) } label: { Label(title, systemImage: action.symbol) }
                 }
+            }
+            if session.viewer?.did != save.author.did {
+                AccountSafetyActions(actor: save.author, action: $safetyAction)
             }
         } label: {
             Group {

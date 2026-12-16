@@ -87,6 +87,7 @@ struct ActorLibrary: View {
     @State private var requestVersion = 0
     @State private var problem: String?
 
+    @State private var safetyAction = ""
     @State private var showsCompactTitle = false
     #if os(iOS) && !SKIP
     @State private var profileTabsPinned = false
@@ -99,9 +100,27 @@ struct ActorLibrary: View {
     private var following: String { nav.activityFollowEdits[actor.did] ?? displayedActor.viewer?.following ?? "" }
 
     var body: some View {
-        titledContent
-            .task(id: actor.did) { await load() }
-            .task(id: actor.did) { await loadProfile() }
+        Group {
+            if profile?.viewer?.blocking != nil || profile?.viewer?.blockedBy == true {
+                Text("This profile is unavailable.").foregroundStyle(.secondary)
+            } else {
+                titledContent
+                    .toolbar {
+                        if session.viewer?.did != actor.did {
+                            ToolbarItem(placement: .primaryAction) {
+                                Menu { AccountSafetyActions(actor: actor, action: $safetyAction) } label: {
+                                    Label("Profile options", systemImage: "ellipsis")
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+        .task(id: actor.did) { await load() }
+        .task(id: actor.did) { await loadProfile() }
+        .sheet(isPresented: Binding(get: { !safetyAction.isEmpty }, set: { if !$0 { safetyAction = "" } })) {
+            AccountSafetySheet(actor: actor, action: safetyAction)
+        }
     }
 
     @ViewBuilder private var titledContent: some View {

@@ -481,6 +481,82 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(submit.isEnabled)
     }
 
+    @MainActor private func openSafetyProfile(_ app: XCUIApplication) {
+        continueAfterFailure = false
+        app.launchArguments.append("--test-library")
+        app.launch()
+        let profile = tab("Profile", in: app)
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let followers = app.buttons["1 Follower"]
+        XCTAssertTrue(followers.waitForExistence(timeout: 8))
+        followers.tap()
+        let person = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Casey")).firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 8))
+        person.tap()
+    }
+
+    @MainActor func testBlockPermissionAlert() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--test-block-permission")
+        openSafetyProfile(app)
+        app.buttons["Profile options"].tap()
+        app.buttons["Block @friend.example"].tap()
+        let block = app.buttons["Block user"]
+        XCTAssertTrue(block.waitForExistence(timeout: 8))
+        block.tap()
+        let alert = app.alerts["Sign in again?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.buttons["Sign in again"].exists)
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "@library.example")).firstMatch.exists)
+        snapshot("Block permission alert")
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(block.isHittable)
+        XCTAssertFalse(app.buttons["Sign in again"].exists)
+
+    }
+
+    @MainActor func testBlockAndUnblockAccount() {
+        let app = XCUIApplication()
+        openSafetyProfile(app)
+        app.buttons["Profile options"].tap()
+        app.buttons["Report user"].tap()
+        let next = app.buttons["Next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertFalse(next.isEnabled)
+        app.buttons["Spam or scams"].tap()
+        app.buttons["Impersonation"].tap()
+        snapshot("Account report reasons")
+        next.tap()
+        let submit = app.buttons["Submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 8))
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(app.staticTexts["• Spam or scams\n• Impersonation"].exists)
+        snapshot("Review account report")
+        let detail = app.textViews["Add more detail"]
+        detail.tap()
+        detail.typeText("Test account report")
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["Report sent"].waitForExistence(timeout: 8))
+        app.buttons["Profile options"].tap()
+        app.buttons["Block @friend.example"].tap()
+        let block = app.buttons["Block user"]
+        XCTAssertTrue(block.waitForExistence(timeout: 8))
+        snapshot("Confirm account block")
+        block.tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 8))
+        app.buttons["Settings"].tap()
+        app.buttons["Moderation"].tap()
+        XCTAssertTrue(app.buttons["Blocked accounts"].waitForExistence(timeout: 5))
+        snapshot("Moderation settings")
+        app.buttons["Blocked accounts"].tap()
+        XCTAssertTrue(app.buttons["Unblock"].waitForExistence(timeout: 8))
+        snapshot("Blocked accounts")
+        app.buttons["Unblock"].tap()
+        app.alerts.buttons["Unblock"].tap()
+        XCTAssertTrue(app.staticTexts["User unblocked"].waitForExistence(timeout: 8))
+    }
+
     @MainActor func testProfileRelationshipsAndCollectionFavourite() {
         continueAfterFailure = false
         let app = XCUIApplication()

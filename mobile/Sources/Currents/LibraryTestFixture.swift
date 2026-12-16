@@ -8,6 +8,7 @@ final class LibraryTestFixture: URLProtocol {
     static let actor = Actor(did: "did:example:library", handle: "library.example", avatar: "https://preview.example.invalid/0", displayName: "Library")
 
     private static var recentSearches = ["ocean waves", "woodland"]
+    private static var blocked = false
     private static let root = "at://did:example:library/is.currents.feed.collection/"
     private static let importLock = NSLock()
     private static var importID = ""
@@ -85,6 +86,28 @@ final class LibraryTestFixture: URLProtocol {
             case "is.currents.feed.searchCollections":
                 payload = ["collections": [["uri": Self.root + "ocean", "name": "Ocean photography",
                     "previews": [["url": "https://preview.example.invalid/3"]]]]]
+            case "com.atproto.moderation.createReport":
+                let report = requestBody().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                let subject = report?["subject"] as? [String: String]
+                if subject?["$type"] != "com.atproto.admin.defs#repoRef" || subject?["did"] != "did:example:friend" ||
+                    report?["reason"] as? String != "• Spam or scams\n• Impersonation\n\nTest account report" {
+                    statusOverride = 400
+                }
+                payload = ["id": 1]
+            case "block" where ProcessInfo.processInfo.arguments.contains("--test-block-permission"):
+                statusOverride = 403
+                payload = ["error": "ScopeMissing"]
+            case "block" where url.path == "/api/block":
+                Self.blocked = true
+                payload = ["uri": "at://did:example:library/is.currents.graph.block/test"]
+            case "test" where url.path == "/api/block/test":
+                Self.blocked = false
+                statusOverride = 204
+                payload = [:]
+            case "is.currents.graph.getBlocks":
+                var blockedActor = friend
+                blockedActor["uri"] = "at://did:example:library/is.currents.graph.block/test"
+                payload = ["blocks": Self.blocked ? [blockedActor] : []]
             case "is.currents.actor.searchActors": payload = ["actors": [friend]]
             case "is.currents.graph.getFollowers": payload = ["followers": [friend]]
             case "is.currents.graph.getFollows": payload = ["follows": [friend]]

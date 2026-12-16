@@ -12,7 +12,11 @@ struct Actor: Decodable {
     var followsCount: Int? = nil
     var viewer: Relationship? = nil
 
-    struct Relationship: Decodable { let following: String? }
+    struct Relationship: Decodable {
+        let following: String?
+        var blocking: String? = nil
+        var blockedBy: Bool? = nil
+    }
 
     var pronouns: String? = nil
     var website: String? = nil

@@ -1,6 +1,24 @@
 import SwiftUI
 import SkipAuthenticationServices
 
+extension Session {
+    func authenticate(_ input: String, using browser: WebAuthenticationSession, expectedDID: String? = nil) async throws {
+        #if SKIP
+        let scheme = "is.currents.app"
+        #else
+        let scheme = "currents"
+        #endif
+        let start = CurrentsAPI.address("/oauth/login", [
+            URLQueryItem(name: "username", value: input),
+            URLQueryItem(name: "return_to", value: scheme + "://oauth-callback")
+        ])
+        let callback = try await browser.authenticate(using: start, callback: .customScheme(scheme),
+                                                           preferredBrowserSession: .shared, additionalHeaderFields: [:])
+        let token = try CurrentsAPI.callbackToken(callback, scheme: scheme)
+        try await open(token, persist: true, expectedDID: expectedDID)
+    }
+}
+
 struct SignInView: View {
     var onSignedIn: (() -> Void)? = nil
     @Environment(Session.self) private var session
@@ -166,20 +184,8 @@ struct SignInView: View {
         activeLogin = input
         error = nil
         defer { activeLogin = nil }
-        #if SKIP
-        let scheme = "is.currents.app"
-        #else
-        let scheme = "currents"
-        #endif
-        let start = CurrentsAPI.address("/oauth/login", [
-            URLQueryItem(name: "username", value: input),
-            URLQueryItem(name: "return_to", value: scheme + "://oauth-callback")
-        ])
         do {
-            let callback = try await browser.authenticate(using: start, callback: .customScheme(scheme),
-                                                           preferredBrowserSession: .shared, additionalHeaderFields: [:])
-            let token = try CurrentsAPI.callbackToken(callback, scheme: scheme)
-            try await session.open(token, persist: true)
+            try await session.authenticate(input, using: browser)
             onSignedIn?()
         } catch {
             if let failure = error as? ASWebAuthenticationSessionError, failure.code == .canceledLogin { return }
@@ -195,11 +201,18 @@ struct PreferencesView: View {
     @State private var draft = Moderation.guest
     var body: some View {
         Form {
-            axis("Porn", value: $draft.porn)
-            axis("Sexual content", value: $draft.sexual)
-            axis("Nudity", value: $draft.nudity)
-            axis("Graphic violence", value: $draft.graphicMedia)
-            axis("AI-generated", value: $draft.aiGenerated, allowBlur: false)
+            Section {
+                NavigationLink { BlockedAccountsView() } label: {
+                    Label("Blocked accounts", systemImage: "hand.raised")
+                }
+            }
+            Section("Content visibility") {
+                axis("Porn", value: $draft.porn)
+                axis("Sexual content", value: $draft.sexual)
+                axis("Nudity", value: $draft.nudity)
+                axis("Graphic violence", value: $draft.graphicMedia)
+                axis("AI-generated", value: $draft.aiGenerated, allowBlur: false)
+            }
             if let error { Text(error) }
         }.disabled(pending).onAppear { draft = session.prefs }
             .navigationTitle("Moderation").inlineTitle()

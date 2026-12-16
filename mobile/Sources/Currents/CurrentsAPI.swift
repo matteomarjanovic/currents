@@ -7,8 +7,14 @@ import UIKit
 struct CurrentsAPI {
     let token: String?
 
+    #if os(iOS) && DEBUG && targetEnvironment(simulator)
+    static let staging = ProcessInfo.processInfo.arguments.contains("--staging")
+    #else
+    static let staging = false
+    #endif
+
     static func address(_ path: String, _ query: [URLQueryItem] = []) -> URL {
-        var parts = URLComponents(string: "https://currents.is")!
+        var parts = URLComponents(string: staging ? "https://dev.currents.is" : "https://currents.is")!
         parts.path = path
         if !query.isEmpty {
             parts.queryItems = query
@@ -184,7 +190,7 @@ struct CurrentsAPI {
         _ = try await request("/api/follow/" + key, method: "DELETE")
     }
 
-    private func socialRecordKey(_ uri: String, viewerDID: String, collection: String) -> String? {
+    func socialRecordKey(_ uri: String, viewerDID: String, collection: String) -> String? {
         let prefix = "at://\(viewerDID)/is.currents.graph.\(collection)/"
         let key = String(uri.dropFirst(prefix.count))
         let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~:-"

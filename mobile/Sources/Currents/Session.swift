@@ -3,7 +3,7 @@ import Observation
 import SkipKeychain
 
 @MainActor @Observable final class Session {
-    static let key = "is.currents.app.native-session"
+    static let key = CurrentsAPI.staging ? "is.currents.app.staging-session" : "is.currents.app.native-session"
     private var token: String?
     var viewer: Actor?
     var prefs = Moderation.guest
@@ -30,7 +30,7 @@ import SkipKeychain
             #if SKIP
             try migrateAndroidSession(Self.key)
             #elseif os(iOS)
-            try migrateShareCredential()
+            if !CurrentsAPI.staging { try migrateShareCredential() }
             #endif
             guard let stored = try Keychain.shared.string(forKey: Self.key) else {
                 ready = true
@@ -44,10 +44,13 @@ import SkipKeychain
         }
     }
 
-    func open(_ value: String, persist: Bool) async throws {
+    func open(_ value: String, persist: Bool, expectedDID: String? = nil) async throws {
         let client = CurrentsAPI(token: value)
         let account = try await client.me()
         let moderation = try await client.moderation()
+        if let expectedDID, account.did != expectedDID || viewer?.did != expectedDID {
+            throw AppProblem(message: "Please sign in with the same account to update its permissions.")
+        }
         if persist { try Keychain.shared.set(value, forKey: Self.key, access: .unlockedThisDeviceOnly) }
         token = value
         prefs = moderation
@@ -98,7 +101,7 @@ import SkipKeychain
         #if SKIP
         try clearLegacyAndroidSession()
         #elseif os(iOS)
-        try clearLegacyCredential()
+        if !CurrentsAPI.staging { try clearLegacyCredential() }
         #endif
         try Keychain.shared.removeValue(forKey: Self.key)
     }

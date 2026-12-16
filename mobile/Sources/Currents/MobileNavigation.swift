@@ -125,6 +125,17 @@ struct UnsortedRoute {
         colorSearches[key] = query
         path.append(key)
     }
+    var blockRevision = 0
+
+    func blocksChanged() {
+        for tab in [MobileTab.profile, MobileTab.organize, MobileTab.search, MobileTab.explore] {
+            setPath([], for: tab)
+        }
+        editedFavourites = [:]
+        activityFollowEdits = [:]
+        blockRevision += 1
+    }
+
     var mode: MobileTab = .explore
 
     var librarySearchScope: LibrarySearchScope {
@@ -322,6 +333,7 @@ struct ContentView: View {
 
     var body: some View {
         tabs
+        .id(nav.blockRevision)
         .environment(nav)
         .font(CurrentsStyle.font(16))
         .foregroundStyle(CurrentsStyle.ink)
