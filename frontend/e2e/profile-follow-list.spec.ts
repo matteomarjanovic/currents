@@ -98,3 +98,34 @@ test('following from the list handles missing OAuth permission', async ({ page }
 	await page.getByRole('button', { name: 'Follow Alice', exact: true }).click();
 	await expect(page.getByRole('dialog', { name: 'New permission required' })).toBeVisible();
 });
+
+test('reporting and blocking an account require separate explicit actions', async ({ page }) => {
+	await mockApi(page);
+	const writes: string[] = [];
+	await page.route(`${APPVIEW}/xrpc/com.atproto.moderation.createReport`, (route) => {
+		const report = route.request().postDataJSON();
+		expect(report.subject).toEqual({ $type: 'com.atproto.admin.defs#repoRef', did: profile.did });
+		expect(report.reason).toBe('Test account report');
+		writes.push('report');
+		return route.fulfill({ json: { id: 1 } });
+	});
+	await page.route(`${APPVIEW}/api/block`, (route) => {
+		expect(route.request().postDataJSON()).toEqual({ subject: profile.did });
+		writes.push('block');
+		return route.fulfill({ json: { uri: `at://${me.did}/is.currents.graph.block/test` } });
+	});
+	await page.goto(`/profile/${profile.handle}`);
+	await page.getByRole('button', { name: 'Report user' }).click();
+	await page.getByLabel('Report details').fill('Test account report');
+	await page.getByRole('button', { name: 'Send report' }).click();
+	await expect(page.getByText('Report sent')).toBeVisible();
+	await page.getByRole('button', { name: 'Block user' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Block @subject.test?' });
+	await expect(dialog.getByText(/public on the AT Protocol/)).toBeVisible();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(writes).toEqual(['report']);
+	await page.getByRole('button', { name: 'Block user' }).click();
+	await dialog.getByRole('button', { name: 'Block user' }).click();
+	await expect(page).toHaveURL('/');
+	expect(writes).toEqual(['report', 'block']);
+});

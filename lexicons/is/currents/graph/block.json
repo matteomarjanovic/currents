@@ -1,0 +1,26 @@
+{
+  "lexicon": 1,
+  "id": "is.currents.graph.block",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Declares a public account block on Currents.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["subject", "createdAt"],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "format": "did",
+            "description": "DID of the account being blocked."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import AccountSafety from './account-safety.svelte';
+	let safetyAction = $state('');
+	import { auth } from '$lib/stores/auth.svelte';
 	import type { ActorProfileView } from '$lib/types';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { Button } from '$lib/components/ui/button';
@@ -181,6 +184,11 @@
 			>
 				{following ? 'Following' : 'Follow'}
 			</Button>
+			{#if auth.user}
+				<Button variant="ghost" size="sm" onclick={() => (safetyAction = 'report')}>Report user</Button>
+				<Button variant="destructive" size="sm" onclick={() => (safetyAction = 'block')}>Block user</Button>
+				<AccountSafety did={profile.did} handle={profile.handle} bind:action={safetyAction} />
+			{/if}
 		{:else}
 			<Button
 				type="button"

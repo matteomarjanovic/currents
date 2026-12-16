@@ -130,7 +130,7 @@ func (m *PgStore) GetGlobalFeedPage(ctx context.Context, viewerDID string, exclu
 			SELECT r.position, s.uri
 			FROM global_feed_rank r
 			JOIN visual_identity vi ON vi.id = r.visual_identity_id
-			JOIN save s ON s.uri = vi.canonical_save_uri
+			JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])
 			WHERE r.snapshot_id = $1 AND r.position > $2
 			  AND s.created_at IS NOT NULL
 			  AND s.author_did <> ALL($5)

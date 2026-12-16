@@ -1,4 +1,6 @@
 <script lang="ts">
+	import AccountSafety from './account-safety.svelte';
+	let safetyAction = $state('');
 	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { goto, replaceState } from '$app/navigation';
@@ -1155,6 +1157,9 @@
 					<Drawer.Description>Save, share, hide, or report this image.</Drawer.Description>
 				</Drawer.Header>
 				<div class="px-4" style="padding-bottom: calc(env(safe-area-inset-bottom) + 1rem)">
+					{#if auth.user && !isOwnSave}
+						<Button variant="destructive" onclick={() => { actionDrawerOpen = false; safetyAction = 'block'; }}>Block @{currentSave.author.handle}</Button>
+					{/if}
 					<ImageActionGrid
 						item={currentSave}
 						onAction={() => (actionDrawerOpen = false)}
@@ -1292,5 +1297,8 @@
 		/>
 	{/if}
 
+	{#if safetyAction}
+		<AccountSafety did={currentSave.author.did} handle={currentSave.author.handle} bind:action={safetyAction} />
+	{/if}
 	<ReportDialog bind:open={reportDialogOpen} save={currentSave} />
 {/if}

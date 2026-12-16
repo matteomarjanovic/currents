@@ -1,4 +1,6 @@
 <script lang="ts">
+	import AccountSafety from './account-safety.svelte';
+	let safetyAction = $state('');
 	import type { Snippet } from 'svelte';
 	import { Button, type ButtonVariant } from '$lib/components/ui/button';
 	import * as ContextMenu from '$lib/components/ui/context-menu';
@@ -100,6 +102,9 @@
 		<EyeOff />
 		Hide
 	</Menu.Item>
+	{#if menuOpen && auth.user && auth.user.did !== item.author.did}
+		<Menu.Item onSelect={() => (safetyAction = 'block')}>Block @{item.author.handle}</Menu.Item>
+	{/if}
 	<Menu.Item onSelect={report}>
 		<Flag />
 		Report
@@ -138,6 +143,9 @@
 	</DropdownMenu.Root>
 {/if}
 
+{#if safetyAction}
+	<AccountSafety did={item.author.did} handle={item.author.handle} bind:action={safetyAction} />
+{/if}
 {#if !onReport && reportOpen}
 	<ReportDialog bind:open={reportOpen} save={item} />
 {/if}

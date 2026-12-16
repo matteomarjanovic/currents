@@ -8,7 +8,7 @@ For day-one ops (DNS, keypair, publishing the service record), see [`MODERATION_
 
 ## Scope (v1)
 
-- **Save-level only.** Account-level actions (suspending an actor) and CSAM are explicitly out of scope; they need their own plans.
+- **Account safety.** Currents supports personal account blocks and moderator review of account reports. Account suspension remains outside this workflow.
 - **Three classification axes:** NSFW, violence, AI-generated. The first two are *harm* axes (can blur, can take down, require human review); the third is a *provenance* axis (informational, auto-applied, never blurs, never gates content).
 - **Atproto-native.** All labels are signed `com.atproto.label.defs#label` records served via the standard `subscribeLabels` / `queryLabels` endpoints. Bluesky clients can subscribe to the labeler and honor Currents-issued labels on Currents content viewed from Bluesky.
 - **Defense in depth.** A taken-down save is filtered at the SQL layer of every save-returning query AND has a `!hide` label issued; clients that ignore the labeler still see nothing.
@@ -178,6 +178,12 @@ So a taken-down save is invisible from discovery, from any collection's listing,
 
 **Collection previews also honor per-viewer preferences.** Each `previewItem` returned by the collection-listing endpoints carries its blob's active label values (`GetActiveLabelsByBlobCIDs`), and the web [`collection-card.svelte`](../frontend/src/lib/components/collection-card.svelte) applies the same `effectiveVisibility` logic as save tiles — dropping `hide`-preference previews and blurring `blur`-preference ones — via `effectiveVisibilityForVals`.
 
+### Account blocking and reporting
+
+A block is a public `is.currents.graph.block` record in the blocker’s repository. Its subject is a DID. The authenticated API writes to the PDS first and indexes the confirmed result immediately. TAP and Jetstream replay the same record by URI. The `blocked_pair` view enforces both directions while either record exists. Existing follows and independent saves survive. Logged-out public reads remain possible. Older sessions need a new OAuth grant to create or delete blocks.
+
+Use `POST /api/block` with `{"subject":"did:…"}`, `DELETE /api/block/{rkey}`, and authenticated `GET /xrpc/is.currents.graph.getBlocks` to manage outgoing blocks. Account reports use `com.atproto.admin.defs#repoRef` and enter the moderator queue with category `account`. They are independent of blocks and never apply image labels.
+
 ### A user reports a save
 
 1. Frontend [`report-dialog.svelte`](../frontend/src/lib/components/report-dialog.svelte) POSTs to `/xrpc/com.atproto.moderation.createReport` with session cookie.
@@ -258,7 +264,7 @@ Labels are signed `com.atproto.label.defs#label` records. Each row in the `label
 |---|---|---|
 | `GET /xrpc/com.atproto.label.queryLabels` | [`labeler_query.go`](../appview/labeler_query.go) | `uriPatterns[]` required; `*` → SQL `LIKE` `%`. Cursor over `label.id`. |
 | `GET /xrpc/com.atproto.label.subscribeLabels` | [`labeler_subscribe.go`](../appview/labeler_subscribe.go) | WebSocket. Subscribe-before-backlog sequencing avoids racing labels issued during initial catch-up. CBOR frames per indigo's `events.EventHeader`. |
-| `POST /xrpc/com.atproto.moderation.createReport` | [`labeler_report.go`](../appview/labeler_report.go) | Strongly-typed `RepoStrongRef` subject only. Accepts both session cookie (first-party UI) and Bearer JWT (PDS-proxied). |
+| `POST /xrpc/com.atproto.moderation.createReport` | [`labeler_report.go`](../appview/labeler_report.go) | Accepts a save strong reference or an account repo reference. Accepts both session cookie (first-party UI) and Bearer JWT (PDS-proxied). |
 
 ### Where do labels live?
 

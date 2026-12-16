@@ -146,6 +146,7 @@ func purgeDeletedAccounts(ctx context.Context, store *PgStore, dir identity.Dire
 	rows, err := store.pool.Query(ctx, `SELECT did FROM (
 		SELECT did FROM "user" UNION SELECT author_did FROM save
 		UNION SELECT author_did FROM collection UNION SELECT follower_did FROM follow
+		UNION SELECT blocker_did FROM actor_block
 		UNION SELECT viewer_did FROM favourite_collection UNION SELECT did FROM tap_deleted_repo
 	) owners WHERE $1 = '' OR did = $1 ORDER BY did`, did)
 	if err != nil {

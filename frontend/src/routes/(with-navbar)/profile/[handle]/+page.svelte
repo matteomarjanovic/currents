@@ -308,6 +308,8 @@
 				We couldn't find a user for <span class="font-mono">@{page.params.handle}</span>.
 			</p>
 		</div>
+	{:else if profile.viewer?.blocking || profile.viewer?.blockedBy}
+		<p class="py-24 text-center text-muted-foreground">This profile is unavailable.</p>
 	{:else}
 		<ProfileHeader {profile} {isOwner} onEdit={() => (editOpen = true)} />
 

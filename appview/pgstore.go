@@ -502,6 +502,7 @@ func (m *PgStore) GetActorCollectionsPage(ctx context.Context, actorDID, viewerD
 			SELECT c.uri, c.cid, c.name, c.description, c.parent_uri, c.created_at
 			FROM collection c
 			WHERE c.author_did = $1
+		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3)
 			  AND c.cid IS NOT NULL
 			  AND (c.parent_uri IS NULL OR EXISTS (
 			      SELECT 1 FROM collection p WHERE p.uri = c.parent_uri AND p.author_did = c.author_did AND p.parent_uri IS NULL AND p.cid IS NOT NULL))
@@ -624,7 +625,8 @@ func (m *PgStore) GetFavouriteCollectionsPage(ctx context.Context, actorDID, vie
 				ofc.created_at AS favourited_at
 			FROM favourite_collection ofc
 			JOIN collection c ON c.uri = ofc.collection_uri
-			WHERE ofc.viewer_did = $1
+			WHERE ofc.viewer_did = $1 AND ofc.viewer_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2) AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1)
+		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 			  AND c.cid IS NOT NULL
 			  %s
 			ORDER BY ofc.created_at DESC NULLS LAST, c.uri ASC
@@ -716,6 +718,7 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at
 			FROM collection c
 			WHERE c.cid IS NOT NULL
+		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 			  AND c.name ILIKE '%' || $1 || '%'
 		),
 		scope AS (
@@ -801,13 +804,14 @@ func (m *PgStore) GetImageCollectionsPage(ctx context.Context, saveURI, viewerDI
 	// the returned page.
 	rows, err := m.pool.Query(ctx, `
 		WITH target AS (
-			SELECT pds_blob_cid FROM save WHERE uri = $1 LIMIT 1
+			SELECT pds_blob_cid FROM save WHERE uri = $1 AND author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2) LIMIT 1
 		),
 		page AS (
 			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at,
 				(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = c.uri)::int AS favourite_count
 			FROM collection c
 			WHERE c.cid IS NOT NULL
+		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 			  AND c.uri IN (
 				SELECT DISTINCT s.collection_uri
 				FROM save s, target t
@@ -881,15 +885,15 @@ func (m *PgStore) GetImageCollectionsPage(ctx context.Context, saveURI, viewerDI
 
 // SearchActors returns users whose handle or display name matches q
 // (case-insensitive substring). Offset-based pagination.
-func (m *PgStore) SearchActors(ctx context.Context, q string, limit, offset int) ([]ActorRow, error) {
+func (m *PgStore) SearchActors(ctx context.Context, q string, limit, offset int, viewer string) ([]ActorRow, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT did, COALESCE(handle, ''), COALESCE(display_name, ''), COALESCE(description, ''),
 		       COALESCE(pronouns, ''), COALESCE(website, ''), COALESCE(avatar, ''), COALESCE(banner, ''), created_at
 		FROM "user"
-		WHERE handle ILIKE '%' || $1 || '%' OR display_name ILIKE '%' || $1 || '%'
+		WHERE did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $4) AND (handle ILIKE '%' || $1 || '%' OR display_name ILIKE '%' || $1 || '%')
 		ORDER BY (handle ILIKE $1 || '%') DESC, handle ASC
 		LIMIT $2 OFFSET $3
-	`, q, limit, offset)
+	`, q, limit, offset, viewer)
 	if err != nil {
 		return nil, err
 	}
@@ -1221,6 +1225,7 @@ func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string)
 		`DELETE FROM pinned_collection WHERE viewer_did = $1`,
 		`DELETE FROM favourite_collection WHERE viewer_did = $1`,
 		`DELETE FROM follow WHERE follower_did = $1`,
+		`DELETE FROM actor_block WHERE blocker_did = $1`,
 		`DELETE FROM seen_feature WHERE viewer_did = $1`,
 		`DELETE FROM recent_search WHERE viewer_did = $1`,
 		`DELETE FROM moderation_pref WHERE viewer_did = $1`,
@@ -1455,6 +1460,7 @@ func (m *PgStore) GetCollectionByURI(ctx context.Context, collectionURI, viewerD
 		LEFT JOIN favourite_collection fc
 			ON fc.collection_uri = c.uri AND fc.viewer_did = NULLIF($2, '')
 		WHERE c.uri = $1
+		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 		  AND c.cid IS NOT NULL
 	`
 	var row CollectionRow
@@ -1535,6 +1541,7 @@ func (m *PgStore) GetSavesByURIs(ctx context.Context, saveURIs []string, viewerD
 			COALESCE(s.mime_type, '')
 		FROM save s
 		WHERE s.uri = ANY($1)
+		  AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
 	`
 	rows, err := m.pool.Query(ctx, query, saveURIs, viewerDID)
@@ -1664,6 +1671,7 @@ func (m *PgStore) GetSavesPage(ctx context.Context, collectionURI, viewerDID str
 			COALESCE(s.mime_type, '')
 		FROM save s
 		WHERE s.collection_uri = $1
+		  AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
 		  %s
 		ORDER BY s.created_at DESC NULLS LAST, s.uri ASC
@@ -1762,6 +1770,7 @@ func (m *PgStore) GetUnsortedSavesPage(ctx context.Context, authorDID, viewerDID
 			COALESCE(s.mime_type, '')
 		FROM save s
 		WHERE s.author_did = $1
+		  AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3)
 		  AND s.collection_uri = ''
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
 		  %s
@@ -2762,7 +2771,7 @@ func (m *PgStore) searchSavesByEmbeddingPage(ctx context.Context, embedding []fl
 	query := `
 		SELECT ` + saveRowProjection + `
 		FROM visual_identity vi
-		JOIN save s ON s.uri = vi.canonical_save_uri
+		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])
 		WHERE vi.embedding IS NOT NULL
 		  AND s.author_did <> ALL($5)
 		  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked')
@@ -2783,7 +2792,7 @@ func (m *PgStore) SearchLibrarySavesPageByEmbedding(ctx context.Context, embeddi
 	scopeClause := "AND s.author_did = $3"
 	args := []any{vec, fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs}
 	if len(collectionURIs) > 0 {
-		scopeClause = "AND s.collection_uri = ANY($6)"
+		scopeClause = "AND (s.collection_uri <> '' OR s.author_did = $3) AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3) AND s.collection_uri = ANY($6)"
 		args = append(args, collectionURIs)
 	}
 	query := `
@@ -2823,14 +2832,14 @@ const (
 // narrowed to collections. Offset-based pagination.
 func (m *PgStore) SearchSavesByColorPage(ctx context.Context, lab [3]float32, viewerDID string, library bool, collectionURIs []string, limit, offset int) (annSavePage, error) {
 	joinClause := `JOIN visual_identity vi ON vi.id = b.visual_identity_id
-		JOIN save s ON s.uri = vi.canonical_save_uri`
+		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])`
 	scopeClause := ""
 	args := []any{pgvector.NewVector(lab[:]), limit + 1, viewerDID, offset, m.cfg.HiddenDIDs, colorCandidateLimit, colorMaxDeltaE, colorCoverageWeight}
 	if library || len(collectionURIs) > 0 {
 		joinClause = `JOIN save s ON s.visual_identity_id = b.visual_identity_id`
 		scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.author_did = $3`
 		if len(collectionURIs) > 0 {
-			scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.collection_uri = ANY($9)`
+			scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND (s.collection_uri <> '' OR s.author_did = $3) AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3) AND s.collection_uri = ANY($9)`
 			args = append(args, collectionURIs)
 		}
 	}
@@ -2900,7 +2909,7 @@ func hybridColorIDs(ctx context.Context, tx pgx.Tx, lab [3]float32, radius, minC
 func (m *PgStore) SearchHybridSavesPage(ctx context.Context, embedding []float32, lab [3]float32, viewerDID string, library bool, collectionURIs []string, limit, offset int) (annSavePage, error) {
 	fetchLimit := limit + 1
 	joinClause := `FROM visual_identity vi
-		JOIN save s ON s.uri = vi.canonical_save_uri`
+		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])`
 	scopeClause := ""
 	color := pgvector.NewVector(lab[:])
 	radius, minChroma := hybridColorBounds(lab)
@@ -2910,7 +2919,7 @@ func (m *PgStore) SearchHybridSavesPage(ctx context.Context, embedding []float32
 			JOIN visual_identity vi ON vi.id = s.visual_identity_id`
 		scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.author_did = $3`
 		if len(collectionURIs) > 0 {
-			scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND s.collection_uri = ANY($10)`
+			scopeClause = `AND s.content_nsid = 'is.currents.content.image' AND (s.collection_uri <> '' OR s.author_did = $3) AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3) AND s.collection_uri = ANY($10)`
 			args = append(args, collectionURIs)
 		}
 	}
@@ -2992,7 +3001,7 @@ func (m *PgStore) getRelatedSavesPageByURI(ctx context.Context, uri string, view
 			SELECT vi.id AS vi_id, vi.embedding
 			FROM save s
 			JOIN visual_identity vi ON vi.id = s.visual_identity_id
-			WHERE s.uri = $1 AND vi.embedding IS NOT NULL
+			WHERE s.uri = $1 AND vi.embedding IS NOT NULL AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3)
 		)
 		SELECT
 			s.uri,
@@ -3033,7 +3042,7 @@ func (m *PgStore) getRelatedSavesPageByURI(ctx context.Context, uri string, view
 			COALESCE(s.alt_text, ''),
 			COALESCE(s.mime_type, '')
 		FROM visual_identity vi
-		JOIN save s ON s.uri = vi.canonical_save_uri
+		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])
 		WHERE vi.embedding IS NOT NULL
 			AND s.author_did <> ALL($5)
 			AND vi.id != (SELECT vi_id FROM src)
@@ -3052,7 +3061,7 @@ func (m *PgStore) FindSimilarLibrarySavesPageByURI(ctx context.Context, uri, vie
 	scopeClause := "AND s.author_did = $3"
 	args := []any{uri, fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs}
 	if len(collectionURIs) > 0 {
-		scopeClause = "AND s.collection_uri = ANY($6)"
+		scopeClause = "AND (s.collection_uri <> '' OR s.author_did = $3) AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3) AND s.collection_uri = ANY($6)"
 		args = append(args, collectionURIs)
 	}
 	query := `
@@ -3060,7 +3069,7 @@ func (m *PgStore) FindSimilarLibrarySavesPageByURI(ctx context.Context, uri, vie
 			SELECT vi.id AS vi_id, vi.embedding
 			FROM save s
 			JOIN visual_identity vi ON vi.id = s.visual_identity_id
-			WHERE s.uri = $1 AND vi.embedding IS NOT NULL
+			WHERE s.uri = $1 AND vi.embedding IS NOT NULL AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3)
 		)
 		SELECT
 			s.uri,
@@ -3209,8 +3218,9 @@ func (m *PgStore) GetSuggestedCollections(ctx context.Context, viewerDID string,
 		JOIN save s ON s.uri = wanted.uri
 		JOIN visual_identity vi ON vi.id = s.visual_identity_id
 		WHERE vi.embedding IS NOT NULL
+		  AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 		ORDER BY wanted.ord
-	`, saveURIs)
+	`, saveURIs, viewerDID)
 	if err != nil {
 		return nil, err
 	}
@@ -3293,7 +3303,8 @@ func (m *PgStore) GetCollectionFeedEmbedding(ctx context.Context, uri, viewerDID
 	err := m.pool.QueryRow(ctx, `
 		SELECT c.canonical_embedding
 		FROM collection c
-		WHERE c.uri = $1 AND c.cid IS NOT NULL AND c.canonical_embedding IS NOT NULL
+		WHERE c.uri = $1
+		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2) AND c.cid IS NOT NULL AND c.canonical_embedding IS NOT NULL
 		  AND (c.author_did = $2 OR EXISTS (
 		    SELECT 1 FROM favourite_collection f WHERE f.viewer_did = $2 AND f.collection_uri = c.uri
 		  ))
@@ -3528,7 +3539,7 @@ func (m *PgStore) GetGlobalFeedSaves(ctx context.Context, viewerDID string, excl
 				+ LN(0.8::double precision + 0.4::double precision * (hashtext(s.uri || current_date::text) & 2147483647) / 2147483648.0)
 			) AS score
 			FROM visual_identity vi
-			JOIN save s ON s.uri = vi.canonical_save_uri
+			JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $1), $4::text[])
 			WHERE s.author_did <> ALL($4)
 			  AND (vi.junk_score IS NULL OR vi.junk_score < $5)
 			  AND ($1 = '' OR NOT EXISTS (
@@ -4894,40 +4905,42 @@ func (m *PgStore) FollowURIs(ctx context.Context, viewerDID string, actorDIDs []
 func (m *PgStore) CountFollows(ctx context.Context, did string) (followers, follows int, err error) {
 	err = m.pool.QueryRow(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM follow WHERE subject_did = $1),
-			(SELECT COUNT(*) FROM follow WHERE follower_did = $1)
+			(SELECT COUNT(*) FROM follow WHERE subject_did = $1 AND follower_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1)),
+			(SELECT COUNT(*) FROM follow WHERE follower_did = $1 AND subject_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1))
 	`, did).Scan(&followers, &follows)
 	return
 }
 
 // GetFollowers returns the actors that follow subjectDID, newest follow first.
-func (m *PgStore) GetFollowers(ctx context.Context, subjectDID string, limit, offset int) ([]ActorRow, error) {
+func (m *PgStore) GetFollowers(ctx context.Context, subjectDID string, limit, offset int, viewer string) ([]ActorRow, error) {
 	return m.queryFollowActors(ctx, `
 		SELECT u.did, COALESCE(u.handle, ''), COALESCE(u.display_name, ''), COALESCE(u.description, ''),
 		       COALESCE(u.pronouns, ''), COALESCE(u.website, ''), COALESCE(u.avatar, ''), COALESCE(u.banner, ''), u.created_at
 		FROM follow f
 		JOIN "user" u ON u.did = f.follower_did
 		WHERE f.subject_did = $1
+		  AND u.did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1) AND u.did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $4)
 		ORDER BY f.created_at DESC
 		LIMIT $2 OFFSET $3
-	`, subjectDID, limit, offset)
+	`, subjectDID, limit, offset, viewer)
 }
 
 // GetFollows returns the actors that followerDID follows, newest follow first.
-func (m *PgStore) GetFollows(ctx context.Context, followerDID string, limit, offset int) ([]ActorRow, error) {
+func (m *PgStore) GetFollows(ctx context.Context, followerDID string, limit, offset int, viewer string) ([]ActorRow, error) {
 	return m.queryFollowActors(ctx, `
 		SELECT u.did, COALESCE(u.handle, ''), COALESCE(u.display_name, ''), COALESCE(u.description, ''),
 		       COALESCE(u.pronouns, ''), COALESCE(u.website, ''), COALESCE(u.avatar, ''), COALESCE(u.banner, ''), u.created_at
 		FROM follow f
 		JOIN "user" u ON u.did = f.subject_did
 		WHERE f.follower_did = $1
+		  AND u.did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1) AND u.did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $4)
 		ORDER BY f.created_at DESC
 		LIMIT $2 OFFSET $3
-	`, followerDID, limit, offset)
+	`, followerDID, limit, offset, viewer)
 }
 
-func (m *PgStore) queryFollowActors(ctx context.Context, query, did string, limit, offset int) ([]ActorRow, error) {
-	rows, err := m.pool.Query(ctx, query, did, limit, offset)
+func (m *PgStore) queryFollowActors(ctx context.Context, query, did string, limit, offset int, viewer string) ([]ActorRow, error) {
+	rows, err := m.pool.Query(ctx, query, did, limit, offset, viewer)
 	if err != nil {
 		return nil, err
 	}
@@ -4956,6 +4969,7 @@ func (m *PgStore) FindFollowableCurrentsUsers(ctx context.Context, viewerDID str
 		       COALESCE(u.pronouns, ''), COALESCE(u.website, ''), COALESCE(u.avatar, ''), COALESCE(u.banner, ''), u.created_at
 		FROM "user" u
 		WHERE u.did = ANY($2)
+		  AND u.did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1)
 		  AND u.did <> $1
 		  AND NOT EXISTS (SELECT 1 FROM follow f WHERE f.follower_did = $1 AND f.subject_did = u.did)
 		ORDER BY u.display_name NULLS LAST, u.handle
@@ -4997,6 +5011,7 @@ func (m *PgStore) ListFollowerNotifications(ctx context.Context, did string, lim
 		JOIN "user" u ON u.did = f.follower_did
 		LEFT JOIN follow fb ON fb.follower_did = $1 AND fb.subject_did = f.follower_did
 		WHERE f.subject_did = $1
+		  AND u.did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1)
 		ORDER BY f.created_at DESC
 		LIMIT $2 OFFSET $3
 	`, did, limit, offset)
@@ -5020,7 +5035,8 @@ func (m *PgStore) ListFollowerNotifications(ctx context.Context, did string, lim
 func (m *PgStore) CountFollowersSince(ctx context.Context, did string, since time.Time) (int, error) {
 	var n int
 	err := m.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM follow WHERE subject_did = $1 AND created_at > $2
+		SELECT COUNT(*) FROM follow WHERE subject_did = $1
+		  AND follower_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $1) AND created_at > $2
 	`, did, since).Scan(&n)
 	return n, err
 }

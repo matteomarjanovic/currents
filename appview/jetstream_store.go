@@ -128,6 +128,7 @@ func (m *PgStore) ClearIndexedRepo(ctx context.Context, did string) error {
 	for _, q := range []string{
 		`DELETE FROM collection WHERE author_did = $1`,
 		`DELETE FROM follow WHERE follower_did = $1`,
+		`DELETE FROM actor_block WHERE blocker_did = $1`,
 		`DELETE FROM favourite_collection WHERE viewer_did = $1`,
 		`DELETE FROM "user" WHERE did = $1`,
 	} {

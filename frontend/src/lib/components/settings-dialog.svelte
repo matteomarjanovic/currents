@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BlockedAccounts from './blocked-accounts.svelte';
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
@@ -297,6 +298,7 @@
 				</header>
 				<div class="flex flex-1 flex-col gap-8 overflow-y-auto p-4 pt-1">
 					{#if section === 'moderation'}
+						<BlockedAccounts />
 						<p class="text-sm text-muted-foreground">
 							Synced to your account across devices. <b>Hide</b> filters matching saves out of every
 							feed entirely. <b>Blur</b> shows a click-to-reveal warning. <b>Show</b> renders normally.

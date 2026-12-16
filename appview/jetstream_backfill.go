@@ -14,7 +14,7 @@ import (
 )
 
 var jetstreamCollections = []string{
-	currentsProfileNSID, collectionNSID, followNSID, favouriteNSID, saveNSID,
+	currentsProfileNSID, collectionNSID, followNSID, blockNSID, favouriteNSID, saveNSID,
 }
 
 func runJetstreamBackfill(ctx context.Context, handler *TapHandler) {
@@ -126,6 +126,7 @@ func reconcileJetstreamRepo(ctx context.Context, handler *TapHandler, did string
 	rows, err := handler.Store.pool.Query(ctx, `
 		SELECT 'save', uri FROM save WHERE author_did = $1
 		UNION ALL SELECT 'collection', uri FROM collection WHERE author_did = $1
+		UNION ALL SELECT 'block', uri FROM actor_block WHERE blocker_did = $1
 		UNION ALL SELECT 'follow', uri FROM follow WHERE follower_did = $1
 		UNION ALL SELECT 'favourite', uri FROM favourite_collection WHERE viewer_did = $1
 	`, did)
@@ -160,6 +161,8 @@ func reconcileJetstreamRepo(ctx context.Context, handler *TapHandler, did string
 			err = handler.Store.DeleteSave(ctx, r.uri)
 		case "collection":
 			err = handler.Store.DeleteCollection(ctx, r.uri)
+		case "block":
+			err = handler.Store.deleteBlock(ctx, r.uri)
 		case "follow":
 			err = handler.Store.DeleteFollow(ctx, r.uri)
 		case "favourite":

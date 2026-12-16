@@ -44,6 +44,8 @@
           "format": "at-uri",
           "description": "AT-URI of the follow record if the viewer follows this actor."
         },
+        "blocking": { "type": "string", "format": "at-uri" },
+        "blockedBy": { "type": "boolean" },
         "followedBy": {
           "type": "string",
           "format": "at-uri",
