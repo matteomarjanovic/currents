@@ -1,0 +1,10 @@
+[Unit]
+Description=Currents physical PostgreSQL backup to Object Storage
+After=docker.service
+Requires=docker.service
+RequiresMountsFor=/mnt/pgdata
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/currents-physical-backup
+TimeoutStartSec=4h

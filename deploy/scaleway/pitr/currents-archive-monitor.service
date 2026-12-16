@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Currents WAL archive backlog and disk space
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/currents-archive-monitor
+TimeoutStartSec=45

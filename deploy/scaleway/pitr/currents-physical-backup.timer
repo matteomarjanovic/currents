@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Currents physical backup
+
+[Timer]
+OnCalendar=*-*-* 00:10:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

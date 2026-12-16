@@ -57,7 +57,8 @@ succeed. A DNS, timeout, or connection error is not a successful distrust test.
 
 The host scripts serialize releases, pull exact tags, retain the prior image,
 and roll back a service that fails health checks. Every appview deployment
-takes a fresh Object Storage database dump first. A dirty migration stops the
+requires a fresh recovery point. Production checks the archived WAL through
+a named marker. Unverified hosts take a full logical dump instead. A dirty migration stops the
 script without attempting an unsafe automatic rollback; down migrations are
 never run. A health failure also refuses rollback if the schema version changed
 or its state cannot be confirmed. The new image is retained for operator
@@ -75,9 +76,9 @@ backup cannot be mistaken for a dropped deployment connection.
 
 Database dumps use PostgreSQL 18's native zstd compression at level 1. Restore
 with a PostgreSQL 18 `pg_restore` built with zstd support, as in the production
-Postgres image. Compression does not change backup contents or the nightly and
-per-appview-deployment backup requirements. Long-term physical backups and
-point-in-time recovery are tracked in `BACKLOG.md` and `../../docs/SCALING.md`.
+Postgres image. Keep nightly dumps in both modes. See the
+[pgBackRest runbook](pitr/README.md) for the production Compose wrapper,
+recovery drill, monitoring, and rollback.
 
 The main-host script must use `/opt/currents/.env.production`, with
 `OAUTH_HOSTNAME=currents.is`. `.env.production.phase-a` is historical rollback
