@@ -290,6 +290,21 @@ func handleTapRecord(ctx context.Context, handler *TapHandler, ev *TapRecordEven
 		}
 		return nil
 
+	case blockNSID:
+		if ev.Action == "delete" {
+			return handler.Store.deleteBlock(ctx, atURI)
+		}
+		var record struct {
+			Subject string `json:"subject"`
+		}
+		if err := json.Unmarshal(ev.Record, &record); err != nil {
+			return errSkipRecord
+		}
+		if _, err := syntax.ParseDID(record.Subject); err != nil || record.Subject == ev.DID {
+			return errSkipRecord
+		}
+		return handler.Store.indexBlock(ctx, atURI, ev.DID, record.Subject)
+
 	case followNSID:
 		slog.Info("Currents follow received", "source", handler.IngestSource, "uri", atURI, "action", ev.Action, "did", ev.DID)
 		if ev.Action == "delete" {

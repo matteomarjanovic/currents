@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -421,6 +422,8 @@ func fetchBlobFromPDS(ctx context.Context, store *PgStore, dir identity.Director
 	if cached, _ := store.GetUserPDSEndpoint(ctx, authorDID); cached != "" {
 		if data, mime, err := getBlobFromEndpoint(ctx, cached, authorDID, blobCID); err == nil {
 			return data, mime, nil
+		} else if ctx.Err() != nil || errors.As(err, new(*blobThrottle)) {
+			return nil, "", err
 		}
 		slog.Warn("cached PDS endpoint failed, falling back to DID resolution", "did", authorDID, "cached", cached)
 	}
@@ -468,11 +471,18 @@ func getBlobFromEndpoint(ctx context.Context, pdsEndpoint, authorDID, blobCID st
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", blobUserAgent)
+	host := strings.ToLower(u.Hostname())
+	if err := allowBlob(ctx, host); err != nil {
+		return nil, "", err
+	}
 	resp, err := blobHTTPClient.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetching blob: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, "", &blobThrottle{blobBackoff(host, resp.Header.Get("Retry-After"))}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", &remoteHTTPError{operation: "blob fetch", status: resp.StatusCode}
 	}
@@ -543,31 +553,40 @@ func (s *Server) ImageProxy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Del("Access-Control-Allow-Credentials")
 	w.Header().Del("Vary")
 
-	data, mimeType, err := fetchBlobFromPDS(r.Context(), s.Store, s.Dir, did, cid)
+	img, err := s.images.get(r.Context(), imageKey{did, cid}, func(ctx context.Context) ([]byte, string, error) {
+		data, mime, err := fetchBlobFromPDS(ctx, s.Store, s.Dir, did, cid)
+		if err != nil || !isHEIC(mime) {
+			return data, mime, err
+		}
+		data, _, err = s.Inference.TranscodeImage(ctx, data, mime)
+		if err != nil {
+			return nil, "", err
+		}
+		mime, err = blobImageType(data)
+		return data, mime, err
+	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		var throttle *blobThrottle
+		if errors.As(err, &throttle) || errors.Is(err, errImageBusy) {
+			seconds := 1
+			if throttle != nil {
+				seconds = max(1, int(math.Ceil(time.Until(throttle.until).Seconds())))
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			http.Error(w, "image temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		slog.Error("image proxy failed", "did", did, "cid", cid, "err", err)
 		http.Error(w, "could not fetch image", http.StatusBadGateway)
 		return
 	}
-
-	if isHEIC(mimeType) {
-		transcoded, _, err := s.Inference.TranscodeImage(r.Context(), data, mimeType)
-		if err != nil {
-			slog.Error("image transcode failed", "did", did, "cid", cid, "err", err)
-			http.Error(w, "could not transcode image", http.StatusBadGateway)
-			return
-		}
-		data = transcoded
-		mimeType, err = blobImageType(data)
-		if err != nil {
-			http.Error(w, "invalid transcoded image", http.StatusBadGateway)
-			return
-		}
-	}
-
-	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Content-Type", img.mime)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Write(data)
+	w.Write(img.data)
 }
 
 func isHEIC(mimeType string) bool {

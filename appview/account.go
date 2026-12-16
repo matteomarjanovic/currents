@@ -165,7 +165,7 @@ func (s *Server) APIAccountDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // wipeNSIDs are every record collection Currents writes to a user's repo.
-var wipeNSIDs = []string{currentsProfileNSID, collectionNSID, saveNSID, followNSID, favouriteNSID}
+var wipeNSIDs = []string{currentsProfileNSID, collectionNSID, saveNSID, followNSID, blockNSID, favouriteNSID}
 
 // PdsWipeWorker processes pds_wipe jobs: it deletes every Currents record
 // from a deleted user's PDS under the OAuth session kept for the job. Jobs

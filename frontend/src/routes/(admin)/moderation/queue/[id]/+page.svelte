@@ -215,6 +215,9 @@
 					<h2 class="text-sm font-semibold">Actions</h2>
 					{#if item.status !== 'pending'}
 						<div class="text-xs text-muted-foreground">Already {item.status}.</div>
+					{:else if item.category === 'account'}
+						<a class="text-sm underline" href={`/profile/${encodeURIComponent(item.subjectUri)}`}>Review account</a>
+						<Button variant="outline" onclick={() => postAction('dismiss')} disabled={submitting}>Dismiss</Button>
 					{:else}
 						<Button onclick={openApplyLabel} disabled={submitting}>Apply label…</Button>
 						<Button

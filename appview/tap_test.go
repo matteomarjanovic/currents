@@ -81,11 +81,11 @@ func TestTapIdentityUpdatesActorLinksAndPurgesCachedDID(t *testing.T) {
 	if err != nil || actor == nil || actor.Handle != "new.example.test" || actor.DisplayName != "Alice" {
 		t.Fatalf("actor after identity event = %+v, %v", actor, err)
 	}
-	follows, err := store.GetFollows(ctx, viewer, 10, 0)
+	follows, err := store.GetFollows(ctx, viewer, 10, 0, viewer)
 	if err != nil || len(follows) != 1 || follows[0].Handle != "new.example.test" {
 		t.Fatalf("follow link after identity event = %+v, %v", follows, err)
 	}
-	matches, err := store.SearchActors(ctx, "new.example.test", 10, 0)
+	matches, err := store.SearchActors(ctx, "new.example.test", 10, 0, viewer)
 	if err != nil || len(matches) != 1 || matches[0].DID != did {
 		t.Fatalf("search after identity event = %+v, %v", matches, err)
 	}

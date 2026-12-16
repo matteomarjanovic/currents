@@ -24,11 +24,13 @@ func TestJetstreamBackfillReconcilesPDSRecords(t *testing.T) {
 	root := collectionTestURI("root")
 	stale := collectionTestURI("stale")
 	save := saveTestURI("current")
+	blockURI := "at://" + repairTestDID + "/" + blockNSID + "/3m5gfkqcg6422"
 	followURI := "at://" + repairTestDID + "/" + followNSID + "/one"
 	favouriteURI := "at://" + repairTestDID + "/" + favouriteNSID + "/one"
 	p, client := newMaintenancePDS(t,
 		testRepositoryRecord("at://"+repairTestDID+"/"+currentsProfileNSID+"/self", `{"displayName":"Alice"}`),
 		testRepositoryRecord(root, `{"name":"Root","createdAt":"2026-01-01T00:00:00Z"}`),
+		testRepositoryRecord(blockURI, `{"subject":"did:plc:blocked"}`),
 		testRepositoryRecord(followURI, `{"subject":"did:plc:other"}`),
 		testRepositoryRecord(favouriteURI, fmt.Sprintf(`{"subject":{"uri":%q}}`, root)),
 		testRepositoryRecord(save, fmt.Sprintf(`{"collection":{"uri":%q},"content":{"$type":"is.currents.content.text"},"text":"Hello","createdAt":"2026-01-01T00:00:00Z"}`, root)),
@@ -71,7 +73,7 @@ func TestJetstreamBackfillReconcilesPDSRecords(t *testing.T) {
 	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM save WHERE uri = $1`, saveTestURI("stale")).Scan(&saveCount); err != nil || saveCount != 0 {
 		t.Fatalf("stale save count = %d, %v", saveCount, err)
 	}
-	for _, tableURI := range []struct{ table, uri string }{{"follow", followURI}, {"favourite_collection", favouriteURI}} {
+	for _, tableURI := range []struct{ table, uri string }{{"actor_block", blockURI}, {"follow", followURI}, {"favourite_collection", favouriteURI}} {
 		var count int
 		if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM `+tableURI.table+` WHERE uri = $1`, tableURI.uri).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("%s count = %d, %v", tableURI.table, count, err)
@@ -86,12 +88,16 @@ func TestJetstreamBackfillReconcilesPDSRecords(t *testing.T) {
 		t.Fatalf("profile after reconcile = %+v, %v", actor, err)
 	}
 
+	delete(p.records, blockURI)
 	newSave := saveTestURI("new")
 	p.records[save] = testRepositoryRecord(save, fmt.Sprintf(`{"collection":{"uri":%q},"content":{"$type":"is.currents.content.text"},"text":"Changed"}`, root))
 	p.records[newSave] = testRepositoryRecord(newSave, fmt.Sprintf(`{"collection":{"uri":%q},"content":{"$type":"is.currents.content.text"},"text":"New"}`, root))
 	p.revision++
 	if err := reconcileJetstreamRepo(ctx, jetstreamTestHandler(store, client.Host), repairTestDID, false); err != nil {
 		t.Fatal(err)
+	}
+	if uri, _, err := store.blockState(ctx, repairTestDID, "did:plc:blocked"); err != nil || uri != "" {
+		t.Fatalf("stale block after reconcile: %s %v", uri, err)
 	}
 	var text string
 	if err := store.pool.QueryRow(ctx, `SELECT text FROM save WHERE uri = $1`, save).Scan(&text); err != nil || text != "Hello" {

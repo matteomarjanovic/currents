@@ -203,6 +203,9 @@ func (s *Server) XRPCGetActorCollections(w http.ResponseWriter, r *http.Request)
 		viewerStr = viewerDID.String()
 	}
 
+	if s.denyBlocked(w, r, viewerStr, actorDID.String()) {
+		return
+	}
 	rows, nextCursor, err := s.Store.GetActorCollectionsPage(r.Context(), actorDID.String(), viewerStr, parent, limit, cursor)
 	if err != nil {
 		slog.Error("GetActorCollectionsPage", "err", err)
@@ -323,6 +326,8 @@ func (s *Server) XRPCGetActorProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type profileViewerState struct {
+		Blocking   string `json:"blocking,omitempty"`
+		BlockedBy  bool   `json:"blockedBy,omitempty"`
 		Following  string `json:"following,omitempty"`
 		FollowedBy string `json:"followedBy,omitempty"`
 	}
@@ -344,6 +349,20 @@ func (s *Server) XRPCGetActorProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := profileView{DID: actorDID.String(), Handle: resolvedHandle}
+	if viewerDID != nil && viewerDID.String() != actorDID.String() {
+		uri, by, err := s.Store.blockState(r.Context(), viewerDID.String(), actorDID.String())
+		if err != nil {
+			http.Error(w, "could not check blocks", 500)
+			return
+		}
+		if by || uri != "" {
+			view.Viewer = &profileViewerState{Blocking: uri, BlockedBy: by}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "private, no-store")
+			json.NewEncoder(w).Encode(view)
+			return
+		}
+	}
 	if ok, err := s.Store.HasSupporterSubscription(r.Context(), actorDID.String()); err == nil {
 		view.Supporter = ok
 	}
@@ -554,6 +573,9 @@ func (s *Server) XRPCGetUnsortedSaves(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Hydrate the actor profile once — every row shares the same author.
+	if s.denyBlocked(w, r, viewerStr, actorDID.String()) {
+		return
+	}
 	author := profileView{DID: actorDID.String()}
 	if row, err := s.Store.GetActorByDID(r.Context(), actorDID.String()); err == nil && row != nil {
 		author.Handle = row.Handle
@@ -935,6 +957,9 @@ func (s *Server) XRPCGetLibrarySaves(w http.ResponseWriter, r *http.Request) {
 		viewerStr = viewerDID.String()
 	}
 	actorStr := actorDID.String()
+	if s.denyBlocked(w, r, viewerStr, actorStr) {
+		return
+	}
 
 	// Every row shares the same author. Hydrate the profile once.
 	author := profileView{DID: actorStr}
@@ -1334,7 +1359,16 @@ func (s *Server) XRPCSearchActors(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	rows, err := s.Store.SearchActors(r.Context(), q, limit, offset)
+	viewer, err := s.optionalAuth(r)
+	if err != nil {
+		http.Error(w, "authentication failed", 401)
+		return
+	}
+	viewerStr := ""
+	if viewer != nil {
+		viewerStr = viewer.String()
+	}
+	rows, err := s.Store.SearchActors(r.Context(), q, limit, offset, viewerStr)
 	if err != nil {
 		slog.Error("SearchActors", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -1436,6 +1470,9 @@ func (s *Server) XRPCGetFavouriteCollections(w http.ResponseWriter, r *http.Requ
 		viewerStr = viewerDID.String()
 	}
 
+	if s.denyBlocked(w, r, viewerStr, actorDID.String()) {
+		return
+	}
 	rows, nextCursor, err := s.Store.GetFavouriteCollectionsPage(r.Context(), actorDID.String(), viewerStr, limit, cursor)
 	if err != nil {
 		slog.Error("GetFavouriteCollectionsPage", "err", err)
@@ -1560,11 +1597,18 @@ func (s *Server) xrpcFollowList(w http.ResponseWriter, r *http.Request, kind str
 		}
 	}
 
+	viewerStr := ""
+	if viewerDID != nil {
+		viewerStr = viewerDID.String()
+	}
+	if s.denyBlocked(w, r, viewerStr, actorDID.String()) {
+		return
+	}
 	var rows []ActorRow
 	if kind == "followers" {
-		rows, err = s.Store.GetFollowers(r.Context(), actorDID.String(), limit, offset)
+		rows, err = s.Store.GetFollowers(r.Context(), actorDID.String(), limit, offset, viewerStr)
 	} else {
-		rows, err = s.Store.GetFollows(r.Context(), actorDID.String(), limit, offset)
+		rows, err = s.Store.GetFollows(r.Context(), actorDID.String(), limit, offset, viewerStr)
 	}
 	if err != nil {
 		slog.Error("follow list", "kind", kind, "err", err)

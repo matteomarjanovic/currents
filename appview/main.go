@@ -530,7 +530,7 @@ func runServer(cctx *cli.Context) error {
 	// user's PDS from its own IP — the per-IP rate-limit workaround. aud=* because
 	// the audience is each user's own (varying) PDS DID. Existing sessions lack
 	// this scope until re-auth, so the client falls back to server-side upload.
-	scopes := []string{"atproto", "repo:is.currents.actor.profile", "repo:is.currents.feed.collection", "repo:is.currents.feed.save", "repo:is.currents.graph.follow", "repo:is.currents.graph.favourite", "blob:image/*", "rpc:com.atproto.repo.uploadBlob?aud=*"}
+	scopes := []string{"atproto", "repo:is.currents.actor.profile", "repo:is.currents.feed.collection", "repo:is.currents.feed.save", "repo:is.currents.graph.follow", "repo:is.currents.graph.block?action=create&action=delete", "repo:is.currents.graph.favourite", "blob:image/*", "rpc:com.atproto.repo.uploadBlob?aud=*"}
 	bind := ":8080"
 	dir := publicIdentityDirectory()
 
@@ -823,6 +823,9 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("GET /xrpc/is.currents.feed.getFeed", srv.XRPCGetFeed)
 
 	registerLegacyAndAPI(http.DefaultServeMux, "POST /follow", srv.CreateFollow)
+	http.HandleFunc("POST /api/block", srv.CreateBlock)
+	http.HandleFunc("DELETE /api/block/{rkey}", srv.DeleteBlock)
+	http.HandleFunc("GET /xrpc/is.currents.graph.getBlocks", srv.GetBlocks)
 	registerLegacyAndAPI(http.DefaultServeMux, "DELETE /follow/{rkey}", srv.DeleteFollow)
 
 	registerLegacyAndAPI(http.DefaultServeMux, "POST /favourite", srv.CreateFavourite)
@@ -851,6 +854,7 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("POST /api/extract-images", srv.APIExtractImages)
 	http.HandleFunc("GET /api/recent-searches", srv.APIRecentSearches)
 	http.HandleFunc("POST /api/recent-searches", srv.APIRecentSearches)
+	http.HandleFunc("POST /api/recent-searches/remove", srv.APIRecentSearches)
 	http.HandleFunc("DELETE /api/recent-searches", srv.APIRecentSearches)
 	http.HandleFunc("GET /api/features/seen", srv.APIGetSeenFeatures)
 	http.HandleFunc("POST /api/features/seen/{key}", srv.APIMarkFeatureSeen)

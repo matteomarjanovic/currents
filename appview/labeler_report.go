@@ -9,12 +9,12 @@ import (
 	"time"
 
 	comatproto "github.com/bluesky-social/indigo/api/atproto"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/jackc/pgx/v5"
 )
 
 // XRPCCreateReport implements com.atproto.moderation.createReport.
-// The labeler accepts reports about is.currents.feed.save records (strongRef subject only).
-// account-level reports (admin.defs#repoRef) are out of scope for v1.
+// Accept both save strong references and account repo references.
 func (s *Server) XRPCCreateReport(w http.ResponseWriter, r *http.Request) {
 	reporterDID, err := s.optionalAuth(r)
 	if err != nil {
@@ -35,8 +35,37 @@ func (s *Server) XRPCCreateReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "reasonType required", http.StatusBadRequest)
 		return
 	}
+	if input.Subject != nil && input.Subject.AdminDefs_RepoRef != nil {
+		account := input.Subject.AdminDefs_RepoRef
+		if _, err := syntax.ParseDID(account.Did); err != nil || account.Did == reporterDID.String() {
+			http.Error(w, "invalid account", 400)
+			return
+		}
+		var reason string
+		if input.Reason != nil {
+			reason = *input.Reason
+		}
+		if len(reason) > 4096 {
+			http.Error(w, "report too long", 400)
+			return
+		}
+		var id int64
+		err := s.Store.pool.QueryRow(r.Context(), `WITH submitted AS (
+            INSERT INTO report(reporter_did,subject_uri,reason_type,reason_text)
+            VALUES($1,$2,$3,$4) RETURNING id,subject_uri
+        ) INSERT INTO review_item(source,source_ref,subject_uri,category)
+        SELECT 'report',id,subject_uri,'account' FROM submitted RETURNING source_ref`,
+			reporterDID.String(), account.Did, *input.ReasonType, reason).Scan(&id)
+		if err != nil {
+			http.Error(w, "unable to record report", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(comatproto.ModerationCreateReport_Output{Id: id, ReasonType: input.ReasonType, Reason: input.Reason, ReportedBy: reporterDID.String(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Subject: &comatproto.ModerationCreateReport_Output_Subject{AdminDefs_RepoRef: account}})
+		return
+	}
 	if input.Subject == nil || input.Subject.RepoStrongRef == nil {
-		http.Error(w, "subject must be com.atproto.repo.strongRef (record-level reports only)", http.StatusBadRequest)
+		http.Error(w, "expected a save or account reference", http.StatusBadRequest)
 		return
 	}
 	uri := input.Subject.RepoStrongRef.Uri

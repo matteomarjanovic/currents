@@ -42,7 +42,7 @@ export interface ActorProfileView {
 	supporter?: boolean;
 	followersCount?: number;
 	followsCount?: number;
-	viewer?: { following?: string; followedBy?: string };
+	viewer?: { following?: string; followedBy?: string; blocking?: string; blockedBy?: boolean };
 }
 
 export interface SaveAttribution {

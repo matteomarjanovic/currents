@@ -1339,6 +1339,9 @@ func (s *Server) CreateFollow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.denyBlocked(w, r, did.String(), body.Subject) {
+		return
+	}
 	out, err := comatproto.RepoCreateRecord(r.Context(), c, &comatproto.RepoCreateRecord_Input{
 		Collection: followNSID,
 		Repo:       did.String(),
@@ -1411,6 +1414,9 @@ func (s *Server) CreateFavourite(w http.ResponseWriter, r *http.Request) {
 	subjectURI, err := syntax.ParseATURI(body.SubjectURI)
 	if err != nil {
 		http.Error(w, "invalid subject URI", http.StatusBadRequest)
+		return
+	}
+	if s.denyBlocked(w, r, did.String(), subjectURI.Authority().String()) {
 		return
 	}
 	// You favourite other people's collections, not your own.
@@ -1560,6 +1566,9 @@ func (s *Server) CreateResave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.denyBlocked(w, r, did.String(), authorDID) {
+		return
+	}
 	// Acquire a blob ref for the viewer's repo, cheapest path first:
 	//  1. the client already uploaded it (rate-limit fallback's second call) — use its ref
 	//  2. the viewer already holds this blob — reuse the ref from one of their saves, no upload

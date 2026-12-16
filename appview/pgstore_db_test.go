@@ -98,7 +98,7 @@ func openTestStore(dsn string) (*PgStore, error) {
 func truncateAll(t *testing.T, s *PgStore) {
 	t.Helper()
 	_, err := s.pool.Exec(context.Background(), `
-		TRUNCATE save, collection, "user", follow, favourite_collection, pinned_collection,
+		TRUNCATE save, collection, "user", follow, actor_block, favourite_collection, pinned_collection,
 			global_feed_snapshot,
 			visual_identity, visual_identity_color, cluster, color_trial, seen_feature, recent_search, feed_pref, hidden_feed_image,
 			label, external_label, external_label_cursor, blob_moderation_state, review_item, report, moderation_event,
@@ -1644,7 +1644,11 @@ func TestRecentSearches(t *testing.T) {
 	srv := &Server{Store: newTestStore(t), CookieStore: sessions.NewCookieStore([]byte("recent-test"))}
 	call := func(user, method, body string, status int) []string {
 		t.Helper()
-		req := httptest.NewRequest(method, "/api/recent-searches", strings.NewReader(body))
+		path := "/api/recent-searches"
+		if method == "remove" {
+			method, path = "POST", path+"/remove"
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if user != "" {
 			token, err := srv.encodeSessionToken("did:plc:"+user, "session", user+".test")
 			if err != nil {
@@ -1677,6 +1681,13 @@ func TestRecentSearches(t *testing.T) {
 	}
 	for i := 0; i < 21; i++ {
 		call("bob", "POST", fmt.Sprintf(`{"q":"%d"}`, i), 204)
+	}
+	call("", "remove", `{"q":"trees"}`, 401)
+	call("alice", "remove", `{"q":""}`, 400)
+	call("alice", "remove", `{"q":"trees"}`, 204)
+	call("alice", "remove", `{"q":"trees"}`, 204)
+	if got := call("alice", "GET", "", 200); strings.Join(got, ",") != "clothes" {
+		t.Fatal(got)
 	}
 	call("alice", "DELETE", "", 204)
 	call("alice", "DELETE", "", 204)
