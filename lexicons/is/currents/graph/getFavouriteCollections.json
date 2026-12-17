@@ -14,6 +14,10 @@
             "format": "at-identifier",
             "description": "DID or handle of the actor whose favourited collections to list."
           },
+          "includeHierarchy": {
+            "type": "boolean",
+            "description": "Include section and parent context separately from favourited records."
+          },
           "limit": {
             "type": "integer",
             "minimum": 1,
@@ -33,6 +37,14 @@
           "properties": {
             "cursor": {
               "type": "string"
+            },
+            "hierarchy": {
+              "type": "array",
+              "description": "Sections of favourited collections and parents of favourited sections, excluding favourites on this page.",
+              "items": {
+                "type": "ref",
+                "ref": "is.currents.feed.defs#collectionView"
+              }
             },
             "collections": {
               "type": "array",

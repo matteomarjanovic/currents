@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/rand"
+	"slices"
 	"sync"
 )
 
@@ -38,13 +39,14 @@ const (
 )
 
 type feedCursor struct {
-	Version      int                    `json:"v"`
-	Mode         feedCursorMode         `json:"m"`
-	Initialized  bool                   `json:"i,omitempty"`
-	Collections  []feedCursorCollection `json:"c,omitempty"`
-	Seeds        []feedCursorSeed       `json:"s,omitempty"`
-	GlobalOffset int                    `json:"g,omitempty"`
-	SnapshotID   int64                  `json:"f,omitempty"`
+	Version       int                    `json:"v"`
+	Mode          feedCursorMode         `json:"m"`
+	Initialized   bool                   `json:"i,omitempty"`
+	CollectionURI string                 `json:"u,omitempty"`
+	Collections   []feedCursorCollection `json:"c,omitempty"`
+	Seeds         []feedCursorSeed       `json:"s,omitempty"`
+	GlobalOffset  int                    `json:"g,omitempty"`
+	SnapshotID    int64                  `json:"f,omitempty"`
 	// Seed controls source sampling, pool start offsets and interleaving in
 	// Personal, New worlds and collection feeds. It is minted on the first page
 	// and reused on continuation. General uses its shared ranking version instead.
@@ -129,7 +131,9 @@ func (c feedCursor) validate() error {
 			return fmt.Errorf("invalid negative cursor")
 		}
 	case feedCursorModeCollection:
-		if len(c.Collections) != 1 || len(c.Seeds) > 2 || c.SnapshotID != 0 || c.GlobalOffset != 0 {
+		if len(c.Collections) == 0 || len(c.Collections) > feedPersonalizedPoolCount ||
+			len(c.Seeds) > 2 || (len(c.Collections) > 1 && (c.CollectionURI == "" || len(c.Seeds) > 0)) ||
+			c.SnapshotID != 0 || c.GlobalOffset != 0 {
 			return fmt.Errorf("invalid collection feed cursor")
 		}
 	}
@@ -164,6 +168,10 @@ func decodeFeedCursor(raw string) (feedCursor, error) {
 	if err := cursor.validate(); err != nil {
 		return feedCursor{}, err
 	}
+	// Older collection cursors only carried the selected collection as their sole pool.
+	if cursor.Mode == feedCursorModeCollection && cursor.CollectionURI == "" {
+		cursor.CollectionURI = cursor.Collections[0].URI
+	}
 	return cursor, nil
 }
 
@@ -196,8 +204,18 @@ func feedPoolFetchLimit(limit int) int {
 }
 
 func (m *PgStore) collectionFeedPage(ctx context.Context, uri, viewer string, excludeSaved bool, limit int, cursor feedCursor) ([]SaveRow, string, error) {
-	canonical, err := m.GetCollectionFeedEmbedding(ctx, uri, viewer)
-	if err != nil || len(canonical) == 0 {
+	fresh := len(cursor.Collections) == 0
+	if fresh {
+		cursor.Seed = newFeedSeed()
+	}
+	var pinned []string
+	offsets := make(map[string]int)
+	for _, col := range cursor.Collections {
+		pinned = append(pinned, col.URI)
+		offsets[col.URI] = col.Offset
+	}
+	cols, err := m.GetCollectionFeedSources(ctx, uri, viewer, cursor.Seed, pinned)
+	if err != nil || len(cols) == 0 {
 		return nil, "", err
 	}
 
@@ -206,21 +224,23 @@ func (m *PgStore) collectionFeedPage(ctx context.Context, uri, viewer string, ex
 		embedding []float32
 		err       error
 	}
-	sources := []source{{pool: feedCandidatePool{Key: uri, Weight: 3}, embedding: canonical}}
-	fresh := len(cursor.Collections) == 0
-	if fresh {
-		cursor.Seed = newFeedSeed()
-	} else {
-		sources[0].pool.Offset = cursor.Collections[0].Offset
+	var sources []source
+	for _, col := range cols {
+		sources = append(sources, source{
+			pool:      feedCandidatePool{Key: col.URI, Weight: 1, Offset: offsets[col.URI]},
+			embedding: col.Embedding,
+		})
 	}
-	if fresh || len(cursor.Seeds) > 0 {
+	// A single source keeps the original medoid + two image samples mix.
+	if len(cols) == 1 && (fresh || len(cursor.Seeds) > 0) {
+		sources[0].pool.Weight = 3
 		var ids []string
 		offsets := make(map[string]int, len(cursor.Seeds))
 		for _, sample := range cursor.Seeds {
 			ids = append(ids, sample.VisualIdentityID)
 			offsets[sample.VisualIdentityID] = sample.Offset
 		}
-		samples, err := m.GetCollectionFeedSamples(ctx, uri, canonical, cursor.Seed, ids)
+		samples, err := m.GetCollectionFeedSamples(ctx, cols[0].URI, cols[0].Embedding, cursor.Seed, ids)
 		if err != nil {
 			return nil, "", err
 		}
@@ -267,16 +287,17 @@ func (m *PgStore) collectionFeedPage(ctx context.Context, uri, viewer string, ex
 	}
 	rows := buildFeedPage(rand.New(rand.NewSource(cursor.Seed^feedMixSeedSalt)), pools, limit)
 
-	cursor.Collections = []feedCursorCollection{{URI: uri, Offset: pools[0].nextOffset()}}
+	cursor.CollectionURI = uri
+	cursor.Collections = nil
 	cursor.Seeds = nil
-	hasMore := pools[0].hasMoreAfterPage()
-	for _, pool := range pools[1:] {
-		if pool.hasMoreAfterPage() {
-			hasMore = true
+	for i, pool := range pools {
+		if i < len(cols) {
+			cursor.Collections = append(cursor.Collections, feedCursorCollection{URI: pool.Key, Offset: pool.nextOffset()})
+		} else if pool.hasMoreAfterPage() {
 			cursor.Seeds = append(cursor.Seeds, feedCursorSeed{VisualIdentityID: pool.Key, Offset: pool.nextOffset()})
 		}
 	}
-	if !hasMore {
+	if !slices.ContainsFunc(pools, (*feedCandidatePool).hasMoreAfterPage) {
 		return rows, "", nil
 	}
 	next, err := encodeFeedCursor(cursor)

@@ -213,3 +213,54 @@ test('mobile: a section can be moved back out to the top level', async ({ page }
 
 	await expect.poll(() => put).toContain('"parent":""');
 });
+
+test('a collection with only sections opens the section bar and links into its grid', async ({
+	page
+}) => {
+	await mockApi(page);
+	await page.goto(`/organize?c=${encodeURIComponent(TRAVEL)}`);
+	const bar = page.getByRole('navigation', { name: 'Collection sections' });
+	const toggle = bar.getByRole('button', { name: /Sections/ });
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await expect(bar.getByText('3 saves')).toBeVisible();
+	await expect(page.getByText(/No images saved directly here/)).toBeVisible();
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(bar.getByText('3 saves')).toBeHidden();
+	await bar.getByRole('link', { name: 'Kyoto' }).click();
+	await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(KYOTO)}`);
+	await expect(bar).toHaveCount(0);
+});
+
+test('sections stay compact and fixed above a scrolling collection', async ({ page }) => {
+	await mockApi(page);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.route(`${APPVIEW}/xrpc/is.currents.feed.getCollectionSaves?**`, (route) =>
+		route.fulfill({
+			json: {
+				saves: Array.from({ length: 30 }, (_, i) => ({
+					uri: `at://${me.did}/is.currents.feed.save/s${i}`,
+					author: me,
+					content: {
+						$type: 'is.currents.content.defs#imageView',
+						imageUrl: `${APPVIEW}/img/${me.did}/bafy${i}`,
+						width: 400,
+						height: 500
+					}
+				}))
+			}
+		})
+	);
+	await page.goto(`/organize?c=${encodeURIComponent(TRAVEL)}`);
+	const bar = page.getByRole('navigation', { name: 'Collection sections' });
+	const toggle = bar.getByRole('button', { name: /Sections/ });
+	const grid = page.locator('[data-organize-scroll]');
+	await expect(grid.locator('[data-uri]').first()).toBeVisible();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	const before = await bar.boundingBox();
+	await grid.evaluate((el) => el.scrollTo(0, 500));
+	await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBe(500);
+	expect(await bar.boundingBox()).toEqual(before);
+	await toggle.click();
+	await expect(bar.getByText('3 saves')).toBeVisible();
+});

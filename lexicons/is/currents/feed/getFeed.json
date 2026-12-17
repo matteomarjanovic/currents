@@ -17,7 +17,7 @@
           "collection": {
             "type": "string",
             "format": "at-uri",
-            "description": "Tune the feed to one of the authenticated viewer's own or favourited collections. Cannot be combined with nonzero personalization."
+            "description": "Tune the feed to the viewer's own or favourited collection, including its sections, or choose a single section. Cannot be combined with nonzero personalization."
           },
           "personalized": {
             "type": "string",

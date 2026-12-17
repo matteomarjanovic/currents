@@ -361,3 +361,74 @@ test('a failed feed request can be refreshed', async ({ page }) => {
 	await page.getByRole('button', { name: 'Refresh feed', exact: true }).click();
 	await expect(page.locator('img[alt="general-tile-1"]')).toBeVisible();
 });
+
+for (const width of [393, 1280]) {
+	test(`collection feed browses by parent and finds sections directly at ${width}px`, async ({
+		page
+	}) => {
+		await mockApi(page);
+		const root = collections[0];
+		const section = { ...root, name: 'Kyoto', uri: root.uri + '-kyoto', parentUri: root.uri };
+		await page.addInitScript(
+			(uri) => localStorage.setItem('lastUsedCollectionUri', uri),
+			section.uri
+		);
+		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
+			route.fulfill({ json: { collections: [section, root] } })
+		);
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto('/explore/general');
+		const trigger = page.getByRole('button', { name: /^Collection based/ });
+		await trigger.click();
+		const list = page
+			.getByRole('dialog')
+			.filter({ has: page.getByRole('tab', { name: 'My collections' }) });
+		const option = (name: RegExp) => list.getByRole('option', { name });
+		await expect(option(/Kyoto/)).toHaveCount(0);
+		await option(/Test Collection.*1 section/).click();
+		await expect(option(/Kyoto/)).toBeVisible();
+		await list.getByRole('button', { name: 'All collections' }).click();
+		await expect(option(/Kyoto/)).toHaveCount(0);
+		const search = list.getByRole('combobox');
+		await search.fill('kYo');
+		await expect(option(/Kyoto.*Section in Test Collection/)).toBeVisible();
+		await search.press('Enter');
+		await expect(trigger).toHaveAccessibleName('Collection based: Kyoto');
+		expect(new URL(page.url()).searchParams.get('collection')).toBe(section.uri);
+		await trigger.click();
+		await option(/Test Collection/).click();
+		await expect(option(/Kyoto/)).toHaveAttribute('data-checked', 'true');
+		await option(/Whole collection/).click();
+		await expect(trigger).toHaveAccessibleName('Collection based: Test Collection');
+		expect(new URL(page.url()).searchParams.get('collection')).toBe(root.uri);
+		expect(await page.evaluate(() => localStorage.getItem('lastUsedCollectionUri'))).toBe(
+			section.uri
+		);
+	});
+}
+
+test('favourites group sections and only offer whole collections that were favourited', async ({
+	page
+}) => {
+	await mockApi(page);
+	const root = { ...favourite, name: 'Art' };
+	const section = { ...root, name: 'Ink', uri: root.uri + '-ink', parentUri: root.uri };
+	const other = { ...root, name: 'Travel', uri: root.uri + '-travel' };
+	const city = { ...other, name: 'Kyoto', uri: other.uri + '-kyoto', parentUri: other.uri };
+	await page.route(`${APPVIEW}/xrpc/is.currents.graph.getFavouriteCollections?**`, (route) =>
+		route.fulfill({ json: { collections: [root, city], hierarchy: [section, other] } })
+	);
+	await page.goto('/explore/general');
+	await page.getByRole('button', { name: 'Collection based' }).click();
+	await page.getByRole('tab', { name: 'Favourites' }).click();
+	const option = (name: RegExp) => page.getByRole('option', { name });
+	await expect(option(/Kyoto|Ink/)).toHaveCount(0);
+	await option(/Travel/).click();
+	await expect(option(/Whole collection/)).toHaveCount(0);
+	await expect(option(/Kyoto/)).toBeVisible();
+	await page.getByRole('button', { name: 'All collections' }).click();
+	await option(/Art/).click();
+	await expect(option(/Whole collection/)).toBeVisible();
+	await option(/Ink/).click();
+	await expect(page.getByRole('button', { name: 'Collection based: Ink' })).toBeVisible();
+});

@@ -913,6 +913,10 @@ func TestCollectionsByImportance(t *testing.T) {
 	small := mkCollection("small", true)  // 1 save → lower score
 	noEmb := mkCollection("noemb", false) // saves but no canonical embedding → excluded
 
+	// A section competes on its own saves even when its parent has none.
+	parent := mkCollection("empty-parent", false)
+	seedCollection(t, s, big, viewer, "big", parent, testBase)
+
 	seedImageSave(t, s, saveURI("b1"), viewer, big, "blob-b1", 0.5, testBase)
 	seedImageSave(t, s, saveURI("b2"), viewer, big, "blob-b2", 0.5, testBase)
 	seedImageSave(t, s, saveURI("b3"), viewer, big, "blob-b3", 0.5, testBase)
@@ -1697,4 +1701,52 @@ func TestRecentSearches(t *testing.T) {
 	if got := call("bob", "GET", "", 200); len(got) != 20 || got[0] != "20" || got[19] != "1" {
 		t.Fatal(got)
 	}
+}
+
+func TestFavouriteHierarchyAndFeedScope(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const author = "did:plc:author"
+	const viewer = "did:plc:viewer"
+	const root = "at://did:plc:author/is.currents.feed.collection/travel"
+	const kyoto = root + "-kyoto"
+	const osaka = root + "-osaka"
+	seedCollection(t, s, root, author, "Travel", "", testBase)
+	seedCollection(t, s, kyoto, author, "Kyoto", root, testBase)
+	seedCollection(t, s, osaka, author, "Osaka", root, testBase)
+	seedCollection(t, s, root+"-other", "did:plc:other", "Wrong author", root, testBase)
+	_, _, emb := seedFeedImage(t, s, 1, testBase)
+	for _, uri := range []string{kyoto, osaka} {
+		if err := s.UpdateCollectionEmbedding(ctx, uri, emb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	related, err := s.GetFavouriteHierarchy(ctx, []CollectionRow{{URI: kyoto}})
+	if err != nil || len(related) != 1 || related[0].URI != root {
+		t.Fatalf("section context: %+v, %v", related, err)
+	}
+	related, err = s.GetFavouriteHierarchy(ctx, []CollectionRow{{URI: root}, {URI: kyoto}})
+	if err != nil || len(related) != 1 || related[0].URI != osaka || related[0].ParentURI != root {
+		t.Fatalf("root context: %+v, %v", related, err)
+	}
+	fav := func(uri, key string) {
+		t.Helper()
+		if err := s.UpsertFavourite(ctx, "at://did:plc:viewer/is.currents.graph.favourite/"+key, viewer, uri); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(uri string, want int) {
+		t.Helper()
+		got, err := s.GetCollectionFeedSources(ctx, uri, viewer, 1, nil)
+		if err != nil || len(got) != want {
+			t.Fatalf("feed for %s: got %v, want %d sources, err=%v", uri, uris(got), want, err)
+		}
+	}
+	fav(kyoto, "section")
+	check(kyoto, 1)
+	check(root, 0)
+	check(osaka, 0)
+	fav(root, "parent")
+	check(root, 2)
+	check(osaka, 1)
 }

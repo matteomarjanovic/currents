@@ -1480,6 +1480,17 @@ func (s *Server) XRPCGetFavouriteCollections(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	count := len(rows)
+	if count > 0 && r.URL.Query().Get("includeHierarchy") == "true" {
+		related, err := s.Store.GetFavouriteHierarchy(r.Context(), rows)
+		if err != nil {
+			slog.Error("GetFavouriteHierarchy", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		rows = append(rows, related...)
+	}
+
 	type profileView struct {
 		DID         string `json:"did"`
 		Handle      string `json:"handle"`
@@ -1546,9 +1557,10 @@ func (s *Server) XRPCGetFavouriteCollections(w http.ResponseWriter, r *http.Requ
 	type response struct {
 		Cursor      string           `json:"cursor,omitempty"`
 		Collections []collectionView `json:"collections"`
+		Hierarchy   []collectionView `json:"hierarchy,omitempty"`
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response{Cursor: nextCursor, Collections: views})
+	json.NewEncoder(w).Encode(response{Cursor: nextCursor, Collections: views[:count], Hierarchy: views[count:]})
 }
 
 // xrpcFollowList serves both getFollowers (actors following the subject) and
@@ -1812,7 +1824,7 @@ func (s *Server) XRPCGetFeed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := decoded.validateForMode(requestedMode); err != nil ||
-			(requestedMode == feedCursorModeCollection && decoded.Collections[0].URI != collectionURI) {
+			(requestedMode == feedCursorModeCollection && decoded.CollectionURI != collectionURI) {
 			writeInvalidRequest("invalid cursor")
 			return
 		}

@@ -254,7 +254,11 @@ The feed is implemented as a small set of candidate pools, mixed together with w
 
 ### Collection-based feed
 
-The `collection` parameter tunes the feed to one collection owned or favourited by the signed-in viewer. Each refresh takes its medoid and samples up to two other distinct embedded images from that same collection. The medoid's pool has weight 3, and each sampled pool has weight 1. As in Personal, each pool starts at a seeded offset, bounded to retain enough candidates on the first page. The cursor holds the chosen collection, sample identities, seed, and per-pool offsets so pagination continues the same mix. Retrieval uses the same cosine-distance index, viewer exclusions, and moderation as Personal. Collections without a canonical embedding return an empty feed. Explore shows Personal, General, and Collection based. Negative personalization remains available through the API.
+The `collection` parameter tunes the feed to a collection or section owned or favourited by the viewer. Favouriting a collection also lets the viewer choose an individual section. Favouriting just a section grants no access to the parent feed or sibling feeds.
+
+For a whole collection, direct saves and each section with a canonical embedding are separate sources. A seeded draw picks up to three sources without replacement, each with the same chance regardless of size. Their medoids contribute equal-weight pools. This works even if the parent has no direct saves. Choosing a section limits the candidates to that section. When only one source is available, its medoid has weight 3 and up to two other distinct images sampled from it have weight 1 each.
+
+As in Personal, each pool starts at a seeded offset, bounded to retain enough candidates on the first page. The cursor holds the requested URI, selected source URIs, sample identities, seed, and per-pool offsets. Pagination rechecks ownership, favourites and section membership without drawing replacements. Retrieval uses the same cosine-distance index, viewer exclusions, and moderation as Personal. The feed is empty if no eligible source has a canonical embedding. Explore shows Personal, General, and Collection based. Negative personalization remains available through the API.
 
 ### Global pool (`personalized = 0`)
 
@@ -288,7 +292,7 @@ Positive personalization builds up to 3 personalized pools from the viewer's own
 	importance = SUM(exp(−0.01 × age_in_days))
 	```
 
-	This is computed over the viewer's saves in each collection. Collections excluded under **Settings → Feed** are removed before ranking, so they cannot seed either personalized mode. Only collections with a precomputed `canonical_embedding` are eligible. Rather than taking a hard top-3, the feed takes the top `feedCollectionCandidatePool` (5) candidates and **samples 3 without replacement, weighted by importance**, using a per-request seed (see *Refresh variety* below). Bigger/more-recent collections are still favoured, but the selected set rotates between refreshes — and a smaller, less-important collection surfaces sometimes instead of never.
+	This is computed independently for each destination URI, including sections. A parent with no direct saves uses no candidate slot. Its sections can qualify on their own. Collections excluded under **Settings → Feed** are removed before ranking, so they cannot seed either personalized mode. Only collections with a precomputed `canonical_embedding` are eligible. Rather than taking a hard top-3, the feed takes the top `feedCollectionCandidatePool` (5) candidates and **samples 3 without replacement, weighted by importance**, using a per-request seed (see *Refresh variety* below). Bigger/more-recent collections are still favoured, but the selected set rotates between refreshes — and a smaller, less-important collection surfaces sometimes instead of never.
 
 2. Each selected collection contributes its `canonical_embedding`, which is the **medoid** of that collection's saves' embeddings: the real embedding with minimum total cosine distance to all others.
 

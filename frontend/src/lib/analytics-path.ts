@@ -52,3 +52,8 @@ export function shouldTrackAnalyticsPath(raw: string, base = 'https://currents.i
 		return false;
 	}
 }
+
+// Stardust reads location.pathname directly and has no before-send hook.
+export function shouldTrackStardustPath(pathname: string): boolean {
+	return shouldTrackAnalyticsPath(pathname) && normalizedPath(pathname) === pathname;
+}

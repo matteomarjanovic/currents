@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	sanitizeAnalyticsReferrer,
 	sanitizeAnalyticsUrl,
-	shouldTrackAnalyticsPath
+	shouldTrackAnalyticsPath,
+	shouldTrackStardustPath
 } from './analytics-path';
 
 describe('sanitizeAnalyticsUrl', () => {
@@ -56,4 +57,19 @@ describe('shouldTrackAnalyticsPath', () => {
 		expect(shouldTrackAnalyticsPath('/moderation/queue/123')).toBe(false);
 		expect(shouldTrackAnalyticsPath('/explore/general')).toBe(true);
 	});
+});
+
+it('only sends Stardust paths that need no redaction', () => {
+	for (const path of [
+		'/admin',
+		'/moderation/queue',
+		'/search/saves/red',
+		'/profile/alice',
+		'/save/123',
+		'/collection/abc'
+	]) {
+		expect(shouldTrackStardustPath(path)).toBe(false);
+	}
+	expect(shouldTrackStardustPath('/explore/collection')).toBe(true);
+	expect(shouldTrackStardustPath('/organize')).toBe(true);
 });

@@ -7,12 +7,15 @@ import type { CollectionView } from '$lib/types';
 // which only holds the viewer's own collections).
 export const favouriteCollections = $state({
 	items: [] as CollectionView[],
+	// Navigation context only. These extra parents and sections are not favourites.
+	tree: [] as CollectionView[],
 	loaded: false
 });
 
 export async function loadFavouriteCollections(did: string) {
 	const items: CollectionView[] = [];
-	const params = new URLSearchParams({ actor: did, limit: '100' });
+	const hierarchy: CollectionView[] = [];
+	const params = new URLSearchParams({ actor: did, limit: '100', includeHierarchy: 'true' });
 	let cursor: string | undefined;
 	do {
 		if (cursor) params.set('cursor', cursor);
@@ -20,8 +23,13 @@ export async function loadFavouriteCollections(did: string) {
 		if (!res.ok) return;
 		const data = await res.json();
 		items.push(...(data.collections ?? []));
+		hierarchy.push(...(data.hierarchy ?? []));
 		cursor = data.cursor;
 	} while (cursor);
+	// A relative on one page may itself be a favourite on a later page.
+	const tree = new Map(items.map((item) => [item.uri, item]));
+	for (const item of hierarchy) if (!tree.has(item.uri)) tree.set(item.uri, item);
+	favouriteCollections.tree = [...tree.values()];
 	favouriteCollections.items = items;
 	favouriteCollections.loaded = true;
 }

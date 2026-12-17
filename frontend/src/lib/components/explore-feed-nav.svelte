@@ -18,7 +18,7 @@
 	const viewer = $derived(auth.checked ? auth.user : page.data.viewer);
 	const activeCollection = $derived(
 		collections.items.find((item) => item.uri === collection) ??
-			favouriteCollections.items.find((item) => item.uri === collection)
+			favouriteCollections.tree.find((item) => item.uri === collection)
 	);
 
 	$effect(() => {

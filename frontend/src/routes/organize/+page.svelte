@@ -141,7 +141,7 @@
 	}
 
 	// Resolve against own + favourited collections (a selection can be either).
-	let known = $derived([...collections.items, ...favouriteCollections.items]);
+	let known = $derived([...collections.items, ...favouriteCollections.tree]);
 	let selected = $derived(known.find((c) => c.uri === selectedUri) ?? null);
 	let parent = $derived(
 		selected?.parentUri ? (known.find((c) => c.uri === selected!.parentUri) ?? null) : null
