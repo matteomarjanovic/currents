@@ -75,6 +75,38 @@ test.describe('desktop collection previews', () => {
 		await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(collection.uri)}`);
 	});
 
+	test('the section bar previews images below both expanded and compact links', async ({
+		page
+	}, testInfo) => {
+		await mockApi(page);
+		const previews = ['feed-chair', 'feed-interior', 'feed-bedroom', 'feed-lamps'].map((name) => ({
+			url: 'http://localhost:5173/landing/' + name + '.webp'
+		}));
+		const rooms = { ...section, name: 'Living rooms', previews, saveCount: 8 };
+		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
+			route.fulfill({ json: { collections: [collection, rooms, empty] } })
+		);
+		await page.goto(`/organize?c=${encodeURIComponent(collection.uri)}`);
+		const bar = page.getByRole('navigation', { name: 'Collection sections' });
+		const link = bar.getByRole('link', { name: /Living rooms/ });
+		const card = page.locator(`[data-collection-hover-card="${rooms.uri}"]`);
+		await link.hover();
+		await expect(card).toContainText('8 saves');
+		await expect(card.locator('img')).toHaveCount(4);
+		expect((await card.boundingBox())!.y).toBeGreaterThan((await link.boundingBox())!.y);
+		await card.hover();
+		await expect(card).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(card).toHaveCount(0);
+		await bar.getByRole('button', { name: /Sections/ }).click();
+		await link.hover();
+		await expect(card).toBeVisible();
+		await page.screenshot({ path: testInfo.outputPath('section-preview.png') });
+		await link.click();
+		await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(rooms.uri)}`);
+		await expect(card).toHaveCount(0);
+	});
+
 	test('moving near the next row replaces the previous preview', async ({ page }) => {
 		await mockApi(page);
 		await page.goto('/organize');
