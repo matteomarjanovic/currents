@@ -36,7 +36,7 @@
 </script>
 
 <Drawer.Root bind:open>
-	<Drawer.Content>
+	<Drawer.Content class={view === 'collections' ? 'before:rounded-collection-drawer' : undefined}>
 		{#if view === 'actions'}
 			<Drawer.Header>
 				<Drawer.Title>Quick actions</Drawer.Title>
@@ -78,8 +78,8 @@
 				<Drawer.Description>Choose a collection, section, or your profile.</Drawer.Description>
 			</Drawer.Header>
 			<div
-				class="max-h-[60vh] touch-auto overflow-y-auto overscroll-contain px-4"
-				style="padding-bottom: calc(env(safe-area-inset-bottom) + 1rem)"
+				class="max-h-[60vh] touch-auto overflow-y-auto overscroll-contain px-1.5"
+				style="padding-bottom: calc(env(safe-area-inset-bottom) + 0.375rem)"
 				use:drawerScrollSwipe={() => (open = false)}
 			>
 				<CollectionSelector

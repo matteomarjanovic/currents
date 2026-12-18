@@ -23,7 +23,6 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
-	import Plus from '@lucide/svelte/icons/plus';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import User from '@lucide/svelte/icons/user';
 	import CollectionCreateDialog from '$lib/components/collection-create-dialog.svelte';
@@ -169,7 +168,12 @@
 	let createParent = $state<CollectionView | null>(null);
 	// When set, the list shows this collection's sections instead of the roots.
 	let drillParent = $state<CollectionView | null>(null);
-	let feedQuery = $state('');
+	let searchText = $state('');
+	let searchInput = $state<HTMLInputElement | null>(null);
+	let rootSearch = '';
+	let rootScroll = 0;
+	let commandRoot = $state<HTMLDivElement | null>(null);
+	let results = $state<HTMLDivElement>();
 	let feedTab = $state('own');
 	$effect(() => {
 		onOpenChange?.(open);
@@ -179,7 +183,7 @@
 	$effect(() => {
 		if (!open) {
 			drillParent = null;
-			feedQuery = '';
+			searchText = '';
 		}
 	});
 
@@ -221,9 +225,36 @@
 		drillParent ? orderCollectionSelectorSections(items, drillParent.uri, selectorLastUsedUri) : []
 	);
 
-	function openFeedParent(parent: CollectionView | null) {
+	// One literal pattern drives both filtering and the highlighted substrings.
+	let query = $derived(searchText.trim());
+	let match = $derived(
+		query ? new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu') : null
+	);
+	let visibleSections = $derived(match ? drillSections.filter(matchesSearch) : drillSections);
+	function feedAuthor(col: CollectionView) {
+		return useFavourites ? col.author?.displayName || col.author?.handle || '' : '';
+	}
+	function matchesSearch(col: CollectionView) {
+		return !match || match.test(col.name) || match.test(feedAuthor(col));
+	}
+
+	function focusFeedSearch(event: Event) {
+		if (!feedPicker) return;
+		event.preventDefault();
+		searchInput?.focus({ preventScroll: true });
+	}
+
+	function openParent(parent: CollectionView | null) {
+		// Inline pickers borrow their host's scroller (upload, menus and quick actions).
+		const scroller = variant === 'inline' ? commandRoot!.parentElement! : results!;
+		if (parent) {
+			rootSearch = searchText;
+			rootScroll = scroller.scrollTop;
+		}
 		drillParent = parent;
-		feedQuery = '';
+		searchText = parent ? '' : rootSearch;
+		// The command list scrolls its highlighted option into view after rendering.
+		requestAnimationFrame(() => (scroller.scrollTop = parent ? 0 : rootScroll));
 	}
 
 	function sectionCount(uri: string): number {
@@ -425,44 +456,29 @@
 			})}
 			alt=""
 			loading="lazy"
-			class="size-9 shrink-0 rounded-md object-cover"
+			class="size-9 shrink-0 rounded-collection-preview object-cover"
 		/>
 	{:else}
-		<div class="size-9 shrink-0 rounded-md bg-muted"></div>
+		<div class="size-9 shrink-0 rounded-collection-preview bg-muted"></div>
 	{/if}
-{/snippet}
-
-<!-- A leaf row: clicking it saves (or selects) the collection. -->
-{#snippet saveRow(col: CollectionView, subtitle: string, bold: boolean)}
-	<button
-		class="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1.5 text-sm hover:bg-foreground/10"
-		onclick={() => toggleCollection(col.uri)}
-	>
-		{@render preview(col)}
-		<span class="flex flex-1 flex-col items-start truncate">
-			<span class="truncate {bold ? 'font-medium' : ''}">{col.name}</span>
-			{#if subtitle}
-				<span class="text-xs text-muted-foreground">{subtitle}</span>
-			{/if}
-		</span>
-		{#if showRowCheck(col.uri)}
-			<Check class="size-4 shrink-0" />
-		{/if}
-	</button>
 {/snippet}
 
 <!-- A collection with sections: clicking it drills into its sections. -->
 {#snippet navRow(root: CollectionView)}
 	{@const n = sectionCount(root.uri)}
+	{@const prefix = feedPicker ? feedAuthor(root) : 'Public'}
 	<button
-		class="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1.5 text-sm hover:bg-foreground/10"
-		onclick={() => (drillParent = root)}
+		class="flex w-full items-center gap-2.5 rounded-2xl p-1.5 text-sm hover:bg-foreground/10"
+		onkeydown={(event) => {
+			if (event.key === 'Enter') event.stopPropagation();
+		}}
+		onclick={() => openParent(root)}
 	>
 		{@render preview(root)}
 		<span class="flex flex-1 flex-col items-start truncate">
 			<span class="truncate">{root.name}</span>
 			<span class="text-xs text-muted-foreground">
-				Public • {n}
+				{prefix ? prefix + ' • ' : ''}{n}
 				{n === 1 ? 'section' : 'sections'}
 			</span>
 		</span>
@@ -473,79 +489,179 @@
 	</button>
 {/snippet}
 
-{#snippet feedOption(col: CollectionView, subtitle: string, count = 0)}
+{#snippet highlighted(label: string)}
+	{#if match}
+		{#each label.split(match) as part, i (i)}{#if i % 2}<strong>{part}</strong
+				>{:else}{part}{/if}{/each}
+	{:else}
+		{label}
+	{/if}
+{/snippet}
+
+{#snippet sectionsHeading()}
+	<span
+		class="block px-2 pt-3 pb-1 text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase"
+		>Sections</span
+	>
+{/snippet}
+
+{#snippet collectionOption(col: CollectionView, detail = '', count = 0)}
 	<Command.Item
 		value={col.uri}
-		keywords={[col.name, useFavourites ? col.author?.displayName || col.author?.handle || '' : '']}
+		aria-label={[col.name, detail].filter(Boolean).join(' ')}
 		data-checked={count ? showTreeCheck(col) : showRowCheck(col.uri)}
-		class="gap-2.5 rounded-2xl hover:bg-foreground/10 data-selected:bg-foreground/10"
-		onSelect={() => (count ? openFeedParent(col) : toggleCollection(col.uri))}
+		class="gap-2.5 rounded-2xl p-1.5 hover:bg-foreground/10 data-selected:bg-foreground/10"
+		onSelect={() => (count ? openParent(col) : toggleCollection(col.uri))}
 	>
 		{@render preview(col)}
 		<span class="flex min-w-0 flex-1 flex-col">
-			<span class="truncate">{col.name}</span>
-			{#if subtitle}<span class="truncate text-xs text-muted-foreground">{subtitle}</span>{/if}
+			<span class="truncate">{@render highlighted(col.name)}</span>
+			{#if detail}<span class="truncate text-xs text-muted-foreground">{detail}</span>{/if}
 		</span>
 		{#if count}<ChevronRight class="order-last size-4 text-muted-foreground" />{/if}
 	</Command.Item>
 {/snippet}
 
-{#snippet feedCollectionList()}
+{#snippet searchableList()}
 	<Command.Root
-		class="h-auto min-h-0 flex-1 gap-2 overflow-visible bg-transparent p-0"
+		bind:ref={commandRoot}
+		class="h-auto min-h-0 flex-1 gap-2 overflow-visible rounded-none bg-transparent {variant ===
+			'drawer' && !feedPicker
+			? 'max-h-[60vh] p-1.5'
+			: 'p-0'}"
 		disableInitialScroll
-		filter={(_, query, keywords) =>
-			keywords?.some((text) => text.toLowerCase().includes(query.trim().toLowerCase())) ? 1 : 0}
+		shouldFilter={false}
 	>
-		{#if drillParent}
-			<button
-				class="flex items-center gap-1.5 rounded-2xl px-2 py-1.5 text-sm font-medium hover:bg-foreground/10"
-				onclick={() => openFeedParent(null)}
-			>
-				<ChevronLeft class="size-4" /> All collections
-			</button>
-		{/if}
 		<div
-			class="shrink-0 [&_[data-slot=command-input-wrapper]]:p-0 [&_[data-slot=input-group]]:border-border [&_[data-slot=input-group]]:bg-foreground/10"
+			class="{variant === 'inline'
+				? 'sticky top-0 z-10 bg-popover'
+				: ''} flex shrink-0 items-center [&_[data-slot=command-input-wrapper]]:min-w-0 [&_[data-slot=command-input-wrapper]]:flex-1 [&_[data-slot=command-input-wrapper]]:p-0 [&_[data-slot=input-group]]:border-border [&_[data-slot=input-group]]:bg-foreground/10"
 		>
+			<div
+				inert={!drillParent}
+				class="shrink-0 motion-safe:transition-[width,opacity,translate] motion-safe:duration-200 motion-safe:ease-out {drillParent
+					? 'w-10.5 translate-x-0 opacity-100'
+					: 'w-0 -translate-x-2 opacity-0'}"
+			>
+				<Button
+					variant="ghost"
+					size="icon"
+					class="size-9 rounded-full"
+					aria-label="All collections"
+					onkeydown={(event) => {
+						if (event.key === 'Enter') event.stopPropagation();
+					}}
+					onclick={() => openParent(null)}
+				>
+					<ChevronLeft class="size-5" />
+				</Button>
+			</div>
 			<Command.Input
-				bind:value={feedQuery}
+				bind:ref={searchInput}
+				bind:value={searchText}
 				aria-label="Search collections"
 				placeholder="Search collections…"
 				class="max-md:text-base"
 			/>
+			{#if !feedPicker}
+				<Button
+					type="button"
+					size="icon"
+					class="ml-1.5 size-9 rounded-full"
+					aria-label={drillParent ? 'Create section' : 'Create new collection'}
+					onkeydown={(event) => {
+						if (event.key === 'Enter') event.stopPropagation();
+					}}
+					onclick={() => openCreate(drillParent)}
+				>
+					<FolderPlus class="size-5" />
+				</Button>
+			{/if}
 		</div>
-		<div
-			class="scrollbar-hide min-h-0 touch-auto overflow-y-auto overscroll-contain {variant ===
-			'drawer'
-				? 'max-h-[45dvh]'
-				: ''}"
-			use:drawerScrollSwipe={() => (open = false)}
-		>
-			<Command.List class="max-h-none overflow-visible">
-				<Command.Empty>No collections found.</Command.Empty>
-				{#if drillParent}
-					{#if !useFavourites || favouriteCollections.items.some((c) => c.uri === drillParent?.uri)}
-						{@render feedOption(drillParent, 'Whole collection')}
-					{/if}
-					{#each drillSections as section (section.uri)}
-						{@render feedOption(section, 'Section')}
-					{/each}
-				{:else}
-					{#each feedQuery.trim() ? items : topLevelEntries as col (col.uri)}
-						{@const count = sectionCount(col.uri)}
-						{@const author = useFavourites ? col.author?.displayName || col.author?.handle : ''}
-						{@const detail = col.parentUri
-							? sectionSubtitle(col)
-							: count
-								? `${count} ${count === 1 ? 'section' : 'sections'}`
-								: ''}
-						{@render feedOption(col, [author, detail].filter(Boolean).join(' • '), count)}
-					{/each}
-				{/if}
-			</Command.List>
-		</div>
+		{#if variant === 'inline'}
+			{@render resultList()}
+		{:else}
+			<div
+				bind:this={results}
+				class="scrollbar-hide min-h-0 touch-auto overflow-y-auto overscroll-contain {variant ===
+				'popover'
+					? 'pb-1.5'
+					: feedPicker
+						? 'max-h-[65dvh]'
+						: ''}"
+				use:drawerScrollSwipe={() => (open = false)}
+			>
+				{@render resultList()}
+			</div>
+		{/if}
 	</Command.Root>
+{/snippet}
+
+{#snippet resultList()}
+	<Command.List class="max-h-none overflow-visible">
+		<Command.Empty>No collections found.</Command.Empty>
+		{#if drillParent}
+			{#if matchesSearch(drillParent) && (!useFavourites || favouriteCollections.items.some((c) => c.uri === drillParent?.uri))}
+				{@render collectionOption(
+					drillParent,
+					feedPicker ? 'Whole collection' : 'Whole collection · Public'
+				)}
+			{/if}
+			{#if visibleSections.length}
+				{@render sectionsHeading()}
+				{#each visibleSections as section (section.uri)}
+					{@render collectionOption(section, feedPicker ? '' : 'Public')}
+				{/each}
+			{/if}
+		{:else}
+			{#if !feedPicker && !match}
+				<Command.Item
+					value="profile"
+					data-checked={showRowCheck(UNSORTED_URI)}
+					class="gap-2.5 rounded-2xl p-1.5 hover:bg-foreground/10 data-selected:bg-foreground/10"
+					onSelect={() => toggleCollection(UNSORTED_URI)}
+				>
+					<span
+						class="flex size-9 shrink-0 items-center justify-center rounded-collection-preview bg-muted"
+					>
+						<User class="size-4 text-muted-foreground" />
+					</span>
+					<span class="flex flex-1 flex-col items-start truncate">
+						<span class="truncate">Profile</span>
+						<span class="text-xs text-muted-foreground">Save without a collection</span>
+					</span>
+				</Command.Item>
+			{/if}
+			{#each topLevelEntries as col (col.uri)}
+				{@const count = sectionCount(col.uri)}
+				{@const children = match ? childrenByParent.get(col.uri)?.filter(matchesSearch) : null}
+				{#if col.parentUri}
+					{#if !match}
+						{@render collectionOption(col, sectionSubtitle(col))}
+					{/if}
+				{:else if matchesSearch(col)}
+					{@const detail = count ? `${count} ${count === 1 ? 'section' : 'sections'}` : ''}
+					{@render collectionOption(
+						col,
+						[feedPicker ? feedAuthor(col) : 'Public', detail].filter(Boolean).join(' • '),
+						count
+					)}
+				{:else if children?.length}
+					<!-- Keep Enter on the first actual match when the parent is just context. -->
+					{@render navRow(col)}
+				{/if}
+				{#if children?.length}
+					<div role="group" aria-label={col.name} class="ml-10">
+						{#each children as section (section.uri)}
+							<div class="branch">
+								{@render collectionOption(section, feedPicker ? '' : 'Public')}
+							</div>
+						{/each}
+					</div>
+				{/if}
+			{/each}
+		{/if}
+	</Command.List>
 {/snippet}
 
 {#snippet feedCollectionTabs()}
@@ -553,8 +669,11 @@
 		'h-full hover:bg-foreground/8 data-active:bg-primary data-active:text-primary-foreground data-active:shadow-sm data-active:hover:bg-primary data-active:hover:text-primary-foreground dark:data-active:bg-primary dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground'}
 	<Tabs.Root
 		bind:value={feedTab}
-		onValueChange={() => openFeedParent(null)}
-		class="min-h-0 gap-2 p-1.5 {variant === 'popover' ? 'max-h-[40dvh]' : ''}"
+		onValueChange={() => {
+			drillParent = null;
+			searchText = '';
+		}}
+		class="min-h-0 gap-2 p-1.5 {variant === 'popover' ? 'max-h-[70dvh] pb-0' : ''}"
 	>
 		<Tabs.List
 			aria-label="Collection sources"
@@ -565,12 +684,12 @@
 		</Tabs.List>
 		<Tabs.Content value="own" class="min-h-0 flex-col data-[state=active]:flex">
 			{#if feedTab === 'own'}
-				{@render feedCollectionList()}
+				{@render searchableList()}
 			{/if}
 		</Tabs.Content>
 		<Tabs.Content value="favourites" class="min-h-0 flex-col data-[state=active]:flex">
 			{#if feedTab === 'favourites'}
-				{@render feedCollectionList()}
+				{@render searchableList()}
 			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
@@ -579,66 +698,8 @@
 {#snippet collectionList()}
 	{#if feedPicker}
 		{@render feedCollectionTabs()}
-	{:else if drillParent}
-		{@const dp = drillParent}
-		<button
-			class="flex w-full items-center gap-1.5 rounded-2xl px-2 py-1.5 text-sm font-medium hover:bg-foreground/10"
-			onclick={() => (drillParent = null)}
-		>
-			<ChevronLeft class="size-4 shrink-0" />
-			<span class="truncate">All collections</span>
-		</button>
-		{@render saveRow(dp, 'Whole collection', true)}
-		<!-- Sections -->
-		<span class="block px-2 pt-3 text-xs text-muted-foreground">Sections</span>
-		<button
-			class="flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-sm hover:bg-foreground/10"
-			onclick={() => openCreate(dp)}
-		>
-			<FolderPlus class="size-4 shrink-0" />
-			<span class="truncate">Create section</span>
-		</button>
-		{#each drillSections as sec (sec.uri)}
-			{@render saveRow(sec, 'Public', false)}
-		{/each}
 	{:else}
-		<!-- Save directly to the profile, with no collection ("unsorted"). -->
-		<button
-			class="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1.5 text-sm hover:bg-foreground/10"
-			onclick={() => toggleCollection(UNSORTED_URI)}
-		>
-			<span class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted">
-				<User class="size-4 text-muted-foreground" />
-			</span>
-			<span class="flex flex-1 flex-col items-start truncate">
-				<span class="truncate">Profile</span>
-				<span class="text-xs text-muted-foreground">Save without a collection</span>
-			</span>
-			{#if showRowCheck(UNSORTED_URI)}
-				<Check class="size-4 shrink-0" />
-			{/if}
-		</button>
-		<button
-			class="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1.5 text-sm hover:bg-foreground/10"
-			onclick={() => openCreate(null)}
-		>
-			<span class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted">
-				<Plus class="size-4 text-muted-foreground" />
-			</span>
-			<span class="flex flex-1 flex-col items-start truncate">
-				<span class="truncate">Create new collection</span>
-				<span class="text-xs text-muted-foreground">Group your saves</span>
-			</span>
-		</button>
-		{#each topLevelEntries as entry (entry.uri)}
-			{#if entry.parentUri}
-				{@render saveRow(entry, sectionSubtitle(entry), false)}
-			{:else if sectionCount(entry.uri) > 0}
-				{@render navRow(entry)}
-			{:else}
-				{@render saveRow(entry, 'Public', false)}
-			{/if}
-		{/each}
+		{@render searchableList()}
 	{/if}
 {/snippet}
 
@@ -663,12 +724,13 @@
 				{/snippet}
 			</Popover.Trigger>
 			<Popover.Content
+				onOpenAutoFocus={focusFeedSearch}
 				align="start"
 				role={feedPicker ? 'dialog' : undefined}
 				aria-label={feedPicker ? 'Choose a collection' : undefined}
-				class="scrollbar-hide gap-0 bg-popover/70 backdrop-blur-2xl backdrop-saturate-150 {feedPicker
+				class="scrollbar-hide gap-0 rounded-collection-panel bg-popover/70 backdrop-blur-2xl backdrop-saturate-150 {feedPicker
 					? 'overflow-hidden p-0'
-					: 'max-h-[40vh] overflow-y-auto p-1.5'}"
+					: 'max-h-[40vh] overflow-hidden p-1.5 pb-0'}"
 			>
 				{@render collectionList()}
 			</Popover.Content>
@@ -701,15 +763,17 @@
 	>
 		<span class="flex min-w-0 items-center justify-center gap-2.5">
 			{#if recommendationPending}
-				<span class="size-9 shrink-0 rounded-md bg-muted"></span>
+				<span class="size-9 shrink-0 rounded-collection-preview bg-muted"></span>
 			{:else if selectedCollection}
 				{@render preview(selectedCollection)}
 			{:else if selectedCollectionUri === UNSORTED_URI}
-				<span class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted">
+				<span
+					class="flex size-9 shrink-0 items-center justify-center rounded-collection-preview bg-muted"
+				>
 					<User class="size-4 text-muted-foreground" />
 				</span>
 			{:else}
-				<span class="size-9 shrink-0 rounded-md bg-muted"></span>
+				<span class="size-9 shrink-0 rounded-collection-preview bg-muted"></span>
 			{/if}
 			<span class="flex min-w-0 flex-col items-start text-left">
 				<span class="max-w-full truncate text-sm font-medium">{selectedName}</span>
@@ -745,9 +809,10 @@
 			{/snippet}
 		</Drawer.Trigger>
 		<Drawer.Content
+			onOpenAutoFocus={focusFeedSearch}
 			class={feedPicker
-				? 'before:bg-popover/75 before:backdrop-blur-2xl before:backdrop-saturate-150'
-				: undefined}
+				? 'before:rounded-collection-drawer before:bg-popover/75 before:backdrop-blur-2xl before:backdrop-saturate-150 data-[vaul-drawer-direction=bottom]:max-h-[92dvh]'
+				: 'before:rounded-collection-drawer'}
 		>
 			<Drawer.Header>
 				<Drawer.Title>
@@ -773,17 +838,8 @@
 					{/if}
 				</Drawer.Description>
 			</Drawer.Header>
-			{#if feedPicker}
-				{@render feedCollectionTabs()}
-			{:else}
-				<div
-					class="max-h-[60vh] touch-auto overflow-y-auto overscroll-contain p-1.5"
-					use:drawerScrollSwipe={() => (open = false)}
-				>
-					{@render collectionList()}
-				</div>
-			{/if}
-			<Drawer.Footer>
+			{@render collectionList()}
+			<Drawer.Footer class="px-1.5 pb-1.5">
 				<Drawer.Close>
 					{#snippet child({ props })}
 						<Button {...props} variant="outline">Done</Button>
@@ -802,3 +858,28 @@
 		onCreated={handleCreated}
 	/>
 {/if}
+
+<style>
+	.branch {
+		position: relative;
+	}
+	.branch::before,
+	.branch:not(:last-child)::after {
+		content: '';
+		position: absolute;
+		left: -1rem;
+		border-color: color-mix(in srgb, var(--foreground) 25%, transparent);
+		border-left-width: 1px;
+	}
+	.branch::before {
+		top: 0;
+		bottom: 50%;
+		width: 1rem;
+		border-bottom-width: 1px;
+		border-bottom-left-radius: 12px;
+	}
+	.branch:not(:last-child)::after {
+		top: calc(50% - 12px);
+		bottom: 0;
+	}
+</style>

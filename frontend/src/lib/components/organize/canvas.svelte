@@ -931,7 +931,7 @@
 			<!-- Scroll on an inner div so the SubContent's frosted background (tint +
 			     backdrop-blur) stays fixed and covers every row; scrolling the panel
 			     itself drags the blur layer away, leaving revealed rows see-through. -->
-			<Menu.SubContent class="w-64 overflow-hidden p-0">
+			<Menu.SubContent class="w-64 overflow-hidden rounded-collection-panel p-0">
 				<div class="scrollbar-hide max-h-[50vh] overflow-y-auto p-1.5">
 					<CollectionSelector
 						{item}
@@ -957,7 +957,7 @@
 					<FolderInput />
 					Move to collection
 				</Menu.SubTrigger>
-				<Menu.SubContent class="w-64 overflow-hidden p-0">
+				<Menu.SubContent class="w-64 overflow-hidden rounded-collection-panel p-0">
 					<div class="scrollbar-hide max-h-[50vh] overflow-y-auto p-1.5">
 						<CollectionSelector
 							variant="inline"
@@ -1288,7 +1288,7 @@
 
 <!-- Mobile "Copy/Move to collection": a shared bottom drawer (desktop uses the inline submenu). -->
 <Drawer.Root bind:open={drawerOpen}>
-	<Drawer.Content>
+	<Drawer.Content class="before:rounded-collection-drawer">
 		<Drawer.Header>
 			<Drawer.Title
 				>{drawerMode === 'move' ? 'Move to collection' : 'Copy to collection'}</Drawer.Title
@@ -1319,7 +1319,7 @@
 				{/if}
 			{/if}
 		</div>
-		<Drawer.Footer>
+		<Drawer.Footer class="px-1.5 pb-1.5">
 			<Drawer.Close>
 				{#snippet child({ props })}
 					<Button {...props} variant="outline">Done</Button>

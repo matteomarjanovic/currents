@@ -188,7 +188,7 @@ test('Save somewhere else turns Quick actions into the collection selector', asy
 
 	await page.getByRole('button', { name: 'Save somewhere else', exact: true }).click();
 	await expect(page.getByText('Save somewhere else', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Test Collection Public', exact: true }).click();
+	await page.getByRole('option', { name: 'Test Collection Public', exact: true }).click();
 	await expect(page.getByText('Save somewhere else', { exact: true })).toBeHidden();
 });
 
@@ -253,4 +253,36 @@ test('a scrolled list must be released before a collection row can close the dra
 	await touchDrag(page, row, 260);
 
 	await expect(page.getByText('Save somewhere else', { exact: true })).toBeHidden();
+});
+
+test('Save somewhere else restores the drawer position after browsing sections', async ({
+	page
+}) => {
+	await mockApi(page);
+	const parent = collections[22];
+	const sections = collections.map((c, i) => ({
+		...c,
+		uri: c.uri + '-section',
+		name: 'Room ' + i,
+		parentUri: parent.uri
+	}));
+	await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
+		route.fulfill({ json: { collections: [...collections, ...sections] } })
+	);
+	await page.goto('/explore/general');
+	await longPress(page, page.locator('a.block').first());
+	await page.getByRole('button', { name: 'Save somewhere else', exact: true }).click();
+	const list = page.locator('[data-vaul-drawer] > div.overflow-y-auto');
+	const scroll = () => list.evaluate((el) => el.scrollTop);
+	const row = list.getByRole('option', { name: /Test Collection 23 Public/ });
+	await row.scrollIntoViewIfNeeded();
+	const position = await scroll();
+	expect(position).toBeGreaterThan(0);
+	await row.tap();
+	await expect(list.getByText('Whole collection · Public', { exact: true })).toBeInViewport();
+	await expect.poll(scroll).toBe(0);
+	await list.evaluate((el) => (el.scrollTop = 500));
+	await list.getByRole('button', { name: 'All collections' }).tap();
+	await expect.poll(scroll).toBe(position);
+	await expect(row).toBeInViewport();
 });

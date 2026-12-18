@@ -164,6 +164,11 @@ html[data-explore-feed-return]::view-transition-new(mode-switcher) {
 	--radius-2xl: calc(var(--radius) * 1.8);
 	--radius-3xl: calc(var(--radius) * 2.2);
 	--radius-4xl: calc(var(--radius) * 2.6);
+
+	/* Collection rows use rounded-2xl. Drawers add 8px between the sheet edge and its content. */
+	--radius-collection-panel: calc(var(--radius-2xl) + --spacing(1.5));
+	--radius-collection-drawer: calc(var(--radius-collection-panel) + --spacing(2));
+	--radius-collection-preview: calc(var(--radius-2xl) - --spacing(1.5));
 }
 
 @layer base {

@@ -114,7 +114,7 @@ test('search in one owned collection offers direct remove and move', async ({ pa
 	await page.locator('[data-uri]').first().click({ button: 'right' });
 	await expect(page.getByRole('menuitem', { name: 'Remove from Interiors' })).toBeVisible();
 	await page.getByRole('menuitem', { name: 'Move to collection' }).hover();
-	await page.getByRole('button', { name: 'Travel Public', exact: true }).click();
+	await page.getByRole('option', { name: 'Travel Public', exact: true }).click();
 
 	await expect.poll(() => calls.resave.length).toBe(1);
 	expect(JSON.parse(calls.resave[0])).toEqual({

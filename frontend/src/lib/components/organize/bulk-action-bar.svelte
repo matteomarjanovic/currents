@@ -402,7 +402,9 @@
 							<Popover.Content
 								align="end"
 								side="top"
-								class={panel === 'labels' ? 'w-72' : 'w-72 overflow-hidden p-0'}
+								class={panel === 'labels'
+									? 'w-72'
+									: 'w-72 overflow-hidden rounded-collection-panel p-0'}
 							>
 								{@render desktopPanelBody(panel, () => (desktopPanel = null))}
 							</Popover.Content>
@@ -431,7 +433,9 @@
 							side="top"
 							role="dialog"
 							aria-label="More actions"
-							class="w-72 p-2"
+							class={morePanel === 'move' || morePanel === 'copy'
+								? 'w-72 rounded-collection-panel p-0'
+								: 'w-72 p-2'}
 						>
 							<div bind:this={moreContent}>
 								{#if morePanel}
@@ -439,6 +443,7 @@
 										variant="ghost"
 										size="sm"
 										onclick={() => showMorePanel(null)}
+										class={morePanel === 'labels' ? '' : 'mx-1.5 mt-1.5 h-9'}
 										aria-label="Back to more actions"
 									>
 										<ChevronLeft class="size-4" />
@@ -490,7 +495,11 @@
 	<Drawer.Root
 		bind:open={() => mobileView !== null, (o) => (mobileView = o ? (mobileView ?? 'menu') : null)}
 	>
-		<Drawer.Content>
+		<Drawer.Content
+			class={mobileView === 'move' || mobileView === 'copy'
+				? 'before:rounded-collection-drawer'
+				: undefined}
+		>
 			{#if mobileView === 'copy' || mobileView === 'move'}
 				<Drawer.Header>
 					<Drawer.Title>
@@ -502,7 +511,7 @@
 					</Drawer.Description>
 				</Drawer.Header>
 				{@render destinationList(pick)}
-				<Drawer.Footer>
+				<Drawer.Footer class="px-1.5 pb-1.5">
 					<Button variant="outline" onclick={() => (mobileView = 'menu')}>
 						<ChevronLeft class="size-4" />
 						Back
