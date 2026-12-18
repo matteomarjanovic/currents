@@ -208,6 +208,7 @@
 
 	let deleteOpen = $state(false);
 	let deletePds = $state(false);
+	let cancelSupporter = $state(false);
 	let deleting = $state(false);
 
 	async function confirmDeleteAccount() {
@@ -217,12 +218,20 @@
 			const res = await apiFetch('/api/account/delete', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ deletePdsData: deletePds })
+				body: JSON.stringify({ deletePdsData: deletePds, cancelSupporter })
 			});
 			if (res.status === 409) {
-				toast.error('Cancel your supporter subscription first.');
-				deleteOpen = false;
-				void loadSupporterStatus();
+				toast.error(
+					'Your subscription changed. Review the cancellation details and confirm again.'
+				);
+				cancelSupporter = true;
+				deleteOpen = true;
+				return;
+			}
+			if (res.status === 503) {
+				toast.error(
+					'We couldn’t verify your subscription with Polar. Your account hasn’t been deleted. Please try again.'
+				);
 				return;
 			}
 			if (!res.ok) throw new Error(`${res.status}`);
@@ -300,47 +309,49 @@
 					{#if section === 'moderation'}
 						<BlockedAccounts />
 						<p class="text-sm text-muted-foreground">
-							Synced to your account across devices. <b>Hide</b> filters matching saves out of every
-							feed entirely. <b>Blur</b> shows a click-to-reveal warning. <b>Show</b> renders normally.
+							Your content preferences sync across devices.
 						</p>
 
-						<section class="flex flex-col gap-4">
-							<div>
-								<h3 class="text-sm font-medium">Adult content</h3>
-								<p class="text-sm text-muted-foreground">
-									Set how each label is treated independently.
-								</p>
-							</div>
-							<div class="flex flex-col gap-3">
-								{#each ADULT_CATEGORIES as cat (cat.key)}
-									<div
-										class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
-									>
-										<div class="flex flex-col gap-0.5">
-											<span class="text-sm font-medium">{cat.label}</span>
-											<span class="text-xs text-muted-foreground">{cat.description}</span>
-										</div>
+						{#if !isNative()}
+							<section class="flex flex-col gap-4">
+								<div>
+									<h3 class="text-sm font-medium">Sensitive content</h3>
+									<p class="text-sm text-muted-foreground">
+										Adult and graphic images are hidden by default. On iOS, only categories set to
+										Show are visible.
+									</p>
+								</div>
+								<div class="flex flex-col gap-3">
+									{#each ADULT_CATEGORIES as cat (cat.key)}
 										<div
-											class="inline-flex shrink-0 self-start rounded-md border border-border p-0.5 sm:self-auto"
+											class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
 										>
-											{#each ADULT_OPTIONS as opt (opt.val)}
-												{@const active = modPrefs[cat.key] === opt.val}
-												<button
-													type="button"
-													disabled={!modPrefsLoaded.value}
-													onclick={() => setAdult(cat.key, opt.val)}
-													class="rounded px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 {active
-														? 'bg-foreground text-background'
-														: 'text-muted-foreground hover:bg-muted'}"
-												>
-													{opt.label}
-												</button>
-											{/each}
+											<div class="flex flex-col gap-0.5">
+												<span class="text-sm font-medium">{cat.label}</span>
+												<span class="text-xs text-muted-foreground">{cat.description}</span>
+											</div>
+											<div
+												class="inline-flex shrink-0 self-start rounded-md border border-border p-0.5 sm:self-auto"
+											>
+												{#each ADULT_OPTIONS as opt (opt.val)}
+													{@const active = modPrefs[cat.key] === opt.val}
+													<button
+														type="button"
+														disabled={!modPrefsLoaded.value}
+														onclick={() => setAdult(cat.key, opt.val)}
+														class="rounded px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 {active
+															? 'bg-foreground text-background'
+															: 'text-muted-foreground hover:bg-muted'}"
+													>
+														{opt.label}
+													</button>
+												{/each}
+											</div>
 										</div>
-									</div>
-								{/each}
-							</div>
-						</section>
+									{/each}
+								</div>
+							</section>
+						{/if}
 
 						<section class="flex flex-col gap-4">
 							<div>
@@ -625,17 +636,17 @@
 								</div>
 								{#if supporter.subscribed}
 									<p class="text-xs text-muted-foreground">
-										You can't delete your account while your supporter subscription is active.
-										Cancel it in the billing portal first.
+										Deleting your account also ends your Supporter subscription immediately.
 									</p>
 								{/if}
 								<div class="flex flex-wrap items-center gap-2">
 									<Button
 										variant="destructive"
 										size="sm"
-										disabled={!supporter.loaded || supporter.subscribed}
+										disabled={!supporter.loaded}
 										onclick={() => {
 											deletePds = false;
+											cancelSupporter = supporter.subscribed;
 											deleteOpen = true;
 										}}
 									>
@@ -670,10 +681,16 @@
 				This removes your profile, collections, and saves from Currents and stops indexing your
 				data.
 				{#if deletePds}
-					Your AT Protocol repo will be scrubbed too — nothing will be left to restore.
+					We’ll also remove your Currents records from your AT Protocol repository.
 				{:else}
 					Your records stay in your AT Protocol repo — sign in again anytime to restore them.
 				{/if}
+				{#if cancelSupporter}
+					<strong>Your Supporter subscription will end immediately.</strong>
+					You’ll lose any remaining paid time and won’t be charged for renewal.
+				{/if}
+				Open reports about your account have a 30-day review window. Image safety decisions and signed
+				labels remain. Labels can include your account ID.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<label class="flex items-start gap-2 text-sm">

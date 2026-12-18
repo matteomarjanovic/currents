@@ -149,7 +149,11 @@ func toReviewItemView(it ReviewItemRow, cdnBaseURL string) reviewItemView {
 	if it.DisputedAt != nil {
 		v.DisputedAt = it.DisputedAt.UTC().Format(time.RFC3339)
 	}
-	if did := authorDIDFromURI(it.SubjectURI); did != "" && it.BlobCID != "" {
+	did := authorDIDFromURI(it.SubjectURI)
+	if did == "" {
+		did = it.PreviewDID
+	}
+	if did != "" && it.BlobCID != "" {
 		v.PreviewURL = cdnBaseURL + "/img/" + did + "/" + it.BlobCID
 	}
 	return v

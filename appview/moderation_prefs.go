@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Per-user moderation rendering preferences. Server-backed so they follow the
@@ -22,12 +23,12 @@ type ModerationPrefs struct {
 }
 
 // defaultModerationPrefs is returned for users with no stored row. Kept in sync
-// with the DB column defaults in migration 025.
+// with the DB column defaults in migration 070.
 var defaultModerationPrefs = ModerationPrefs{
-	Porn:         "blur",
-	Sexual:       "blur",
-	Nudity:       "blur",
-	GraphicMedia: "blur",
+	Porn:         "hide",
+	Sexual:       "hide",
+	Nudity:       "hide",
+	GraphicMedia: "hide",
 	AIGenerated:  "show",
 }
 
@@ -50,6 +51,7 @@ func (s *Server) APIGetModerationPrefs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("loading moderation prefs: %s", err), http.StatusInternalServerError)
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(prefs)
 }
@@ -65,8 +67,23 @@ func (s *Server) APIPutModerationPrefs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
+	if prefs.Porn == "" && prefs.Sexual == "" && prefs.Nudity == "" && prefs.GraphicMedia == "" && validAI(prefs.AIGenerated) {
+		_, err := s.Store.pool.Exec(r.Context(), `INSERT INTO moderation_pref(viewer_did,ai_generated) VALUES($1,$2)
+            ON CONFLICT(viewer_did) DO UPDATE SET ai_generated=EXCLUDED.ai_generated, updated_at=now()`, did.String(), prefs.AIGenerated)
+		if err != nil {
+			http.Error(w, "saving AI preference failed", 500)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if !prefs.valid() {
 		http.Error(w, "invalid preference value", http.StatusBadRequest)
+		return
+	}
+	// Only the website can change sensitive categories. Mobile saves AI alone.
+	if r.Header.Get("Authorization") != "" || r.Header.Get("Origin") != strings.TrimRight(s.FrontendURL, "/") || r.Header.Get("Origin") == "" {
+		http.Error(w, "website session required", http.StatusForbidden)
 		return
 	}
 	if err := s.Store.SetModerationPrefs(r.Context(), did.String(), prefs); err != nil {

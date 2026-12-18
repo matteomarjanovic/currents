@@ -12,6 +12,7 @@
 
 	interface Props {
 		labels?: LabelView[];
+		categories?: string[];
 		children: Snippet;
 		/**
 		 * Optional overlay rendered above the image but below the blur overlay
@@ -36,24 +37,24 @@
 		class?: string;
 	}
 
-	let { labels, children, overlay, class: className = '' }: Props = $props();
+	let { labels, categories, children, overlay, class: className = '' }: Props = $props();
 
 	// Labels whose presence may trigger a click-to-reveal blur overlay. Used
 	// purely for picking the human-readable warning text in `summarize()`.
 	// Whether a blur actually fires is decided by `effectiveVisibility()` —
 	// which consults the viewer's per-label preferences.
 	const BLUR_LABELS = new Set(['porn', 'nudity', 'sexual', 'graphic-media']);
-	const AI_VALS = new Set(['currents-ai-generated']);
+	const AI_VALS = new Set(['currents-ai-generated', 'currents-ai-generated-suspected']);
 
 	let labelList = $derived(labels ?? []);
-	let effective = $derived(effectiveVisibility(labelList));
+	let effective = $derived(effectiveVisibility(labelList, categories));
 	let blurMatches = $derived(labelList.filter((l) => BLUR_LABELS.has(l.val)));
 
 	// Labeled content waits for the viewer's prefs rather than guessing at the
 	// defaults: nothing renders (no <img> request, no blur overlay) until they
 	// land. The wrapper stays, so the consumer's reserved box — a grid tile keeps
 	// its aspect ratio and dominant-color background — holds the space.
-	let pending = $derived(labelList.length > 0 && prefsPending());
+	let pending = $derived((labelList.length > 0 || !!categories?.length) && prefsPending());
 
 	let revealed = $state(false);
 	let shouldBlur = $derived(effective === 'blur' && !revealed);
@@ -64,7 +65,7 @@
 	// be both AI-generated and, say, sexual; its AI provenance should still show
 	// once the image is unblurred.)
 	let aiBadge = $derived(
-		labelList.some((l) => AI_VALS.has(l.val)) &&
+		(labelList.some((l) => AI_VALS.has(l.val)) || categories?.includes('ai-generated')) &&
 			visibilityFor('currents-ai-generated') === 'show' &&
 			!shouldBlur
 	);

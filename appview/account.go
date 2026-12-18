@@ -4,24 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/securecookie"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-// Account deletion wipes the user's rows from the appview DB and stops TAP
-// from tracking their repo. Their is.currents.* records stay on their PDS by
-// default (logging in again re-adds the repo to TAP and backfill restores
-// everything); on request they are deleted too, as a background job, because
-// PDS record writes are rate-limited per account (5,000 points/hour and
-// 35,000/day; DELETE = 1 point) so large repos can't be wiped in-request.
+// iOS requests permanent removal. The legacy web endpoint also supports
+// removing only the local data. PDS writes are rate-limited per account,
+// so permanent deletion continues in the background.
 
 var tapAdminHTTP = &http.Client{Timeout: 30 * time.Second}
 
@@ -87,8 +89,80 @@ func (s *Server) restoreRepositoryTracking(ctx context.Context, did string) erro
 	return nil
 }
 
-// APIAccountDelete deletes the viewer's account: refuses while a Polar
-// subscription is active, stops TAP sync, wipes the appview DB, and — when
+// Called under the repository lock before login can start a backfill.
+// A fresh authorization can repair an expired grant but never cancel a wipe.
+func (m *PgStore) resumePendingDeletion(ctx context.Context, did, sid string) (bool, error) {
+	var pending bool
+	err := m.pool.QueryRow(ctx, `WITH renewed AS (
+		UPDATE pds_wipe SET oauth_session_id=$2,needs_auth=false WHERE did=$1 RETURNING did
+	), replaced AS (
+		DELETE FROM oauth_sessions WHERE account_did IN (SELECT did FROM renewed) AND session_id<>$2
+	) SELECT EXISTS(SELECT 1 FROM renewed)`, did, sid).Scan(&pending)
+	return pending, err
+}
+
+// Deactivation only changes the Currents index. Retain private preferences
+// and all repository records so a later sign-in can restore the account.
+func (s *Server) APIAccountDeactivate(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	_, did, err := s.apiClientFromSession(r)
+	if err != nil {
+		http.Error(w, "not authenticated", 401)
+		return
+	}
+	id := did.String()
+	unlock, ok := s.lockRepositoryRequest(w, r, id)
+	if !ok {
+		return
+	}
+	defer unlock()
+	busy, err := s.Store.repositoryBusy(ctx, id)
+	if err != nil {
+		http.Error(w, "could not check repository", 500)
+		return
+	}
+	if busy {
+		http.Error(w, "repository busy", 409)
+		return
+	}
+	if err = s.tapRepos(ctx, "remove", id); err == nil {
+		err = s.Store.ClearIndexedRepo(ctx, id)
+	}
+	if err == nil {
+		_, err = s.Store.pool.Exec(ctx, "DELETE FROM oauth_sessions WHERE account_did=$1", id)
+	}
+	if err != nil {
+		slog.Error("deactivate account", "err", err)
+		http.Error(w, "could not deactivate account", 500)
+		return
+	}
+	_ = s.clearSessionCookie(w, r)
+	w.WriteHeader(204)
+}
+
+// A signed random receipt lets the signed-out app check this request only.
+// Never put it in a URL or retain a completed user's identity for polling.
+func (s *Server) APIDeletionStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Receipt string `json:"receipt"`
+	}
+	var id string
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || securecookie.DecodeMulti("deletion", req.Receipt, &id, s.CookieStore.Codecs...) != nil {
+		http.Error(w, "invalid receipt", 400)
+		return
+	}
+	var status string
+	err := s.Store.pool.QueryRow(r.Context(), `SELECT COALESCE((SELECT CASE WHEN needs_auth THEN 'authorization' ELSE 'pending' END FROM pds_wipe WHERE receipt=$1),'complete')`, id).Scan(&status)
+	if err != nil {
+		http.Error(w, "status unavailable", 503)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": status})
+}
+
+// APIAccountDelete deletes the viewer's account: cancels Supporter renewal, stops TAP sync, wipes the appview DB, and — when
 // requested — queues the background PDS wipe. Every step is idempotent, so a
 // failed request is simply retried.
 func (s *Server) APIAccountDelete(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +175,10 @@ func (s *Server) APIAccountDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, sessionID, _ := s.currentSessionDID(r)
+	if sessionID == "" {
+		http.Error(w, "session expired", 401)
+		return
+	}
 	unlock, ok := s.lockRepositoryRequest(w, r, did.String())
 	if !ok {
 		return
@@ -108,34 +186,43 @@ func (s *Server) APIAccountDelete(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 
 	var body struct {
-		DeletePdsData bool `json:"deletePdsData"`
+		DeletePdsData   *bool `json:"deletePdsData"`
+		CancelSupporter bool  `json:"cancelSupporter"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-
-	subscribed, err := s.Store.HasSupporterSubscription(ctx, did.String())
-	if err != nil {
-		slog.Error("account delete: HasSupporterSubscription", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.DeletePdsData == nil {
+		http.Error(w, "choose whether to delete records", 400)
 		return
 	}
-	if subscribed {
+	permanent := *body.DeletePdsData
+
+	if _, sid, _ := s.currentSessionDID(r); sid != sessionID {
+		http.Error(w, "session expired", 401)
+		return
+	}
+	if err := s.endSupporterForDeletion(ctx, did.String(), body.CancelSupporter); err != nil {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(map[string]string{"error": "ActiveSubscription", "message": "cancel your subscription before deleting your account"})
+		if errors.Is(err, errConfirmCancellation) {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": "ActiveSubscription"})
+		} else {
+			slog.Warn("account deletion: billing confirmation unavailable", "errorType", fmt.Sprintf("%T", err))
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]string{"error": "BillingUnavailable"})
+		}
 		return
 	}
-
 	if err := s.tapRepos(ctx, "remove", did.String()); err != nil {
 		slog.Error("account delete: tap repos/remove", "did", did.String(), "err", err)
 		http.Error(w, "could not stop repo sync — please try again", http.StatusBadGateway)
 		return
 	}
 
-	keepSessionID := ""
-	if body.DeletePdsData {
-		if err := s.Store.CreatePdsWipe(ctx, did.String(), sessionID); err != nil {
-			slog.Error("account delete: CreatePdsWipe", "did", did.String(), "err", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+	keepSessionID, receipt, token := "", "", ""
+	if permanent {
+		receipt = uuid.NewString()
+		token, err = securecookie.EncodeMulti("deletion", receipt, s.CookieStore.Codecs...)
+		if err != nil {
+			http.Error(w, "could not create receipt", 500)
 			return
 		}
 		keepSessionID = sessionID
@@ -146,22 +233,26 @@ func (s *Server) APIAccountDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.Store.DeleteUserData(ctx, did.String(), keepSessionID); err != nil {
+	if err := s.Store.removeAccount(ctx, did.String(), keepSessionID, receipt); err != nil {
 		slog.Error("account delete: db wipe", "did", did.String(), "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("account deleted", "did", did.String(), "pds_wipe", body.DeletePdsData)
+	slog.Info("account deleted", "did", did.String(), "pds_wipe", permanent)
 
 	sess, _ := s.CookieStore.Get(r, "currents-session")
 	sess.Values = make(map[any]any)
 	sess.Save(r, w)
 
-	if body.DeletePdsData {
+	if permanent {
 		s.WipeWorker.Kick()
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	w.Header().Set("Cache-Control", "no-store")
+	if permanent {
+		w.WriteHeader(http.StatusAccepted)
+	}
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "receipt": token})
 }
 
 // wipeNSIDs are every record collection Currents writes to a user's repo.
@@ -214,72 +305,62 @@ func (w *PdsWipeWorker) process(job PdsWipeRow) {
 	ctx := w.Context
 	did := syntax.DID(job.DID)
 
-	if w.userReturned(job) {
+	unlock, err := w.Store.lockRepository(ctx, job.DID)
+	if err != nil {
+		slog.Warn("wipe lock", "err", err)
 		return
 	}
-
+	defer unlock()
+	// Recheck after waiting for the lock. Never touch a returned user's repo.
+	var current bool
+	err = w.Store.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pds_wipe WHERE did=$1 AND oauth_session_id=$2)
+	 AND NOT EXISTS(SELECT 1 FROM "user" WHERE did=$1)`, job.DID, job.OAuthSessionID).Scan(&current)
+	if err != nil || !current {
+		return
+	}
 	sess, err := w.OAuth.ResumeSession(ctx, did, job.OAuthSessionID)
 	if err != nil {
-		// Session gone or refresh failed — the job can never proceed. Drop it;
-		// leftover records can be removed by logging in and deleting again.
-		slog.Error("pds wipe dropped: session unusable", "did", job.DID, "err", err)
-		_ = w.Store.DeletePdsWipe(ctx, job.DID)
+		slog.Warn("pds wipe awaiting authorization", "did", job.DID, "err", err)
+		_, _ = w.Store.pool.Exec(ctx, "UPDATE pds_wipe SET needs_auth=true WHERE did=$1", job.DID)
 		return
 	}
-	c := sess.APIClient()
-
-	for _, nsid := range wipeNSIDs {
-		rkeys, err := listAllRecordKeys(ctx, c, job.DID, nsid)
-		if err != nil {
-			slog.Warn("pds wipe: listing records", "did", job.DID, "collection", nsid, "err", err)
-			return
+	if err := deleteCurrentsRecords(ctx, sess.APIClient(), job.DID); err != nil {
+		var apiErr *atclient.APIError
+		if (errors.As(err, &apiErr) && (apiErr.StatusCode == 401 || apiErr.StatusCode == 403)) || strings.Contains(err.Error(), "invalid_grant") || strings.Contains(err.Error(), "failed to refresh OAuth tokens") {
+			_, _ = w.Store.pool.Exec(ctx, "UPDATE pds_wipe SET needs_auth=true WHERE did=$1", job.DID)
 		}
-		for chunk := range slices.Chunk(rkeys, 200) { // applyWrites caps at 200 ops
-			if w.userReturned(job) {
-				return
-			}
-			writes := make([]map[string]any, len(chunk))
-			for i, rk := range chunk {
-				writes[i] = map[string]any{"$type": "com.atproto.repo.applyWrites#delete", "collection": nsid, "rkey": rk}
-			}
-			err := c.Post(ctx, "com.atproto.repo.applyWrites", map[string]any{"repo": job.DID, "writes": writes}, nil)
-			if isRateLimited(err) {
-				// The batch applied nothing (applyWrites is atomic); the next
-				// pass retries it once the rolling window frees points.
-				slog.Info("pds wipe rate limited, backing off", "did", job.DID, "collection", nsid)
-				return
-			}
-			if err != nil {
-				slog.Warn("pds wipe: applyWrites", "did", job.DID, "collection", nsid, "err", err)
-				return
-			}
-		}
+		slog.Warn("pds wipe deferred", "did", job.DID, "err", err)
+		return
 	}
-
-	// Revoke and drop the kept session (Logout deletes the row too).
+	// Do not revoke the only credential until the job completion commits.
+	if err := w.Store.DeletePdsWipe(ctx, job.DID); err != nil {
+		slog.Warn("wipe completion", "err", err)
+		return
+	}
 	if err := w.OAuth.Logout(ctx, did, job.OAuthSessionID); err != nil {
 		slog.Warn("pds wipe: final logout", "did", job.DID, "err", err)
 		_ = w.Store.DeleteSession(ctx, did, job.OAuthSessionID)
 	}
-	_ = w.Store.DeletePdsWipe(ctx, job.DID)
 	slog.Info("pds wipe complete", "did", job.DID)
 }
 
-// userReturned aborts the job when the user logged back in mid-wipe (their
-// repo is being backfilled again — deleting records now would destroy the
-// account they came back for). Their fresh login owns its own session; the
-// job's kept one is revoked.
-func (w *PdsWipeWorker) userReturned(job PdsWipeRow) bool {
-	actor, err := w.Store.GetActorByDID(w.Context, job.DID)
-	if err != nil || actor == nil {
-		return false
+func deleteCurrentsRecords(ctx context.Context, c *atclient.APIClient, did string) error {
+	for _, nsid := range wipeNSIDs {
+		keys, err := listAllRecordKeys(ctx, c, did, nsid)
+		if err != nil {
+			return err
+		}
+		for chunk := range slices.Chunk(keys, 200) {
+			writes := make([]map[string]any, len(chunk))
+			for i, rk := range chunk {
+				writes[i] = map[string]any{"$type": "com.atproto.repo.applyWrites#delete", "collection": nsid, "rkey": rk}
+			}
+			if err := c.Post(ctx, "com.atproto.repo.applyWrites", map[string]any{"repo": did, "writes": writes}, nil); err != nil {
+				return err
+			}
+		}
 	}
-	slog.Info("pds wipe aborted: user returned", "did", job.DID)
-	if err := w.OAuth.Logout(w.Context, syntax.DID(job.DID), job.OAuthSessionID); err != nil {
-		_ = w.Store.DeleteSession(w.Context, syntax.DID(job.DID), job.OAuthSessionID)
-	}
-	_ = w.Store.DeletePdsWipe(w.Context, job.DID)
-	return true
+	return nil
 }
 
 // listAllRecordKeys enumerates every rkey in one of the repo's collections —

@@ -272,6 +272,7 @@ type polarWebhookEvent struct {
 	Type string `json:"type"`
 	Data struct {
 		ID         string                           `json:"id"`
+		CreatedAt  time.Time                        `json:"created_at"`
 		Status     string                           `json:"status"`
 		CustomerID string                           `json:"customer_id"`
 		ProductID  string                           `json:"product_id"`
@@ -332,6 +333,7 @@ func (s *Server) PolarWebhook(w http.ResponseWriter, r *http.Request) {
 
 	sub := PolarSubscription{
 		SubscriptionID: ev.Data.ID,
+		CreatedAt:      ev.Data.CreatedAt,
 		DID:            ev.Data.Customer.ExternalID,
 		CustomerID:     ev.Data.CustomerID,
 		Status:         ev.Data.Status,

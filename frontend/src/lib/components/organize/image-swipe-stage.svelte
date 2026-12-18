@@ -138,7 +138,7 @@
 		>
 			{#if image}
 				<LabeledMedia
-					labels={neighbour.save.labels}
+					labels={neighbour.save.labels} categories={neighbour.save.viewer?.suspectedCategories}
 					class="flex h-full w-full items-center justify-center"
 				>
 					<SaveImage

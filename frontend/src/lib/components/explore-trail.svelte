@@ -215,7 +215,7 @@
 	>
 		<div class="pictures">
 			{#each thumbnails as { save, image, width, height }, i (i)}
-				{@const visibility = effectiveVisibility(save.labels ?? [])}
+				{@const visibility = effectiveVisibility(save.labels, save.viewer?.suspectedCategories)}
 				<HoverCard.Root
 					bind:open={
 						() => previewIndex === i,
@@ -288,7 +288,7 @@
 					>
 						{#if image && previewIndex === i}
 							<div data-trail-preview={save.uri} class="overflow-hidden rounded-lg">
-								<LabeledMedia labels={save.labels} class="flex items-center justify-center">
+								<LabeledMedia labels={save.labels} categories={save.viewer?.suspectedCategories} class="flex items-center justify-center">
 									<SaveImage
 										{image}
 										alt={image.alt ?? 'Image preview'}

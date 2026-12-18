@@ -41,7 +41,7 @@ function prefsGate() {
 	return { held, release };
 }
 
-async function mockApi(page: Page, gate?: { held: Promise<void> }) {
+async function mockApi(page: Page, gate?: { held: Promise<void> }, nudity = 'show') {
 	await page.route(`${APPVIEW}/**`, async (route) => {
 		const url = route.request().url();
 		const json = (o: unknown) =>
@@ -56,7 +56,7 @@ async function mockApi(page: Page, gate?: { held: Promise<void> }) {
 		if (url.includes('/api/me')) return json(me);
 		if (url.includes('moderation/prefs')) {
 			if (gate) await gate.held;
-			return json(showEverything);
+			return json({ ...showEverything, nudity });
 		}
 		if (url.includes('getProfile')) return json(profile);
 		if (url.includes('getSaves')) return json({ saves: [save] });
@@ -94,4 +94,25 @@ test('a labeled image is withheld until the prefs land, never guessed at', async
 
 	await expect(page.locator('img[src*="/img/"]').last()).toBeVisible();
 	await expect(page.getByText('Nudity')).toBeHidden();
+});
+
+test('Hide prevents loading a labeled image', async ({ page }) => {
+	await mockApi(page, undefined, 'hide');
+	await page.goto('/profile/test.bsky.social/save/s1');
+	await expect(page.getByRole('button', { name: /^Save$/ }).last()).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Show', exact: true })).toHaveCount(0);
+	await expect(page.locator('img[src*="/img/"]')).toHaveCount(0);
+});
+
+test('website selectors save directly without an extra toggle', async ({ page }) => {
+	await mockApi(page, undefined, 'hide');
+	await page.goto('/settings/moderation');
+	const show = page.getByRole('button', { name: 'Show', exact: true });
+	await expect(show.first()).toBeEnabled();
+	await expect(page.getByText('Enable sensitive content (18+)')).toHaveCount(0);
+	const saved = page.waitForRequest(
+		(r) => r.url().endsWith('/api/moderation/prefs') && r.method() === 'PUT'
+	);
+	await show.nth(2).click();
+	expect((await saved).postDataJSON()).toEqual(showEverything);
 });

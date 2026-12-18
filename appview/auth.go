@@ -19,10 +19,18 @@ import (
 )
 
 func (s *Server) currentSessionDID(r *http.Request) (*syntax.DID, string, string) {
-	if did, sid, h := s.sessionDIDFromCookie(r); did != nil {
-		return did, sid, h
+	did, sid, h := s.sessionDIDFromCookie(r)
+	if did == nil {
+		did, sid, h = s.sessionDIDFromAuthHeader(r)
 	}
-	return s.sessionDIDFromAuthHeader(r)
+	// Never expose a deletion worker's retained OAuth session to an old client.
+	if did != nil && s.Store != nil {
+		state, _, err := s.Store.JetstreamRepoState(r.Context(), did.String())
+		if err != nil || state == "opted_out" {
+			return nil, "", ""
+		}
+	}
+	return did, sid, h
 }
 
 func (s *Server) sessionDIDFromCookie(r *http.Request) (*syntax.DID, string, string) {
@@ -225,11 +233,30 @@ func (s *Server) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	did := sessData.AccountDID.String()
+	// A wipe may finish while this callback waits for the repository lock.
+	var wasDeleting bool
+	if err := s.Store.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pds_wipe WHERE did=$1)", did).Scan(&wasDeleting); err != nil {
+		http.Error(w, "Could not check account status. Please try again.", 503)
+		return
+	}
 	unlock, ok := s.lockRepositoryRequest(w, r, did)
 	if !ok {
 		return
 	}
 	defer unlock()
+	if pending, err := s.Store.resumePendingDeletion(ctx, did, sessData.SessionID); err != nil {
+		http.Error(w, "Could not check account status. Please try again.", 503)
+		return
+	} else if pending {
+		s.WipeWorker.Kick()
+		http.Error(w, "Your Currents account is being deleted. You can close this window. Signing in again after deletion will create a new Currents profile.", 409)
+		return
+	}
+	if wasDeleting {
+		_ = s.Store.DeleteSession(ctx, sessData.AccountDID, sessData.SessionID)
+		http.Error(w, "Deletion completed. Sign in again only if you want to create a new Currents profile.", 409)
+		return
+	}
 	if err := s.restoreRepositoryTracking(ctx, did); err != nil {
 		slog.Error("restoring repo tracking on login", "did", did, "err", err)
 		http.Error(w, "could not restore your repository; please retry", http.StatusServiceUnavailable)

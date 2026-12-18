@@ -32,9 +32,10 @@ type viewerSave struct {
 }
 
 type saveViewerState struct {
-	Saves       []viewerSave     `json:"saves"`
-	Attribution *saveAttribution `json:"attribution,omitempty"`
-	Suspected   bool             `json:"suspected,omitempty"`
+	SuspectedCategories []string         `json:"suspectedCategories,omitempty"`
+	Saves               []viewerSave     `json:"saves"`
+	Attribution         *saveAttribution `json:"attribution,omitempty"`
+	Suspected           bool             `json:"suspected,omitempty"`
 }
 
 type imageView struct {
@@ -392,7 +393,7 @@ func hydrateSuspected(ctx context.Context, store *PgStore, views []saveView) err
 	if len(cids) == 0 {
 		return nil
 	}
-	suspected, err := store.GetSuspectedBlobCIDs(ctx, cids)
+	suspected, err := store.suspectedCategories(ctx, cids)
 	if err != nil {
 		return err
 	}
@@ -403,7 +404,8 @@ func hydrateSuspected(ctx context.Context, store *PgStore, views []saveView) err
 		if views[i].Viewer == nil {
 			continue
 		}
-		if c := extractBlobCID(views[i]); suspected[c] {
+		if c := extractBlobCID(views[i]); len(suspected[c]) > 0 {
+			views[i].Viewer.SuspectedCategories = suspected[c]
 			views[i].Viewer.Suspected = true
 		}
 	}

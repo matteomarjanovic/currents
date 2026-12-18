@@ -162,7 +162,7 @@
 		if (!auth.user) return;
 		untrack(() => {
 			trackPendingAuthSuccess();
-			if (!modPrefsLoaded.value) void loadModerationPrefs();
+			if (!modPrefsLoaded.value || modPrefsLoaded.did !== auth.user?.did) void loadModerationPrefs();
 			if (!preferencesLoaded.value) void loadPreferences();
 		});
 	});

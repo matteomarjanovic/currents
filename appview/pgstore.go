@@ -1022,6 +1022,7 @@ func (m *PgStore) MarkFeatureSeen(ctx context.Context, viewerDID, featureKey str
 // --- Polar subscriptions (supporter tier) ---
 
 type PolarSubscription struct {
+	CreatedAt      time.Time
 	SubscriptionID string
 	DID            string
 	CustomerID     string
@@ -1031,13 +1032,18 @@ type PolarSubscription struct {
 	EndsAt         *time.Time
 }
 
-// UpsertPolarSubscription converges a row on the latest webhook-delivered
-// state. Keyed on the Polar subscription id so retried and out-of-order
-// deliveries are harmless.
+// Serialize webhook/reconciliation writes with deletion. A late delivery
+// from an old plan must not restore billing data even after a fresh login.
 func (m *PgStore) UpsertPolarSubscription(ctx context.Context, sub PolarSubscription) error {
-	_, err := m.pool.Exec(ctx,
+	unlock, err := m.lockRepository(ctx, sub.DID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = m.pool.Exec(ctx,
 		`INSERT INTO polar_subscription (subscription_id, did, customer_id, status, product_id, complimentary, ends_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 SELECT $1, $2, $3, $4, $5, $6, $7
+		 WHERE NOT EXISTS (SELECT 1 FROM jetstream_repo WHERE did=$2 AND billing_deleted_at >= $8)
 		 ON CONFLICT (subscription_id) DO UPDATE SET
 		   did = EXCLUDED.did,
 		   customer_id = EXCLUDED.customer_id,
@@ -1046,7 +1052,7 @@ func (m *PgStore) UpsertPolarSubscription(ctx context.Context, sub PolarSubscrip
 		   complimentary = EXCLUDED.complimentary,
 		   ends_at = EXCLUDED.ends_at,
 		   updated_at = now()`,
-		sub.SubscriptionID, sub.DID, sub.CustomerID, sub.Status, sub.ProductID, sub.Complimentary, sub.EndsAt)
+		sub.SubscriptionID, sub.DID, sub.CustomerID, sub.Status, sub.ProductID, sub.Complimentary, sub.EndsAt, sub.CreatedAt)
 	return err
 }
 
@@ -1184,17 +1190,6 @@ type PdsWipeRow struct {
 	OAuthSessionID string
 }
 
-// CreatePdsWipe queues a background deletion of every is.currents.* record
-// from the user's PDS. Upserts so a retried account deletion points the job
-// at the current session.
-func (m *PgStore) CreatePdsWipe(ctx context.Context, did, sessionID string) error {
-	_, err := m.pool.Exec(ctx, `
-		INSERT INTO pds_wipe (did, oauth_session_id) VALUES ($1, $2)
-		ON CONFLICT (did) DO UPDATE SET oauth_session_id = EXCLUDED.oauth_session_id
-	`, did, sessionID)
-	return err
-}
-
 func (m *PgStore) ListPdsWipes(ctx context.Context) ([]PdsWipeRow, error) {
 	rows, err := m.pool.Query(ctx, `SELECT did, oauth_session_id FROM pds_wipe ORDER BY created_at`)
 	if err != nil {
@@ -1221,23 +1216,29 @@ func (m *PgStore) DeletePdsWipe(ctx context.Context, did string) error {
 // DeleteSave one at a time to reuse canonical re-election; the rest is one
 // transaction. Kept on purpose: follows *of* the user and other viewers'
 // favourites of their collections (the followers' own records — hidden by
-// joins while the user is gone, live again if they return), and moderation /
-// audit rows (label, report, moderation_event, blob_moderation_state,
-// review_item). keepSessionID preserves the oauth session a pending PDS wipe
+// joins while the user is gone, live again if they return). Moderation data
+// is minimized by redactModeration. keepSessionID preserves the session a PDS wipe
 // job needs; pass "" to delete all sessions.
 func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string) error {
-	rows, err := m.pool.Query(ctx, `SELECT uri FROM save WHERE author_did = $1`, did)
+	return m.removeAccount(ctx, did, keepSessionID, "")
+}
+
+func (m *PgStore) removeAccount(ctx context.Context, did, keepSessionID, receipt string) error {
+	rows, err := m.pool.Query(ctx, `SELECT uri, pds_blob_cid FROM save WHERE author_did = $1`, did)
 	if err != nil {
 		return err
 	}
-	var saveURIs []string
+	var saveURIs, blobs []string
 	for rows.Next() {
-		var uri string
-		if err := rows.Scan(&uri); err != nil {
+		var uri, blob string
+		if err := rows.Scan(&uri, &blob); err != nil {
 			rows.Close()
 			return err
 		}
 		saveURIs = append(saveURIs, uri)
+		if blob != "" {
+			blobs = append(blobs, blob)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -1273,7 +1274,8 @@ func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string)
 		`DELETE FROM color_trial WHERE viewer_did = $1`,   // a fresh DID gets a fresh allowance anyway
 		`DELETE FROM import_session WHERE owner_did = $1`, // CASCADE → import_job → import_item
 		`DELETE FROM import_upload_budget WHERE owner_did = $1`,
-		`DELETE FROM polar_subscription WHERE did = $1`, // only non-active rows reach here
+		`UPDATE jetstream_repo SET billing_deleted_at=now() WHERE did=$1`,
+		`DELETE FROM polar_subscription WHERE did = $1`,
 		`DELETE FROM admin WHERE did = $1`,
 		`DELETE FROM moderator WHERE did = $1`,
 	} {
@@ -1282,13 +1284,7 @@ func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string)
 		}
 	}
 
-	// Pending review items whose blob no longer has any live save are
-	// unreviewable (the preview would 404); rows stay for audit.
-	if _, err := tx.Exec(ctx, `
-		UPDATE review_item SET status = 'dismissed'
-		WHERE status = 'pending'
-		  AND NOT EXISTS (SELECT 1 FROM save s WHERE s.pds_blob_cid = review_item.blob_cid)
-	`); err != nil {
+	if err := redactModeration(ctx, tx, did, blobs); err != nil {
 		return err
 	}
 
@@ -1312,6 +1308,12 @@ func (m *PgStore) DeleteUserData(ctx context.Context, did, keepSessionID string)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM "user" WHERE did = $1`, did); err != nil {
 		return err
+	}
+	// Publish the job only when the local deletion commits.
+	if keepSessionID != "" {
+		if _, err := tx.Exec(ctx, "INSERT INTO pds_wipe (did, oauth_session_id, receipt) VALUES ($1,$2,$3)", did, keepSessionID, receipt); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -4082,6 +4084,7 @@ type ReviewItemRow struct {
 	Source     string
 	SourceRef  *int64
 	SubjectURI string
+	PreviewDID string // Alternate image host after the original author's account was removed.
 	SubjectCID string
 	BlobCID    string
 	Category   string
@@ -4323,10 +4326,13 @@ func (m *PgStore) ListPendingReviewItems(ctx context.Context, source, category, 
 		       COALESCE(ri.subject_cid, ''), COALESCE(ri.blob_cid, ''),
 		       COALESCE(ri.category, ''), ri.score, ri.status, ri.priority, ri.created_at,
 		       COALESCE(r.reason_type, ''), COALESCE(r.reason_text, ''), COALESCE(r.reporter_did, ''),
-		       ri.disputed, ri.disputed_at
+		       ri.disputed, ri.disputed_at,
+		       COALESCE(CASE WHEN ri.subject_uri='' AND ri.blob_cid IS NOT NULL THEN
+		          (SELECT author_did FROM save WHERE pds_blob_cid=ri.blob_cid LIMIT 1) END, '')
 		FROM review_item ri
 		LEFT JOIN report r ON ri.source = 'report' AND ri.source_ref = r.id
 		WHERE ri.status = 'pending'
+          AND (ri.subject_deleted_at IS NULL OR ri.subject_deleted_at > now() - interval '30 days')
 		  AND ($1 = '' OR ri.source = $1)
 		  AND ($1 <> '' OR ri.source <> 'label_applied' OR ri.disputed)
 		  AND ($2 = '' OR ri.category = $2)
@@ -4344,7 +4350,7 @@ func (m *PgStore) ListPendingReviewItems(ctx context.Context, source, category, 
 			&r.ID, &r.Source, &r.SourceRef, &r.SubjectURI, &r.SubjectCID, &r.BlobCID,
 			&r.Category, &r.Score, &r.Status, &r.Priority, &r.CreatedAt,
 			&r.ReportReasonType, &r.ReportReasonText, &r.ReportReporterDID,
-			&r.Disputed, &r.DisputedAt,
+			&r.Disputed, &r.DisputedAt, &r.PreviewDID,
 		); err != nil {
 			return nil, err
 		}
@@ -4361,15 +4367,17 @@ func (m *PgStore) GetReviewItem(ctx context.Context, id int64) (*ReviewItemRow, 
 		       COALESCE(ri.subject_cid, ''), COALESCE(ri.blob_cid, ''),
 		       COALESCE(ri.category, ''), COALESCE(ri.label_val, ''), ri.score, ri.status, ri.priority, ri.created_at,
 		       COALESCE(rep.reason_type, ''), COALESCE(rep.reason_text, ''), COALESCE(rep.reporter_did, ''),
-		       ri.disputed, ri.disputed_at
+		       ri.disputed, ri.disputed_at,
+		       COALESCE(CASE WHEN ri.subject_uri='' AND ri.blob_cid IS NOT NULL THEN
+		          (SELECT author_did FROM save WHERE pds_blob_cid=ri.blob_cid LIMIT 1) END, '')
 		FROM review_item ri
 		LEFT JOIN report rep ON ri.source = 'report' AND ri.source_ref = rep.id
-		WHERE ri.id = $1
+		WHERE ri.id = $1 AND (ri.subject_deleted_at IS NULL OR ri.subject_deleted_at > now() - interval '30 days')
 	`, id).Scan(
 		&r.ID, &r.Source, &r.SourceRef, &r.SubjectURI, &r.SubjectCID, &r.BlobCID,
 		&r.Category, &r.LabelVal, &r.Score, &r.Status, &r.Priority, &r.CreatedAt,
 		&r.ReportReasonType, &r.ReportReasonText, &r.ReportReporterDID,
-		&r.Disputed, &r.DisputedAt,
+		&r.Disputed, &r.DisputedAt, &r.PreviewDID,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -4393,7 +4401,7 @@ func (m *PgStore) ListPendingAttestationsByAuthor(ctx context.Context, authorDID
 		       reason_type, reason_text, reporter_did, disputed, disputed_at
 		FROM (
 			SELECT DISTINCT ON (ri.id)
-			       ri.id, ri.source, ri.source_ref, ri.subject_uri,
+			       ri.id, ri.source, ri.source_ref, COALESCE(NULLIF(ri.subject_uri,''), s.uri) AS subject_uri,
 			       COALESCE(ri.subject_cid, '')  AS subject_cid,
 			       COALESCE(ri.blob_cid, '')     AS blob_cid,
 			       COALESCE(ri.category, '')     AS category,
@@ -4487,7 +4495,16 @@ func (m *PgStore) GetSaveAuthor(ctx context.Context, uri string) (string, error)
 // (no nil — auto-resolution isn't a thing yet).
 func (m *PgStore) ResolveReviewItem(ctx context.Context, id int64, status, resolverDID string) error {
 	_, err := m.pool.Exec(ctx, `
-		UPDATE review_item SET status = $2 WHERE id = $1 AND status = 'pending'
+		WITH closed AS (
+			UPDATE review_item SET status=$2,
+				subject_uri=CASE WHEN subject_deleted_at IS NULL THEN subject_uri ELSE '' END,
+				subject_cid=CASE WHEN subject_deleted_at IS NULL THEN subject_cid END,
+				subject_deleted_at=NULL
+			WHERE id=$1 AND status='pending'
+			RETURNING source,source_ref,subject_uri,category
+		) DELETE FROM report WHERE id IN (
+			SELECT source_ref FROM closed WHERE source='report' AND category='account' AND subject_uri=''
+		)
 	`, id, status)
 	return err
 }
@@ -4678,27 +4695,27 @@ func (m *PgStore) ListUnclassifiedBlobsBatch(ctx context.Context, limit int) ([]
 	return out, rows.Err()
 }
 
-// GetSuspectedBlobCIDs returns the subset of the given blob CIDs that have
-// harm_state='suspected'. Used to hydrate viewer.suspected in XRPC save responses.
-func (m *PgStore) GetSuspectedBlobCIDs(ctx context.Context, blobCIDs []string) (map[string]bool, error) {
-	out := make(map[string]bool)
+// Keep provisional classifier decisions separate from published AT Protocol labels.
+func (m *PgStore) suspectedCategories(ctx context.Context, blobCIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string)
 	if len(blobCIDs) == 0 {
 		return out, nil
 	}
 	rows, err := m.pool.Query(ctx, `
-		SELECT blob_cid FROM blob_moderation_state
-		WHERE blob_cid = ANY($1) AND harm_state = 'suspected'
-	`, blobCIDs)
+        SELECT b.blob_cid, COALESCE(r.category, 'unknown')
+        FROM blob_moderation_state b
+        LEFT JOIN review_item r ON r.blob_cid=b.blob_cid AND r.status='pending' AND r.source='ai'
+        WHERE b.blob_cid = ANY($1) AND b.harm_state='suspected'`, blobCIDs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var cid string
-		if err := rows.Scan(&cid); err != nil {
+		var cid, category string
+		if err := rows.Scan(&cid, &category); err != nil {
 			return nil, err
 		}
-		out[cid] = true
+		out[cid] = append(out[cid], category)
 	}
 	return out, rows.Err()
 }

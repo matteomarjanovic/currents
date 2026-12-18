@@ -121,7 +121,9 @@ Backend endpoints (auth: session cookie; ownership check: `session_did == save.a
 
 The Currents-defined labels are declared in the `app.bsky.labeler.service` record (see [`MODERATION_DEPLOYMENT.md`](MODERATION_DEPLOYMENT.md)). The frontend's [`labeled-media.svelte`](../frontend/src/lib/components/labeled-media.svelte) consumes them via the `labels[]` field on every `SaveView` and honors a user preference store in [`stores/moderation-prefs.svelte.ts`](../frontend/src/lib/stores/moderation-prefs.svelte.ts).
 
-**Per-viewer defaults differ by auth state** (`activePrefs()` in the prefs store). Logged-in users get the server-backed `moderation_pref` row (adult/violence axes default to `blur`, AI-generated `show`) and can change it in settings. **Logged-out visitors get the safest defaults — every adult/violence label `hide`, AI-generated `show` — and can't loosen them** (preferences live behind auth). Resolution reads `auth.user` reactively, so visibility flips on login/logout; this also covers the pre-auth window (defaults to hiding until login is confirmed).
+**Sensitive media is hidden by default.** Signed-out visitors and accounts without saved preferences hide adult and graphic labels. Migration 070 changes column defaults and preserves existing category choices. The website offers Hide, Blur and Show per category. Only same-origin website sessions can change these choices. Since Blur used to be the default, iOS hides both Hide and Blur categories and only displays media when every applicable category is set to Show. The app reloads preferences on foreground and falls back to Hide on failure. AI-generated visibility is independent and defaults to Show. Mobile clients can update AI visibility alone through `PUT /api/moderation/prefs`.
+
+Authenticated saves expose pending classifier categories in `viewer.suspectedCategories`. Collection preview items carry `suspectedCategories` directly. These come from pending AI review items for suspected blobs, separately from signed labels. Clients can therefore distinguish AI-generated images from suspected adult or violent images.
 
 ---
 
@@ -211,7 +213,7 @@ Created by migrations [`016_moderation_core`](../appview/migrations/016_moderati
 |---|---|---|
 | `label` | Append-only log of every signed label issuance and negation. Source of truth for what's currently visible to clients (latest row per `(src, uri, val)` wins). | `id` BIGSERIAL |
 | `blob_moderation_state` | Per-blob state (`harm_state`, `ai_generated` flag, `safety_scores`, decided_by/at, notes). Keyed by exact blob CID. | `blob_cid` PK |
-| `moderation_event` | Append-only audit log of every action (`label_add`, `label_negate`, `takedown`, `acknowledge`, `ai_flag`, `self_label`). | `id` BIGSERIAL |
+| `moderation_event` | Audit log with account deletion redactions for each action (`label_add`, `label_negate`, `takedown`, `acknowledge`, `ai_flag`, `self_label`). | `id` BIGSERIAL |
 | `moderator` | Active moderator DIDs and their roles (`admin` / `reviewer`). | `did` PK |
 | `report` | Raw user-submitted reports via `createReport`. | `id` BIGSERIAL |
 | `review_item` | Pending items in the human queue. Sources: `ai`, `report`, `self_label`, `manual`. | `id` BIGSERIAL |
@@ -374,3 +376,28 @@ These came up during design and were deferred — links to where they'd land lat
 - **Appeal flow** for creators disputing an auto-applied `currents-ai-generated` label — the plan is a "Not AI?" button on owned saves that creates a `manual` `review_item`.
 - **One-shot CLI to publish `app.bsky.labeler.service`** — not built; use existing atproto tools (see [`MODERATION_DEPLOYMENT.md`](MODERATION_DEPLOYMENT.md)).
 - **Per-head threshold tuning.** Uniform constants today; revisit when eval sets exist.
+
+## Retention after account deletion
+
+Currents account deletion redacts reporter identifiers and free text, moderator
+identifiers, and linked audit payloads in the local removal transaction.
+Deactivation is reversible and does not trigger this cleanup. For a shared image,
+reviewers can preview a surviving copy without assigning the report to that saver.
+The status of the queue entry determines whether a report is still open.
+
+An open account report gets one 30-day review window after deletion so the
+moderation team can review abuse that prompted the deletion. Closing the case
+removes its raw report and clears the subject. Daily maintenance expires overdue
+cases separately from moderator dismissals. A repeated deletion cannot extend
+the deadline. The window is a Currents policy choice.
+
+Preserve image safety decisions and blocked fingerprints to protect copies and
+future uploads. Signed labels contain record addresses, which can identify
+accounts. Editing a signed address would invalidate the signature. Removing a
+negation could reinstate an older label. Keep the signed history intact.
+
+During the monthly moderation review, check outstanding deleted-account cases
+and reassess whether blocked fingerprints and signed decisions are still
+needed. Correct outdated decisions through the labeler's existing negation and
+unblock workflows. Do not remove active safeguards solely because the original
+saver deleted their account.

@@ -194,6 +194,9 @@ func (w *RepositoryMaintenance) Run() {
 			slog.Warn("collection deletion pass", "err", err)
 		}
 		if time.Now().After(nextRepair) {
+			if err := w.Store.expireDeletedAccountReports(w.Context); err != nil {
+				slog.Warn("deleted account report cleanup", "err", err)
+			}
 			if _, err := w.repairOrphans(w.Context, "", false, false); err != nil {
 				slog.Warn("orphan repair pass", "err", err)
 			}
