@@ -76,6 +76,8 @@ struct Save: Decodable, Identifiable {
     struct MediaLabel: Decodable { let val: String }
     struct Viewer: Decodable {
         let saves: [Membership]?
+        var suspected: Bool? = nil
+        var suspectedCategories: [String]? = nil
         var attribution: ImageContent.Attribution? = nil
     }
     struct RecordRef: Codable { let uri: String; let cid: String }
@@ -124,6 +126,11 @@ struct CollectionItem: Decodable, Identifiable {
     struct Preview: Decodable {
         let url: String
         let labels: [String]?
+        var externalLabels: [Save.MediaLabel]? = nil
+        var suspectedCategories: [String]? = nil
+        var moderationLabels: [String] {
+            (labels ?? []) + (externalLabels?.map { $0.val } ?? []) + Moderation.provisionalLabels(suspectedCategories)
+        }
     }
     var id: String { uri }
 }
@@ -141,27 +148,42 @@ struct Moderation: Codable {
     var aiGenerated: String
     static let guest = Moderation(porn: "hide", sexual: "hide", nudity: "hide", graphicMedia: "hide", aiGenerated: "show")
 
+    static func provisionalLabels(_ categories: [String]?) -> [String] {
+        (categories ?? []).map { category in
+            switch category {
+            case "nsfw": return "currents-nsfw-suspected"
+            case "violence": return "currents-violence-suspected"
+            case "ai-generated": return "currents-ai-generated-suspected"
+            default: return "!warn"
+            }
+        }
+    }
+
     func visibility(_ save: Save) -> String {
-        visibility(labels: save.labels?.map { $0.val } ?? [])
+        var labels = save.labels?.map { $0.val } ?? []
+        if save.viewer?.suspected == true && save.viewer?.suspectedCategories == nil { labels.append("!warn") }
+        return visibility(labels: labels + Self.provisionalLabels(save.viewer?.suspectedCategories))
     }
 
     func visibility(labels: [String]) -> String {
-        var result = "show"
         for label in labels {
             let level: String
             switch label {
             case "!hide": return "hide"
-            case "porn": level = porn
+            case "porn", "currents-nsfw-suspected": level = porn
             case "sexual": level = sexual
             case "nudity": level = nudity
-            case "graphic-media": level = graphicMedia
-            case "currents-ai-generated": level = aiGenerated
+            case "graphic-media", "currents-violence-suspected": level = graphicMedia
+            case "currents-ai-generated", "currents-ai-generated-suspected":
+                if aiGenerated == "hide" { return "hide" }
+                continue
+            case "!warn": return "hide"
             default: continue
             }
-            if level == "hide" { return "hide" }
-            if level == "blur" { result = "blur" }
+            // Blur was historically the default. Only Show enables a category on iOS.
+            if level != "show" { return "hide" }
         }
-        return result
+        return "show"
     }
 }
 
@@ -173,5 +195,7 @@ struct AppProblem: LocalizedError {
 enum APIError: Error {
     case unauthorized
     case expiredCursor
+    case subscriptionChanged
+    case expiredDeletionReceipt
     case scopeMissing
 }

@@ -2,6 +2,9 @@ import SwiftUI
 
 public struct CurrentsRootView: View {
     @State private var session = Session()
+    #if os(iOS) && !SKIP
+    @Environment(\.scenePhase) private var phase
+    #endif
     @State private var navigation = MobileNavigation()
 
     @State private var incoming = IncomingShare.shared
@@ -16,8 +19,11 @@ public struct CurrentsRootView: View {
                         .sheet(isPresented: $incoming.presented) {
                             NavigationStack { SharedImagesView(share: incoming) }
                         }
+                } else if let receipt = session.deletionReceipt {
+                    DeletionStatusView(receipt: receipt)
                 } else {
                     SignInView()
+
                 }
             } else if let problem = session.problem {
                 VStack(spacing: 16) {
@@ -37,6 +43,17 @@ public struct CurrentsRootView: View {
             if previous == nil { navigation.path = [] }
             else { navigation = MobileNavigation() }
         }
+        #if os(iOS) && !SKIP
+        .task(id: phase) {
+            guard phase == .active, let viewer = session.viewer else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            if LibraryTestFixture.enabled { return }
+            #endif
+            let latest = try? await session.api.moderation()
+            guard !Task.isCancelled, session.viewer?.did == viewer.did else { return }
+            session.prefs = latest ?? .guest
+        }
+        #endif
         .environment(session)
         .tint(.primary)
         .task { if !session.ready { await session.restore() } }

@@ -37,8 +37,10 @@ struct SignInView: View {
                     Image("Wordmark", bundle: .module).renderingMode(.template).resizable()
                         .scaledToFit().frame(height: 26).foregroundStyle(CurrentsStyle.ink)
                         .accessibilityHidden(true)
+                    Spacer(minLength: 0)
                     signInCard
                     footer
+                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: 400)
                 .padding(.horizontal, 20)
@@ -206,12 +208,15 @@ struct PreferencesView: View {
                     Label("Blocked accounts", systemImage: "hand.raised")
                 }
             }
-            Section("Content visibility") {
-                axis("Porn", value: $draft.porn)
-                axis("Sexual content", value: $draft.sexual)
-                axis("Nudity", value: $draft.nudity)
-                axis("Graphic violence", value: $draft.graphicMedia)
-                axis("AI-generated", value: $draft.aiGenerated, allowBlur: false)
+            Section {
+                Picker("AI-generated images", selection: $draft.aiGenerated) {
+                    Text("Show").tag("show")
+                    Text("Hide").tag("hide")
+                }
+            } header: {
+                Text("Content visibility")
+            } footer: {
+                Text("Sensitive content is hidden by default. You can manage these preferences on the Currents website.")
             }
             if let error { Text(error) }
         }.disabled(pending).onAppear { draft = session.prefs }
@@ -230,18 +235,10 @@ struct PreferencesView: View {
         error = nil
         defer { pending = false }
         do {
-            let body = try JSONEncoder().encode(draft)
+            let body = try JSONEncoder().encode(["aiGenerated": draft.aiGenerated])
             _ = try await session.api.request("/api/moderation/prefs", method: "PUT", body: body, type: "application/json")
-            session.prefs = draft
+            session.prefs.aiGenerated = draft.aiGenerated
             error = "Preferences saved."
         } catch { self.error = session.message(for: error) }
-    }
-
-    private func axis(_ name: String, value: Binding<String>, allowBlur: Bool = true) -> some View {
-        Picker(name, selection: value) {
-            Text("Show").tag("show")
-            if allowBlur { Text("Blur").tag("blur") }
-            Text("Hide").tag("hide")
-        }
     }
 }

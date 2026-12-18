@@ -3,17 +3,38 @@ import SwiftUI
 struct SettingsView: View {
     var body: some View {
         List {
-            NavigationLink { PreferenceSettings(section: SettingsSection.account) } label: {
-                Label("Account", systemImage: "person.crop.circle")
+            Section {
+                NavigationLink { PreferenceSettings(section: SettingsSection.account) } label: {
+                    Label("Account", systemImage: "person.crop.circle")
+                }
+                NavigationLink { PreferenceSettings(section: SettingsSection.feed) } label: {
+                    Label("Feed", systemImage: "list.bullet")
+                }
+                NavigationLink { SubscriptionSettings() } label: {
+                    Label("Subscription", systemImage: "creditcard")
+                }
+                NavigationLink { PreferencesView() } label: {
+                    Label("Moderation", systemImage: "shield")
+                }
             }
-            NavigationLink { PreferenceSettings(section: SettingsSection.feed) } label: {
-                Label("Feed", systemImage: "list.bullet")
-            }
-            NavigationLink { SubscriptionSettings() } label: {
-                Label("Subscription", systemImage: "creditcard")
-            }
-            NavigationLink { PreferencesView() } label: {
-                Label("Moderation", systemImage: "shield")
+            Section("Help and legal") {
+                Link(destination: CurrentsAPI.address("/privacy")) {
+                    Label("Privacy Policy", systemImage: "hand.raised")
+                }
+                Link(destination: CurrentsAPI.address("/terms")) {
+                    Label("Terms of Service", systemImage: "doc.text")
+                }
+                Link(destination: URL(string: "mailto:support@currents.is")!) {
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text("Contact Support")
+                            Text("support@currents.is").font(.footnote).foregroundStyle(.secondary)
+                                #if !SKIP
+                                .textSelection(.enabled)
+                                #endif
+                        }
+                    } icon: { Image(systemName: "envelope") }
+                }
             }
         }
         .navigationTitle("Settings")
@@ -65,6 +86,8 @@ private struct PreferenceSettings: View {
     @State private var excluded: Set<String> = []
     @State private var collections: [CollectionItem] = []
     @State private var deleting = false
+    @State private var confirmingSignOut = false
+    @State private var confirmingDeactivation = false
 
     var body: some View {
         Form {
@@ -92,6 +115,22 @@ private struct PreferenceSettings: View {
         .sheet(isPresented: $deleting) {
             NavigationStack { DeleteAccountSettings() }
         }
+        .alert("Deactivate your account?", isPresented: $confirmingDeactivation) {
+            Button("Deactivate account", role: .destructive) { Task { await deactivate() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You’ll be signed out. Your profile, collections and saves will be hidden on Currents until you sign in again. Public records may still appear on other services. Any subscription stays active.")
+        }
+    }
+
+    private func deactivate() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            _ = try await session.api.request("/api/account/deactivate", method: "POST")
+            try session.forget()
+        } catch { problem = session.message(for: error) }
     }
 
     @ViewBuilder private var accountFields: some View {
@@ -121,14 +160,21 @@ private struct PreferenceSettings: View {
             Text("Applies when an image has no other saves in your library.")
         }
         Section {
-            Button("Sign out", role: .destructive) {
-                Task {
-                    do { try await session.signOut() }
-                    catch { problem = session.message(for: error) }
+            Button("Sign out", role: .destructive) { confirmingSignOut = true }
+                .confirmationDialog("Sign out of Currents?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                    Button("Sign out", role: .destructive) {
+                        Task {
+                            do { try await session.signOut() }
+                            catch { problem = session.message(for: error) }
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
                 }
-            }
-            Button("Delete account", role: .destructive) { deleting = true }
         }
+        Section {
+            Button("Deactivate account", role: .destructive) { confirmingDeactivation = true }
+            Button("Delete account", role: .destructive) { deleting = true }
+        }.tint(.red).foregroundStyle(.red)
     }
 
     @ViewBuilder private var feedFields: some View {
@@ -253,44 +299,155 @@ private struct SubscriptionSettings: View {
 private struct DeleteAccountSettings: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
-    @State private var deleteRecords = false
     @State private var confirming = false
     @State private var busy = false
     @State private var problem: String?
+    @State private var subscribed: Bool?
 
     var body: some View {
-        Form {
-            Text("This removes your profile, collections, and saves from Currents and stops indexing your data.")
-            Section {
-                Toggle("Also delete Currents records from my AT Protocol repository", isOn: $deleteRecords)
-            } footer: {
-                Text(deleteRecords ? "Record deletion is permanent and runs in the background." :
-                    "Your records stay in your AT Protocol repository and can be restored by signing in again.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let viewer = session.viewer {
+                    HStack(spacing: 12) {
+                        ActorAvatar(actor: viewer, size: 44)
+                        Text("@\(viewer.handle)").font(.headline)
+                    }
+                    #if !SKIP
+                    .accessibilityElement(children: .combine)
+                    #endif
+                }
+                Text("Deleting your account **permanently removes** your Currents profile, saves, collections, follows, favourites, blocks and preferences.")
+                if subscribed == true {
+                    Text("**Your Supporter subscription will end immediately.** You’ll lose any remaining paid time and won’t be charged for renewal.")
+                }
+                Text("Your profile disappears first. Removing your Currents records from your account provider can take minutes to days, depending on your library size.")
+                Text("Your AT Protocol account and other apps like Bluesky are unaffected. Other people’s copies may remain.")
+                Text("Open reports about your account have a 30-day review window. We keep image safety decisions and signed labels, which can include your account ID.")
+                if let problem { Text(problem).foregroundStyle(.red) }
+                if subscribed == nil && problem == nil {
+                    ProgressView("Checking subscription")
+                } else if subscribed == nil {
+                    Button("Try again") { Task { await loadSubscription() } }
+                } else {
+                    Button(role: .destructive) { confirming = true } label: {
+                        Group {
+                            if busy { ProgressView() } else { Text("Delete account").fontWeight(.semibold) }
+                        }
+                        .foregroundStyle(Color.black)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    #if !SKIP
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    #endif
+                    .tint(Color.red)
+                    .padding(.top, 8)
+                }
             }
-            if let problem { Text(problem) }
-            Button("Delete account", role: .destructive) { confirming = true }
+            .padding(24)
         }
         .disabled(busy)
+        .task { await loadSubscription() }
         .interactiveDismissDisabled(busy)
         .navigationTitle("Delete account").inlineTitle()
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) } }
-        .alert("Delete your account?", isPresented: $confirming) {
-            Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
+        .alert("Delete your Currents account?", isPresented: $confirming) {
+            Button("Delete account", role: .destructive) { Task { await submit() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(deleteRecords ? "Your Currents records will also be permanently deleted from your AT Protocol repository." :
-                "Your Currents records stay in your AT Protocol repository.")
+            Text("This cannot be undone. Signing in again won’t cancel deletion.")
         }
     }
 
-    private func deleteAccount() async {
+    private func loadSubscription() async {
+        problem = nil
+        do {
+            let data = try await session.api.request("/api/supporter/status", reload: true)
+            subscribed = try JSONDecoder().decode(SupporterStatus.self, from: data).subscribed
+        } catch { problem = session.message(for: error) }
+    }
+
+    private func submit() async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
-            let body = try JSONEncoder().encode(["deletePdsData": deleteRecords])
-            _ = try await session.api.request("/api/account/delete", method: "POST", body: body, type: "application/json")
+            let body = try JSONEncoder().encode(["deletePdsData": true, "cancelSupporter": subscribed == true])
+            let data = try await session.api.request("/api/account/delete", method: "POST", body: body, type: "application/json")
+            let receipt = try JSONDecoder().decode(DeletionReceipt.self, from: data)
+            #if os(iOS) && !SKIP
+            if let did = session.viewer?.did {
+                for key in ["lastCollection.", "exploreFeedCollection.", "organizeGridStyle."] {
+                    UserDefaults.standard.removeObject(forKey: key + did)
+                }
+            }
+            #endif
+            try session.setDeletionReceipt(receipt.receipt)
             try session.forget()
+        } catch APIError.subscriptionChanged {
+            subscribed = true
+            problem = session.message(for: APIError.subscriptionChanged)
         } catch { problem = session.message(for: error) }
+    }
+}
+
+private struct DeletionReceipt: Codable { let receipt: String }
+
+struct DeletionStatusView: View {
+    let receipt: String
+    @Environment(Session.self) private var session
+    @State private var status = "pending"
+    @State private var signingIn = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if status == "complete" {
+                Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(.green)
+                Text("Account deleted").font(.title2.bold())
+                Text("Your Currents data has been deleted from the app and from your account provider.")
+            } else if status == "expired" {
+                Text("Deletion status unavailable").font(.title2.bold())
+                Text("This device can no longer check the request. This does not cancel deletion.")
+            } else if status == "authorization" {
+                Text("Sign in to finish deletion").font(.title2.bold())
+                Text("Currents needs permission to finish removing your records. Sign in with the same account, then close the sign-in window.")
+            } else {
+                ProgressView()
+                Text("Deleting your account").font(.title2.bold())
+                Text("Your profile has been removed. Deletion continues in the background. Reopen Currents to check progress.")
+            }
+            if let problem { Text(problem) }
+            let finished = status == "complete" || status == "expired"
+            Button(finished ? "Done" : "Go to sign in") {
+                if finished {
+                    do { try session.setDeletionReceipt(nil) }
+                    catch { problem = session.message(for: error) }
+                } else {
+                    signingIn = true
+                }
+            }.buttonStyle(.borderedProminent)
+        }
+        .multilineTextAlignment(.center).padding(28)
+        .sheet(isPresented: $signingIn) { SignInView() }
+        .task {
+            while !Task.isCancelled {
+                do {
+                    let body = try JSONEncoder().encode(DeletionReceipt(receipt: receipt))
+                    let data = try await CurrentsAPI(token: nil).request("/api/account/deletion-status", method: "POST", body: body, type: "application/json")
+                    status = try JSONDecoder().decode([String: String].self, from: data)["status"] ?? "pending"
+                    problem = nil
+                    if status == "complete" { return }
+                } catch APIError.expiredDeletionReceipt {
+                    status = "expired"
+                    problem = nil
+                    return
+                } catch {
+                    problem = "Can’t check progress right now. We’ll retry automatically."
+                }
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
     }
 }

@@ -180,7 +180,8 @@ private struct ModerationNotifications: View {
                 Section {
                     Text(item.title).fontWeight(.medium)
                     if let key = item.subjectUri.split(separator: "/").last { Text("Save \(String(key))").font(.caption) }
-                    if let raw = item.previewUrl, let url = URL(string: raw), url.scheme == "https" {
+                    if session.prefs.visibility(labels: [item.labelVal ?? ""] + Moderation.provisionalLabels([item.category ?? "unknown"])) == "show",
+                       let raw = item.previewUrl, let url = URL(string: raw), url.scheme == "https" {
                         if revealed.contains(item.id) {
                             AsyncImage(url: url) { image in image.resizable().scaledToFit() }
                                 placeholder: { ProgressView() }.frame(maxHeight: 240)

@@ -73,6 +73,18 @@ final class LibraryTestFixture: URLProtocol {
                 "description": "Finding green spaces and quiet corners in the city.",
                 "followersCount": 2, "followsCount": 4]
             switch url.lastPathComponent {
+            case "deactivate" where url.path == "/api/account/deactivate":
+                statusOverride = 204
+                payload = [:]
+            case "delete" where url.path == "/api/account/delete":
+                let options = requestBody().flatMap { try? JSONDecoder().decode([String: Bool].self, from: $0) }
+                let subscribed = !ProcessInfo.processInfo.arguments.contains("--test-color-trial")
+                statusOverride = options?["deletePdsData"] == true && options?["cancelSupporter"] == subscribed ? 202 : 400
+                payload = ["receipt": "test-receipt"]
+            case "deletion-status":
+                let receipt = requestBody().flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+                statusOverride = receipt?["receipt"] == "test-receipt" ? 200 : 400
+                payload = ["status": ProcessInfo.processInfo.arguments.contains("--test-deletion-pending") ? "pending" : "complete"]
             case _ where url.path == "/api/recent-searches" || url.path == "/api/recent-searches/remove":
                 if request.httpMethod != "GET" { statusOverride = 204 }
                 if request.httpMethod == "DELETE" {
@@ -174,6 +186,25 @@ final class LibraryTestFixture: URLProtocol {
                     ["uri": Self.root + "0", "cid": "fixture-own-cid", "name": "Architecture",
                      "author": ["did": Self.actor.did, "handle": Self.actor.handle]]
                 ]]
+            case "prefs" where url.path == "/api/moderation/prefs":
+                if request.httpMethod == "PUT" {
+                    let settings = requestBody().flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+                    statusOverride = settings?.count == 1 && settings?["aiGenerated"] != nil ? 204 : 400
+                }
+                let mixed = ProcessInfo.processInfo.arguments.contains("--test-mixed-preferences")
+                payload = ["porn": mixed ? "show" : "hide", "sexual": "hide", "nudity": "hide",
+                           "graphicMedia": mixed ? "blur" : "hide", "aiGenerated": "show"]
+            case "is.currents.feed.getFeed" where ProcessInfo.processInfo.arguments.contains("--test-moderation"):
+                var flagged = Self.saves("Sensitive example", count: 1)[0]
+                flagged["uri"] = Self.root + "sensitive"
+                flagged["labels"] = [["val": "currents-nsfw-suspected"]]
+                var pending = Self.saves("Pending violence", count: 1)[0]
+                pending["uri"] = Self.root + "pending"
+                pending["viewer"] = ["suspected": true, "suspectedCategories": ["violence"]]
+                var ai = Self.saves("Pending AI", count: 1)[0]
+                ai["uri"] = Self.root + "ai"
+                ai["viewer"] = ["suspected": true, "suspectedCategories": ["ai-generated"]]
+                payload = ["feed": [Self.image, flagged, pending, ai]]
             case "is.currents.feed.getFeed":
                 if !reloaded && Self.slowStart {
                     Thread.sleep(forTimeInterval: 5)

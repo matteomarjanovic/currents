@@ -103,7 +103,7 @@ private final class CurrentsAPI {
 		return cols.compactMap { c in
 			guard let uri = c["uri"] as? String, let name = c["name"] as? String else { return nil }
 			let previews = c["previews"] as? [[String: Any]]
-			let thumb = (previews?.first(where: { ($0["labels"] as? [String] ?? []).isEmpty })?["url"] as? String).flatMap(URL.init(string:))
+			let thumb = (previews?.first(where: { ($0["labels"] as? [String] ?? []).isEmpty && ($0["externalLabels"] as? [[String: Any]] ?? []).isEmpty && ($0["suspectedCategories"] as? [String] ?? []).isEmpty })?["url"] as? String).flatMap(URL.init(string:))
 			return Collection(uri: uri, name: name, parentUri: c["parentUri"] as? String, thumb: thumb)
 		}
 	}

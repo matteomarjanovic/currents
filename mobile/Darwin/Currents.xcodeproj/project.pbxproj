@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		78C503BB2B9E4078A824AC12 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 78C503BB2B9E4078A824AC02 /* PrivacyInfo.xcprivacy */; };
+		78C503BB2B9E4078A824AC11 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 78C503BB2B9E4078A824AC01 /* PrivacyInfo.xcprivacy */; };
 		3BEE75644E73DC2A493661FA /* ShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 48E622D8193EB6FB46857B14 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		491F27822DA55B72004926EE /* Currents in Frameworks */ = {isa = PBXBuildFile; productRef = 491F27812DA55B72004926EE /* Currents */; };
 		491F27832DA55B72004926EE /* Currents in Embed Frameworks */ = {isa = PBXBuildFile; productRef = 491F27812DA55B72004926EE /* Currents */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
@@ -65,6 +67,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		78C503BB2B9E4078A824AC02 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		78C503BB2B9E4078A824AC01 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		16CEC5DB862CB75C3552EC1C /* CurrentsUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CurrentsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		343086B436CB7A40E047797A /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		48E622D8193EB6FB46857B14 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -168,6 +172,7 @@
 				49F90C2F2A52156300F06D93 /* Assets.xcassets */,
 				49F90C312A52156300F06D93 /* Entitlements.plist */,
 				4900101C2BACEA710000DE33 /* Info.plist */,
+				78C503BB2B9E4078A824AC01 /* PrivacyInfo.xcprivacy */,
 				4971EFA92FA4FEA50002D3F7 /* InfoPlist.xcstrings */,
 			);
 			name = App;
@@ -178,6 +183,7 @@
 			children = (
 				343086B436CB7A40E047797A /* ShareViewController.swift */,
 				EAF8F82B628926AC71D3E07E /* Info.plist */,
+				78C503BB2B9E4078A824AC02 /* PrivacyInfo.xcprivacy */,
 				C47616E7505029AE67BD4E2D /* ShareExtension.entitlements */,
 			);
 			path = ShareExtension;
@@ -212,6 +218,7 @@
 				499CD4452AC5B869001AE8D8 /* Run skip gradle */,
 				499CD44A2AC5B9C6001AE8D8 /* Embed Frameworks */,
 				CC14A92B9689D5B08B1E7B72 /* Embed App Extensions */,
+				78C503BB2B9E4078A824AC20 /* Embed framework privacy manifests */,
 			);
 			buildRules = (
 			);
@@ -303,6 +310,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A41E2360332827DE30D04102 /* currents-icon.icon in Resources */,
+				78C503BB2B9E4078A824AC11 /* PrivacyInfo.xcprivacy in Resources */,
 				499CD4402AC5B799001AE8D8 /* Assets.xcassets in Resources */,
 				496BDBEE2B8A7E9C00C09264 /* Localizable.xcstrings in Resources */,
 				A6B645B6DCC060CBA0C5A52F /* instrumentsans_regular.ttf in Resources */,
@@ -321,12 +329,29 @@
 			buildActionMask = 2147483647;
 			files = (
 				A41E2360332827DE30D04103 /* currents-icon.icon in Resources */,
+				78C503BB2B9E4078A824AC12 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		78C503BB2B9E4078A824AC20 /* Embed framework privacy manifests */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/Privacy/embed.sh",
+				"$(SRCROOT)/Privacy/Currents/PrivacyInfo.xcprivacy",
+				"$(SRCROOT)/Privacy/SkipUI/PrivacyInfo.xcprivacy",
+			);
+			name = "Embed framework privacy manifests";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/Privacy/embed.sh\"";
+		};
 		499CD4452AC5B869001AE8D8 /* Run skip gradle */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

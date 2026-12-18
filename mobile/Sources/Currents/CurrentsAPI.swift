@@ -60,10 +60,19 @@ struct CurrentsAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             if status == 401 { throw APIError.unauthorized }
+            if status == 409, path == "/api/account/deactivate" {
+                throw AppProblem(message: "Wait for pending imports or deletions to finish before deactivating your account.")
+            }
+            if status == 400, path == "/api/account/deletion-status" {
+                throw APIError.expiredDeletionReceipt
+            }
             if status == 409, path == "/api/account/delete",
                let fault = try? JSONDecoder().decode([String: String].self, from: data),
                fault["error"] == "ActiveSubscription" {
-                throw AppProblem(message: "Your account cannot be deleted while your supporter subscription is active.")
+                throw APIError.subscriptionChanged
+            }
+            if status == 503, path == "/api/account/delete" {
+                throw AppProblem(message: "We couldn’t verify your subscription with Polar. Your account hasn’t been deleted. Please try again.")
             }
             if path == "/api/import/pinterest/boards", [400, 403, 404, 502].contains(status),
                (response as? HTTPURLResponse)?.mimeType == "text/plain", let message = String(data: data, encoding: .utf8) {
@@ -143,7 +152,7 @@ struct CurrentsAPI {
     }
 
     func moderation() async throws -> Moderation {
-        let data = try await request("/api/moderation/prefs")
+        let data = try await request("/api/moderation/prefs", reload: true)
         return try JSONDecoder().decode(Moderation.self, from: data)
     }
 
@@ -357,8 +366,8 @@ struct CurrentsAPI {
             let bytes = try readSharedPhoto(file.absoluteString)
             #else
             if file.isFileURL {
-                let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
-                if let size = attrs[.size] as? NSNumber, size.intValue > 20_000_000 {
+                let metadata = try file.resourceValues(forKeys: [.fileSizeKey])
+                if let size = metadata.fileSize, size > 20_000_000 {
                     throw AppProblem(message: "Choose an image smaller than 20 MB.")
                 }
             }

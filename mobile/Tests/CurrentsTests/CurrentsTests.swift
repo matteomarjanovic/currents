@@ -25,8 +25,23 @@ final class CurrentsTests: XCTestCase {
         var prefs = Moderation.guest
         prefs.nudity = "show"
         prefs.graphicMedia = "blur"
-        XCTAssertEqual(prefs.visibility(card), "blur")
+        XCTAssertEqual(prefs.visibility(card), "hide")
+        prefs.graphicMedia = "show"
+        XCTAssertEqual(prefs.visibility(card), "show")
         XCTAssertEqual(prefs.visibility(try save("item", 1, 1, ["!hide"])), "hide")
+    }
+
+    func testSensitiveContentRequiresShowForEachCategory() throws {
+        let prefs = try JSONDecoder().decode(Moderation.self, from: Data(#"{"porn":"show","sexual":"show","nudity":"show","graphicMedia":"blur","aiGenerated":"hide"}"#.utf8))
+        for label in ["porn", "sexual", "nudity", "graphic-media", "currents-nsfw-suspected", "currents-violence-suspected", "currents-ai-generated-suspected"] {
+            XCTAssertEqual(Moderation.guest.visibility(labels: [label]), label == "currents-ai-generated-suspected" ? "show" : "hide")
+        }
+        XCTAssertEqual(prefs.visibility(labels: ["currents-nsfw-suspected"]), "show")
+        XCTAssertEqual(prefs.visibility(labels: ["currents-violence-suspected"]), "hide")
+        XCTAssertEqual(prefs.visibility(labels: ["currents-ai-generated-suspected"]), "hide")
+        XCTAssertEqual(prefs.visibility(labels: ["!hide", "porn"]), "hide")
+        let preview = try JSONDecoder().decode(CollectionItem.Preview.self, from: Data(#"{"url":"https://example.com/image","externalLabels":[{"val":"sexual"}]}"#.utf8))
+        XCTAssertEqual(Moderation.guest.visibility(labels: preview.moderationLabels), "hide")
     }
 
     @MainActor func testEachTabKeepsItsNavigationStack() throws {

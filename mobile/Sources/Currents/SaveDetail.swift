@@ -7,7 +7,6 @@ struct SaveDetail: View {
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var nav
     @State private var current: String
-    @State private var revealed = false
     @State private var focus = false
     @State private var safetyAction = ""
     @State private var panel = ""
@@ -67,7 +66,6 @@ struct SaveDetail: View {
             }
         }
         .onChange(of: current) { _, _ in
-            revealed = false
             showsCollections = false
             if var entry = nav.runs[key] { entry.selected = save; nav.runs[key] = entry }
         }
@@ -101,9 +99,9 @@ struct SaveDetail: View {
             Text(actionProblem ?? "")
         }
         #if os(macOS)
-        .sheet(isPresented: $focus) { ImageFocus(save: save, reveal: revealed) }
+        .sheet(isPresented: $focus) { ImageFocus(save: save) }
         #else
-        .fullScreenCover(isPresented: $focus) { ImageFocus(save: save, reveal: revealed) }
+        .fullScreenCover(isPresented: $focus) { ImageFocus(save: save) }
         #endif
     }
 
@@ -142,14 +140,15 @@ struct SaveDetail: View {
         TabView(selection: $current) {
             ForEach(run.images) { original in
                 let item = editedSaves[original.uri] ?? original
-                let allow = session.prefs.visibility(item) == "show" || (item.uri == current && revealed)
+                let allow = session.prefs.visibility(item) == "show"
                 Button {
-                    if allow { focus = true } else { revealed = true }
+                    if allow { focus = true }
                 } label: {
-                    MediaTile(save: item, width: 1440, ratio: item.content.aspect, reveal: item.uri == current && revealed)
+                    MediaTile(save: item, width: 1440, ratio: item.content.aspect)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }.buttonStyle(.plain)
-                .accessibilityLabel(allow ? item.description : "Reveal sensitive image")
+                .disabled(!allow)
+                .accessibilityLabel(allow ? item.description : "Sensitive image")
                 .accessibilityHint(allow ? "Open full screen" : "")
                 .tag(item.uri)
             }
@@ -364,7 +363,6 @@ struct ImageCollections: View {
 
 struct ImageFocus: View {
     let save: Save
-    let reveal: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1
     @State private var base: CGFloat = 1
@@ -373,7 +371,7 @@ struct ImageFocus: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            MediaTile(save: save, width: 2048, ratio: save.content.aspect, reveal: reveal)
+            MediaTile(save: save, width: 2048, ratio: save.content.aspect)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scaleEffect(zoom).offset(offset)
                 .gesture(MagnifyGesture().onChanged { value in

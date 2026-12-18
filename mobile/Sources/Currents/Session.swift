@@ -7,6 +7,7 @@ import SkipKeychain
     private var token: String?
     var viewer: Actor?
     var prefs = Moderation.guest
+    var deletionReceipt: String?
     var ready = false
     var problem: String?
     var api: CurrentsAPI { CurrentsAPI(token: token) }
@@ -19,6 +20,9 @@ import SkipKeychain
                 if Task.isCancelled { return }
             }
             URLProtocol.registerClass(LibraryTestFixture.self)
+            if ProcessInfo.processInfo.arguments.contains("--test-moderation") {
+                prefs = (try? await api.moderation()) ?? .guest
+            }
             viewer = ProcessInfo.processInfo.arguments.contains("--test-signed-out") ? nil : LibraryTestFixture.actor
             ready = true
             return
@@ -32,6 +36,7 @@ import SkipKeychain
             #elseif os(iOS)
             if !CurrentsAPI.staging { try migrateShareCredential() }
             #endif
+            deletionReceipt = try Keychain.shared.string(forKey: Self.key + ".deletion")
             guard let stored = try Keychain.shared.string(forKey: Self.key) else {
                 ready = true
                 return
@@ -106,6 +111,18 @@ import SkipKeychain
         try Keychain.shared.removeValue(forKey: Self.key)
     }
 
+    func setDeletionReceipt(_ value: String?) throws {
+        deletionReceipt = value
+        #if os(iOS) && DEBUG && targetEnvironment(simulator)
+        if LibraryTestFixture.enabled { return }
+        #endif
+        if let value {
+            try Keychain.shared.set(value, forKey: Self.key + ".deletion", access: .unlockedThisDeviceOnly)
+        } else {
+            try Keychain.shared.removeValue(forKey: Self.key + ".deletion")
+        }
+    }
+
     func forget() throws {
         try clearCredential()
         token = nil
@@ -127,6 +144,8 @@ import SkipKeychain
             case .unauthorized:
                 do { try forget() } catch { problem = "Could not clear the expired session." }
                 return "Your session expired. Sign in again."
+            case .subscriptionChanged: return "Your subscription changed. Review the cancellation details and confirm again."
+            case .expiredDeletionReceipt: return "This device can no longer check deletion status."
             case .expiredCursor: return "This feed has refreshed. Load the latest images."
             case .scopeMissing: return "Sign in again to grant Currents the permissions it needs."
             }

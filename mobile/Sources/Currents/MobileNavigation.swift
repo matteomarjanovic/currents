@@ -329,6 +329,7 @@ struct ContentView: View {
     @State private var feedCollection: CollectionItem?
     @State private var feedCollectionProblem: String?
 
+    @State private var confirmingSignOut = false
     @State private var signOutFailed = false
 
     var body: some View {
@@ -595,9 +596,7 @@ struct ContentView: View {
             }
             if session.viewer != nil {
                 Button(role: .destructive) {
-                    Task {
-                        do { try await session.signOut() } catch { signOutFailed = true }
-                    }
+                    confirmingSignOut = true
                 } label: {
                     Label {
                         Text("Sign out")
@@ -607,6 +606,14 @@ struct ContentView: View {
                 }
             }
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More profile options")
+        .confirmationDialog("Sign out of Currents?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) {
+                Task {
+                    do { try await session.signOut() } catch { signOutFailed = true }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
 }

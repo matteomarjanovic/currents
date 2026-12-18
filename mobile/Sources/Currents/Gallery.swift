@@ -245,7 +245,7 @@ struct Gallery: View {
                     if selected.contains(save.uri) { selected.remove(save.uri) }
                     else { selected.insert(save.uri) }
                 } label: {
-                    MediaTile(save: save, width: 384, ratio: 1.0, reveal: false,
+                    MediaTile(save: save, width: 384, ratio: 1.0,
                               cornerRadius: 2.0, thumbnailAlignment: Alignment.center)
                         .overlay(alignment: .bottomTrailing) {
                             let checked = selected.contains(save.uri)
@@ -263,7 +263,7 @@ struct Gallery: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(bulkBusy)
-                .accessibilityLabel(session.prefs.visibility(save) == "blur" ? "Sensitive image" : save.description)
+                .accessibilityLabel(save.description)
                 .accessibilityAddTraits(selected.contains(save.uri) ? AccessibilityTraits.isSelected : [])
                 .accessibilityIdentifier("selectSaveTile")
             } else {
@@ -353,7 +353,7 @@ struct Gallery: View {
             if preserveAspect {
                 Color.clear.aspectRatio(1, contentMode: .fit).overlay {
                     MediaTile(save: save, width: 384, ratio: save.content.aspect,
-                              reveal: false, cornerRadius: 2.0, thumbnailAlignment: Alignment.center)
+                              cornerRadius: 2.0, thumbnailAlignment: Alignment.center)
                 }
                 #if !SKIP
                 .contentShape([.interaction, .accessibility], Rectangle())
@@ -361,7 +361,7 @@ struct Gallery: View {
             } else {
                 MediaTile(save: save, width: square ? 384 : horizontal ? 240 : 480,
                           ratio: horizontal || square ? 1.0 : max(0.5, save.content.aspect),
-                          reveal: false, cornerRadius: square ? 2.0 : (horizontal ? nil : 16.0),
+                          cornerRadius: square ? 2.0 : (horizontal ? nil : 16.0),
                           thumbnailAlignment: square ? Alignment.center : Alignment.top)
                     #if !SKIP
                     .contentShape([.interaction, .accessibility], Rectangle())
@@ -369,7 +369,7 @@ struct Gallery: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(session.prefs.visibility(save) == "blur" ? "Sensitive image" : save.description)
+        .accessibilityLabel(save.description)
         .accessibilityIdentifier("saveTile")
         #if !SKIP
         .accessibilityAction(named: Text("Image actions")) { actions = save }
@@ -445,7 +445,6 @@ struct MediaTile: View {
     let save: Save
     let width: Int
     let ratio: Double
-    let reveal: Bool
     var cornerRadius: CGFloat? = nil
     var thumbnailAlignment: Alignment = .top
     @Environment(Session.self) private var session
@@ -454,7 +453,7 @@ struct MediaTile: View {
         CurrentsStyle.muted
             .aspectRatio(ratio, contentMode: .fit)
             .overlay(alignment: width <= 480 ? thumbnailAlignment : .center) {
-                if session.prefs.visibility(save) == "show" || (session.prefs.visibility(save) == "blur" && reveal) {
+                if session.prefs.visibility(save) == "show" {
                     AsyncImage(url: save.content.url(width: width)) { phase in
                         if let image = phase.image {
                             image.resizable().aspectRatio(contentMode: width > 480 ? .fit : .fill)

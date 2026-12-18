@@ -463,7 +463,7 @@ struct CollectionCover: View {
 
     private var artwork: some View {
         let prefs = session.prefs
-        let previews = (item.previews ?? []).filter { prefs.visibility(labels: $0.labels ?? []) != "hide" }
+        let previews = (item.previews ?? []).filter { prefs.visibility(labels: $0.moderationLabels) != "hide" }
         return VStack(alignment: .leading, spacing: 4) {
             GeometryReader { geometry in
                 let side = (geometry.size.width - 2.0) / 2.0
@@ -475,13 +475,9 @@ struct CollectionCover: View {
                                 CurrentsStyle.muted.frame(width: side, height: side).overlay {
                                     if index < previews.count {
                                         let preview = previews[index]
-                                        if prefs.visibility(labels: preview.labels ?? []) == "blur" {
-                                            Image(systemName: "eye.slash").foregroundStyle(.secondary)
-                                        } else {
-                                            AsyncImage(url: ImageContent.url(preview.url, width: 384)) { image in
-                                                image.resizable().scaledToFill()
-                                            } placeholder: { Color.clear }
-                                        }
+                                        AsyncImage(url: ImageContent.url(preview.url, width: 384)) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: { Color.clear }
                                     }
                                 }.clipped()
                             }

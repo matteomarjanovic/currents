@@ -516,6 +516,104 @@ final class ExploreTests: XCTestCase {
 
     }
 
+    @MainActor func testPrivacyAndSupportLinks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--staging"]
+        app.launch()
+        tab("Profile", in: app).tap()
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["support@currents.is"].exists)
+        snapshot("Privacy settings")
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        for title in ["Privacy Policy", "Terms of Service"] {
+            app.descendants(matching: .any)[title].firstMatch.tap()
+            XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 8))
+            XCTAssertTrue(safari.webViews.descendants(matching: .any)[title].firstMatch.waitForExistence(timeout: 12))
+            app.activate()
+        }
+    }
+
+    @MainActor func testAccountActions() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library"]
+        for title in ["Deactivate account", "Delete account", "Delete account"] {
+            let pending = app.launchArguments.contains("--test-deletion-pending")
+            app.launch()
+            tab("Profile", in: app).tap()
+            app.buttons["Settings"].tap()
+            app.buttons["Account"].tap()
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 8))
+            if title == "Deactivate account" {
+                snapshot("Account settings")
+                app.buttons["Sign out"].tap()
+                XCTAssertTrue(app.staticTexts["Sign out of Currents?"].waitForExistence(timeout: 4))
+                snapshot("Sign out from settings")
+                // iOS 26 dismisses the anchored confirmation with an outside tap.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22)).tap()
+                app.buttons[title].tap()
+                XCTAssertTrue(app.alerts.buttons[title].waitForExistence(timeout: 4))
+                snapshot("Confirm deactivation")
+                app.alerts.buttons["Cancel"].tap()
+                app.buttons[title].tap()
+                app.alerts.buttons[title].tap()
+                XCTAssertTrue(app.staticTexts["Welcome back"].waitForExistence(timeout: 8))
+                app.terminate()
+                continue
+            }
+            app.buttons[title].tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 8))
+            let notice = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "remaining paid time")).firstMatch
+            if title == "Delete account" && !pending {
+                XCTAssertTrue(notice.waitForExistence(timeout: 8))
+            } else {
+                XCTAssertFalse(notice.exists)
+            }
+            snapshot(title)
+            app.buttons[title].firstMatch.tap()
+            app.alerts.buttons["Cancel"].tap()
+            app.buttons[title].firstMatch.tap()
+            app.alerts.buttons[title].tap()
+            if pending {
+                XCTAssertTrue(app.staticTexts["Deleting your account"].waitForExistence(timeout: 8))
+                snapshot("Deletion pending")
+            } else {
+                XCTAssertTrue(app.staticTexts["Account deleted"].waitForExistence(timeout: 8))
+                snapshot("Deletion confirmed")
+                app.buttons["Done"].tap()
+                app.launchArguments += ["--test-deletion-pending", "--test-color-trial"]
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testWebsiteModerationPreferences() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-moderation"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Sample poster"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Sensitive example"].exists)
+        XCTAssertFalse(app.buttons["Sensitive image"].exists)
+        XCTAssertTrue(app.buttons["Pending AI"].exists)
+        tab("Profile", in: app).tap()
+        app.buttons["Settings"].tap()
+        app.buttons["Moderation"].tap()
+        XCTAssertTrue(app.buttons["Blocked accounts"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Porn"].exists)
+        XCTAssertFalse(app.buttons["Graphic violence"].exists)
+        snapshot("Website moderation settings")
+        app.navigationBars["Moderation"].buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Preferences saved."].waitForExistence(timeout: 8))
+        app.terminate()
+        app.launchArguments.append("--test-mixed-preferences")
+        app.launch()
+        XCTAssertTrue(app.buttons["Sensitive example"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Sensitive image"].exists)
+        XCTAssertFalse(app.buttons["Pending violence"].exists)
+    }
+
     @MainActor func testBlockAndUnblockAccount() {
         let app = XCUIApplication()
         openSafetyProfile(app)
@@ -647,6 +745,8 @@ final class ExploreTests: XCTestCase {
 
         more.tap()
         app.buttons["Sign out"].tap()
+        snapshot("Sign out from profile")
+        app.buttons["Sign out"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Welcome back"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.tabBars.firstMatch.exists)
     }

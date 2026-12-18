@@ -112,11 +112,11 @@ struct CollectionThumbnail: View {
     var size: CGFloat = 44
 
     var body: some View {
-        let preview = item?.previews?.first { prefs.visibility(labels: $0.labels ?? []) != "hide" }
+        let preview = item?.previews?.first { prefs.visibility(labels: $0.moderationLabels) != "hide" }
         CurrentsStyle.muted
             .frame(width: size, height: size)
             .overlay {
-                if let preview, prefs.visibility(labels: preview.labels ?? []) == "show" {
+                if let preview, prefs.visibility(labels: preview.moderationLabels) == "show" {
                     AsyncImage(url: ImageContent.url(preview.url, width: 128)) { image in
                         image.resizable().scaledToFill()
                     } placeholder: { Color.clear }
