@@ -192,8 +192,8 @@ test('Quick Save recommends, follows successful choices, and resets after leavin
 	// The suggested target and the persistent menu order are independent: the
 	// button says Flowers while the previous Sports Cars choice remains first.
 	await first.getByRole('button', { name: 'Flowers', exact: true }).click();
-	const menuButtons = page.locator('[data-slot="popover-content"]:visible button');
-	await expect(menuButtons.nth(2)).toContainText('Sports Cars');
+	const options = page.locator('[data-slot="popover-content"]:visible').getByRole('option');
+	await expect(options.nth(1)).toContainText('Sports Cars');
 	await page.keyboard.press('Escape');
 	await expect(page.locator('[data-slot="popover-content"]:visible')).toHaveCount(0);
 
@@ -206,8 +206,8 @@ test('Quick Save recommends, follows successful choices, and resets after leavin
 	await expect(second.getByRole('button', { name: 'Flowers', exact: true })).toBeVisible();
 	await second.getByRole('button', { name: 'Flowers', exact: true }).click();
 	const secondMenu = page.locator('[data-slot="popover-content"]:visible');
-	await secondMenu.getByRole('button', { name: /Cars Public.*section/ }).click();
-	await secondMenu.getByRole('button', { name: 'Sports Cars Public', exact: true }).click();
+	await secondMenu.getByRole('option', { name: /Cars Public.*section/ }).click();
+	await secondMenu.getByRole('option', { name: 'Sports Cars Public', exact: true }).click();
 	await expect.poll(() => resaves.at(-1)?.collectionUri).toBe(SPORTS_CARS);
 
 	const third = card(page, 3);
@@ -342,3 +342,102 @@ test('Explore hover controls remain available to keyboard users', async ({ page 
 	await expect(collectionButton).toBeFocused();
 	await expect(overlay).toHaveCSS('opacity', '1');
 });
+
+for (const mode of ['feed', 'save']) {
+	test(`${mode} selector opens at the top and restores the filtered root list on Back`, async ({
+		page
+	}) => {
+		const resaves: { saveUri: string; collectionUri: string }[] = [];
+		await mockApi(page, resaves);
+		const roots = Array.from({ length: 30 }, (_, i) => ({
+			...collections[0],
+			uri: collection('root' + i),
+			name: 'Group ' + i
+		}));
+		const sections = roots.map((root, i) => ({
+			...root,
+			name: 'Room ' + i,
+			uri: collection('section' + i),
+			parentUri: roots[22].uri
+		}));
+		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
+			route.fulfill({ json: { collections: [...roots, ...sections] } })
+		);
+		await page.goto('/explore/general');
+		if (mode === 'feed') {
+			await page.getByRole('button', { name: 'Collection based' }).click();
+		} else {
+			const tile = card(page, 1);
+			await tile.hover();
+			await tile.getByRole('button', { name: 'Group 0', exact: true }).click();
+		}
+		const menu = page.locator('[data-slot=popover-content]:visible');
+		const search = menu.getByRole('combobox');
+		const list = menu.locator('[data-slot=command-list]').locator('..');
+		const scroll = () => list.evaluate((el) => el.scrollTop);
+		await expect
+			.poll(async () => (await menu.boundingBox())!.height)
+			.toBeCloseTo(mode === 'save' ? 320 : 560);
+		const centers = await menu.evaluate((panel) => {
+			const center = (node: Element) => {
+				const { x, y, width, height } = node.getBoundingClientRect();
+				const radius = Math.min(
+					parseFloat(getComputedStyle(node).borderTopLeftRadius),
+					width / 2,
+					height / 2
+				);
+				return [x + radius, y + radius].map(Math.round);
+			};
+			const header = panel.querySelector('[data-slot=tabs-list], [data-slot=input-group]')!;
+			const row = panel.querySelector('[role=option]')!;
+			return {
+				panel: center(panel),
+				header: center(header),
+				row: center(row),
+				preview: center(row.firstElementChild!)
+			};
+		});
+		const panelBox = (await menu.boundingBox())!;
+		const listBox = (await list.boundingBox())!;
+		expect(listBox.y + listBox.height).toBeCloseTo(panelBox.y + panelBox.height);
+		expect(centers.header).toEqual(centers.panel);
+		expect(centers.preview).toEqual(centers.row);
+		if (mode === 'save') {
+			await search.fill('P');
+			await expect(
+				menu.getByRole('option', { name: 'Group 0 Public', exact: true }).locator('strong')
+			).toHaveText('p');
+			const create = menu.getByRole('button', { name: 'Create new collection' });
+			await expect(create).toHaveClass(/bg-primary/);
+			const field = (await search.boundingBox())!;
+			expect((await create.boundingBox())!.x).toBeGreaterThan(field.x + field.width);
+		}
+		await search.fill('Group');
+		const group = menu.getByRole('option', { name: /Group 22.*sections/ });
+		await group.scrollIntoViewIfNeeded();
+		const position = await scroll();
+		expect(position).toBeGreaterThan(0);
+		await group.click();
+		await expect(
+			menu.getByText(mode === 'save' ? 'Whole collection · Public' : 'Whole collection', {
+				exact: true
+			})
+		).toBeInViewport();
+		await expect.poll(scroll).toBe(0);
+		await list.evaluate((el) => (el.scrollTop = 500));
+		await menu.getByRole('button', { name: 'All collections' }).click();
+		await expect(search).toHaveValue('Group');
+		await expect.poll(scroll).toBe(position);
+		await search.fill('oom 23');
+		const match = menu
+			.getByRole('group', { name: 'Group 22' })
+			.getByRole('option', { name: /Room 23/ });
+		await expect(match.locator('strong')).toHaveText('oom 23');
+		await search.press('Enter');
+		if (mode === 'save') await expect.poll(() => resaves[0]?.collectionUri).toBe(sections[23].uri);
+		else
+			await expect
+				.poll(() => new URL(page.url()).searchParams.get('collection'))
+				.toBe(sections[23].uri);
+	});
+}

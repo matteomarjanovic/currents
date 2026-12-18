@@ -308,7 +308,7 @@ test('the tile menu Select enters the mode with that tile picked, and Copy resav
 
 	// Copy to a collection: resave the one selected save into it.
 	await page.getByRole('button', { name: 'Copy' }).click();
-	await page.getByRole('button', { name: 'Interiors Public', exact: true }).click();
+	await page.getByRole('option', { name: 'Interiors Public', exact: true }).click();
 
 	await expect.poll(() => calls.resave.length).toBeGreaterThan(0);
 	const body = JSON.parse(calls.resave[0]);
@@ -401,7 +401,7 @@ test('mobile: the floating pill opens the menu, and Copy swaps the drawer in pla
 
 	// Same drawer, new view — the menu is gone and the destination list is in its place.
 	await expect(page.getByRole('button', { name: 'Copy to collection' })).toBeHidden();
-	await page.getByRole('button', { name: 'Interiors' }).click();
+	await page.getByRole('option', { name: 'Interiors' }).click();
 
 	await expect.poll(() => calls.resave.length).toBeGreaterThan(0);
 	expect(JSON.parse(calls.resave[0]).collectionUri).toBe(INTERIORS);

@@ -93,6 +93,8 @@ cd inference && uvicorn main:app --reload
 SvelteKit app in frontend/ — TypeScript, npm, Tailwind CSS, ESLint, Prettier.
 Svelte + TypeScript in extension/ — built with Vite and WXT, bundled as a browser extension.
 
+**Concentric corners in the Currents web app.** When rounded surfaces nest along the same edges, align their corner centers. Use equal horizontal and vertical insets and derive `inner radius = max(0, outer radius − inset)` at each level. Measure between visible edges, including any intervening border and padding. For example, a 24px popover with 6px padding takes an 18px row, and another 6px inset takes a 12px thumbnail. Use shared spacing and radius tokens. For pills and circles, check the rendered radius (half the shorter side). Verify hover, selected and empty states on desktop and mobile.
+
 **Svelte MCP tools** (available via the `svelte` MCP server):
 - `list-sections` — browse Svelte/SvelteKit docs
 - `get-documentation` — fetch full doc content

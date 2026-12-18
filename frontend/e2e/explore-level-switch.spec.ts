@@ -189,6 +189,20 @@ test('choosing an owned or favourited collection opens its own feed', async ({ p
 	});
 	expect(spacing.insets).toEqual([4, 4, 4, 4, 4]);
 	expect(spacing.gaps).toEqual([8, 8]);
+	const footer = await list.evaluate((drawer) => {
+		const sheet = getComputedStyle(drawer, '::before');
+		const button = drawer
+			.querySelector('[data-slot=drawer-footer] button')!
+			.getBoundingClientRect();
+		const box = drawer.getBoundingClientRect();
+		return {
+			inset: parseFloat(sheet.borderBottomRightRadius) - button.height / 2,
+			right: Math.round(box.right - parseFloat(sheet.right) - button.right),
+			bottom: Math.round(box.bottom - parseFloat(sheet.bottom) - button.bottom)
+		};
+	});
+	expect(footer.right).toBe(footer.inset);
+	expect(footer.bottom).toBe(footer.inset);
 	await expect(list.getByText(/^(Public|Private)\b/)).toHaveCount(0);
 	await expect(
 		list.getByRole('button', { name: /Create new collection|Save without a collection/ })
@@ -226,7 +240,7 @@ test('choosing an owned or favourited collection opens its own feed', async ({ p
 	await expect(search).toHaveValue('');
 });
 
-test('a long collection list keeps the picker padding outside the scrolling results', async ({
+test('the feed picker scrolls to the edge and keeps padding after the last result', async ({
 	page
 }) => {
 	await mockApi(page);
@@ -254,11 +268,20 @@ test('a long collection list keeps the picker padding outside the scrolling resu
 		list.scrollTop = list.scrollHeight;
 		return {
 			topPadding: Math.round(tablist.getBoundingClientRect().top - box.top),
-			bottomPadding: Math.round(box.bottom - list.getBoundingClientRect().bottom),
+			bottomGap: Math.round(box.bottom - list.getBoundingClientRect().bottom),
+			bottomPadding: Math.round(
+				box.bottom -
+					Array.from(list.querySelectorAll('[role=option]')).at(-1)!.getBoundingClientRect().bottom
+			),
 			onlyResultsScroll: list.scrollTop > 0 && el.scrollHeight === el.clientHeight
 		};
 	});
-	expect(geometry).toEqual({ topPadding: 6, bottomPadding: 6, onlyResultsScroll: true });
+	expect(geometry).toEqual({
+		topPadding: 6,
+		bottomGap: 0,
+		bottomPadding: 6,
+		onlyResultsScroll: true
+	});
 	await expect(picker.getByRole('option', { name: 'Collection 30', exact: true })).toBeInViewport();
 });
 
@@ -368,13 +391,20 @@ for (const width of [393, 1280]) {
 	}) => {
 		await mockApi(page);
 		const root = collections[0];
-		const section = { ...root, name: 'Kyoto', uri: root.uri + '-kyoto', parentUri: root.uri };
+		const section = {
+			...root,
+			name: 'Kyoto',
+			saveCount: 12,
+			uri: root.uri + '-kyoto',
+			parentUri: root.uri
+		};
+		const sibling = { ...section, name: 'Osaka', uri: root.uri + '-osaka' };
 		await page.addInitScript(
 			(uri) => localStorage.setItem('lastUsedCollectionUri', uri),
 			section.uri
 		);
 		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
-			route.fulfill({ json: { collections: [section, root] } })
+			route.fulfill({ json: { collections: [section, sibling, root] } })
 		);
 		await page.setViewportSize({ width, height: 800 });
 		await page.goto('/explore/general');
@@ -384,18 +414,45 @@ for (const width of [393, 1280]) {
 			.getByRole('dialog')
 			.filter({ has: page.getByRole('tab', { name: 'My collections' }) });
 		const option = (name: RegExp) => list.getByRole('option', { name });
-		await expect(option(/Kyoto/)).toHaveCount(0);
-		await option(/Test Collection.*1 section/).click();
-		await expect(option(/Kyoto/)).toBeVisible();
-		await list.getByRole('button', { name: 'All collections' }).click();
-		await expect(option(/Kyoto/)).toHaveCount(0);
 		const search = list.getByRole('combobox');
+		await expect(search).toBeFocused();
+		await page.keyboard.type('Test');
+		await expect(search).toHaveValue('Test');
+		await expect(option(/Kyoto/)).toHaveCount(0);
+		await option(/Test Collection.*2 sections/).click();
+		const rowHeight = await option(/Kyoto/).evaluate((row) => row.clientHeight);
+		const back = list.getByRole('button', { name: 'All collections' });
+		const heading = list.getByText('Sections', { exact: true });
+		await expect(heading).toHaveCSS('text-transform', 'uppercase');
+		await expect(back.locator('..')).toHaveCSS('opacity', '1');
+		const backBox = (await back.boundingBox())!;
+		const searchBox = (await search.boundingBox())!;
+		expect(backBox.x + backBox.width).toBeLessThan(searchBox.x);
+		expect(Math.abs(backBox.y - searchBox.y)).toBeLessThan(8);
+		await back.click();
+		await expect(option(/Kyoto/)).toHaveCount(0);
+		await expect
+			.poll(async () => (await search.boundingBox())!.width)
+			.toBeGreaterThan(searchBox.width + 35);
+		await search.fill('est');
+		await expect(option(/Test Collection/).locator('strong')).toHaveText('est');
 		await search.fill('kYo');
-		await expect(option(/Kyoto.*Section in Test Collection/)).toBeVisible();
+		const group = list.getByRole('group', { name: root.name });
+		const result = group.getByRole('option', { name: 'Kyoto', exact: true });
+		await expect(result.locator('strong')).toHaveText('Kyo');
+		await expect(result.getByText('12 saves')).toHaveCount(0);
+		expect(await result.evaluate((row) => row.clientHeight)).toBe(rowHeight);
+		await expect(option(/Osaka/)).toHaveCount(0);
+		await list.getByRole('button', { name: /Test Collection/ }).click();
+		await expect(search).toHaveValue('');
+		await expect(option(/Osaka/)).toBeVisible();
+		await back.click();
+		await search.fill('kYo');
 		await search.press('Enter');
 		await expect(trigger).toHaveAccessibleName('Collection based: Kyoto');
 		expect(new URL(page.url()).searchParams.get('collection')).toBe(section.uri);
 		await trigger.click();
+		await expect(search).toBeFocused();
 		await option(/Test Collection/).click();
 		await expect(option(/Kyoto/)).toHaveAttribute('data-checked', 'true');
 		await option(/Whole collection/).click();

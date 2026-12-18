@@ -140,19 +140,19 @@ test('a pasted page URL saves the chosen images with individual alt text and lab
 
 	await expect(page.getByRole('heading', { name: 'Choose a collection' })).toBeVisible();
 	const collectionList = page.getByRole('group', { name: 'Available collections' });
-	const destination = collectionList.getByRole('button', { name: /^Ideas/ });
+	const destination = collectionList.getByRole('option', { name: /^Ideas/ });
 	await expect(destination).toBeVisible();
-	await collectionList.getByRole('button', { name: /^Profile/ }).hover();
+	await collectionList.getByRole('option', { name: /^Profile/ }).hover();
 	const { inset, gaps } = await collectionList.evaluate((list) => {
 		const frame = list.parentElement!;
-		const rows = list.querySelectorAll('button');
-		const first = rows[0];
+		const rows = list.querySelectorAll('[role=option]');
 		const last = rows[rows.length - 1];
 		const outer = frame.getBoundingClientRect();
-		const top = first.getBoundingClientRect();
+		const top = list
+			.querySelector('[data-slot=command-input-wrapper]')!
+			.parentElement!.getBoundingClientRect();
 		const bottom = last.getBoundingClientRect();
 		const frameStyle = getComputedStyle(frame);
-		const firstStyle = getComputedStyle(first);
 		const lastStyle = getComputedStyle(last);
 		return {
 			inset: parseFloat(frameStyle.paddingLeft) + parseFloat(frameStyle.borderLeftWidth),
@@ -163,8 +163,6 @@ test('a pasted page URL saves the chosen images with individual alt text and lab
 				outer.bottom - bottom.bottom,
 				bottom.left - outer.left,
 				outer.right - bottom.right,
-				parseFloat(frameStyle.borderTopLeftRadius) - parseFloat(firstStyle.borderTopLeftRadius),
-				parseFloat(frameStyle.borderTopRightRadius) - parseFloat(firstStyle.borderTopRightRadius),
 				parseFloat(frameStyle.borderBottomLeftRadius) -
 					parseFloat(lastStyle.borderBottomLeftRadius),
 				parseFloat(frameStyle.borderBottomRightRadius) -
@@ -287,7 +285,7 @@ test.describe('phone preview and scrolling', () => {
 		await collections.evaluate((element) => (element.scrollTop = element.scrollHeight));
 		await expect(collections).not.toHaveCSS('mask-image', fadeAtEnd);
 		const gaps = await collections.evaluate((element) => {
-			const rows = element.querySelectorAll('button');
+			const rows = element.querySelectorAll('[role=option]');
 			const last = rows[rows.length - 1].getBoundingClientRect();
 			const frame = element.parentElement!.getBoundingClientRect();
 			return { bottom: frame.bottom - last.bottom, side: last.left - frame.left };

@@ -54,7 +54,7 @@ for (const size of [LIMIT, LIMIT + 1]) {
 		await expect(page.getByText('Step 2 of 4')).toBeVisible();
 		await page.getByRole('button', { name: 'Continue', exact: true }).click();
 		await page.getByRole('button', { name: 'Continue without labels' }).click();
-		await page.getByRole('button', { name: /Profile.*Save without a collection/ }).click();
+		await page.getByRole('option', { name: /Profile.*Save without a collection/ }).click();
 		await page.getByRole('button', { name: 'Back', exact: true }).click();
 		await expect(
 			page.getByRole('heading', { name: 'Do these images need moderation labels?' })
