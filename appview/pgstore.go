@@ -706,6 +706,43 @@ func (m *PgStore) GetFavouriteCollectionsPage(ctx context.Context, actorDID, vie
 	return result, nextCursor, nil
 }
 
+// Navigation context for one page of favourites. A favourite root exposes
+// its sections. A favourite section exposes only its parent, never siblings.
+func (m *PgStore) GetFavouriteHierarchy(ctx context.Context, favourites []CollectionRow) ([]CollectionRow, error) {
+	uris := make([]string, len(favourites))
+	for i, fav := range favourites {
+		uris[i] = fav.URI
+	}
+	rows, err := m.pool.Query(ctx, `
+		WITH related AS (
+			SELECT DISTINCT c.uri
+			FROM collection f
+			JOIN collection c ON c.author_did = f.author_did
+			  AND ((f.parent_uri IS NULL AND c.parent_uri = f.uri)
+			    OR (c.parent_uri IS NULL AND c.uri = f.parent_uri))
+			WHERE f.uri = ANY($1) AND c.cid IS NOT NULL AND c.uri <> ALL($1)
+			  AND NOT EXISTS (SELECT 1 FROM collection_delete_job j WHERE j.collection_uri IN (c.uri, c.parent_uri))
+		)
+		SELECT c.uri, c.cid, c.author_did, c.name, COALESCE(c.parent_uri, ''), c.created_at,
+		  (SELECT count(*) FROM save s WHERE s.collection_uri = c.uri)
+		FROM related JOIN collection c USING (uri)
+		ORDER BY c.name, c.uri
+	`, uris)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []CollectionRow
+	for rows.Next() {
+		var c CollectionRow
+		if err := rows.Scan(&c.URI, &c.CID, &c.AuthorDID, &c.Name, &c.ParentURI, &c.CreatedAt, &c.SaveCount); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
 // SearchCollections returns collections whose name matches q (case-insensitive
 // substring), ranked by save count. Offset-based pagination. Each row carries its
 // AuthorDID so the caller can hydrate per-collection author profiles.
@@ -3298,21 +3335,44 @@ func (m *PgStore) GetCollectionsByImportance(ctx context.Context, viewerDID stri
 	return result, rows.Err()
 }
 
-func (m *PgStore) GetCollectionFeedEmbedding(ctx context.Context, uri, viewerDID string) ([]float32, error) {
-	var embedding pgvector.Vector
-	err := m.pool.QueryRow(ctx, `
-		SELECT c.canonical_embedding
-		FROM collection c
-		WHERE c.uri = $1
-		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2) AND c.cid IS NOT NULL AND c.canonical_embedding IS NOT NULL
-		  AND (c.author_did = $2 OR EXISTS (
-		    SELECT 1 FROM favourite_collection f WHERE f.viewer_did = $2 AND f.collection_uri = c.uri
+// A root and each of its sections get one chance in the seeded draw. Recheck
+// membership on continuation so a moved section cannot follow its old parent.
+func (m *PgStore) GetCollectionFeedSources(ctx context.Context, uri, viewerDID string, seed int64, pinned []string) ([]CollectionImportance, error) {
+	rows, err := m.pool.Query(ctx, `
+		SELECT c.uri, c.canonical_embedding
+		FROM collection chosen
+		JOIN collection c ON c.author_did = chosen.author_did
+		  AND (c.uri = chosen.uri OR (chosen.parent_uri IS NULL AND c.parent_uri = chosen.uri))
+		WHERE chosen.uri = $1 AND chosen.cid IS NOT NULL
+		  AND chosen.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
+		  AND (chosen.author_did = $2 OR EXISTS (
+		    SELECT 1 FROM favourite_collection f WHERE f.viewer_did = $2
+		      AND (f.collection_uri = chosen.uri OR EXISTS (
+		        SELECT 1 FROM collection p WHERE p.uri = chosen.parent_uri AND p.uri = f.collection_uri
+		          AND p.author_did = chosen.author_did AND p.parent_uri IS NULL AND p.cid IS NOT NULL
+		      ))
 		  ))
-	`, uri, viewerDID).Scan(&embedding)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		  AND c.cid IS NOT NULL AND c.canonical_embedding IS NOT NULL
+		  AND ($4::text[] IS NULL OR c.uri = ANY($4))
+		  AND NOT EXISTS (SELECT 1 FROM collection_delete_job j WHERE j.collection_uri IN (c.uri, c.parent_uri))
+		ORDER BY hashtextextended(c.uri, $3), c.uri
+		LIMIT $5
+	`, uri, viewerDID, seed, pinned, feedPersonalizedPoolCount)
+	if err != nil {
+		return nil, err
 	}
-	return embedding.Slice(), err
+	defer rows.Close()
+	var sources []CollectionImportance
+	for rows.Next() {
+		var source CollectionImportance
+		var embedding pgvector.Vector
+		if err := rows.Scan(&source.URI, &embedding); err != nil {
+			return nil, err
+		}
+		source.Embedding = embedding.Slice()
+		sources = append(sources, source)
+	}
+	return sources, rows.Err()
 }
 
 // On continuation, resolve only the sampled identities that are still in the collection.

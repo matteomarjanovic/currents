@@ -36,7 +36,7 @@
 			<Card.Header class="gap-3">
 				<Card.Title class="text-3xl leading-tight">Privacy Policy</Card.Title>
 				<Card.Description>
-					Last updated November 6, 2026. This policy explains how the hosted Currents service
+					Last updated December 17, 2026. This policy explains how the hosted Currents service
 					collects, uses, and shares information.
 				</Card.Description>
 			</Card.Header>
@@ -156,6 +156,11 @@
 							subscription plan. We do not supply your name, email, DID, or handle as an analytics
 							identifier. Page titles are omitted, search terms and content identifiers are removed
 							from analytics URLs, and external referrers are reduced to their website origin.
+						</li>
+						<li>
+							On the website, our self-hosted Stardust service also counts page views using the
+							page path and referring domain. We skip paths containing search terms or content
+							identifiers. Stardust does not use cookies, visitor IDs, or session IDs.
 						</li>
 					</ul>
 					<p>

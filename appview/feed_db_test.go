@@ -325,3 +325,71 @@ func TestPersonalFeedMatchesSequentialPools(t *testing.T) {
 		t.Fatalf("parallel feed = %v cursor %s; want sequential %v cursor %s", gotURIs, got.Cursor, wantURIs, wantCursor)
 	}
 }
+
+func TestCollectionFeedSectionSources(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const viewer = "did:plc:viewer"
+	const root = "at://did:plc:viewer/is.currents.feed.collection/travel"
+	seedCollection(t, s, root, viewer, "Travel", "", testBase)
+	seedCollection(t, s, root+"empty", viewer, "Empty", root, testBase)
+	add := func(i int, parent string) string {
+		t.Helper()
+		uri := fmt.Sprintf("%s%d", root, i)
+		seedCollection(t, s, uri, viewer, uri, parent, testBase)
+		_, _, emb := seedFeedImage(t, s, i, testBase)
+		if err := s.UpdateCollectionEmbedding(ctx, uri, emb); err != nil {
+			t.Fatal(err)
+		}
+		return uri
+	}
+	a, b := add(1, root), add(2, root)
+	other := add(3, "")
+	for i := 10; i < 30; i++ {
+		seedFeedImage(t, s, i, testBase)
+	}
+	page := func(uri string, cursor feedCursor) feedCursor {
+		t.Helper()
+		rows, next, err := s.collectionFeedPage(ctx, uri, viewer, false, 1, cursor)
+		if err != nil || len(rows) != 1 || next == "" {
+			t.Fatalf("feed for %s: rows=%d, cursor=%q, err=%v", uri, len(rows), next, err)
+		}
+		out, err := decodeFeedCursor(next)
+		if err != nil || out.CollectionURI != uri {
+			t.Fatalf("cursor for %s: %+v, %v", uri, out, err)
+		}
+		return out
+	}
+	fresh := feedCursor{Mode: feedCursorModeCollection}
+	first := page(root, fresh)
+	if len(first.Collections) != 2 || len(first.Seeds) != 0 {
+		t.Fatalf("sections-only root: %+v", first)
+	}
+	if single := page(a, fresh); len(single.Collections) != 1 || single.Collections[0].URI != a {
+		t.Fatalf("section included another source: %+v", single)
+	}
+	_, _, emb := seedFeedImage(t, s, 4, testBase)
+	if err := s.UpdateCollectionEmbedding(ctx, root, emb); err != nil {
+		t.Fatal(err)
+	}
+	if mixed := page(root, fresh); len(mixed.Collections) != 3 {
+		t.Fatalf("missing direct saves: %+v", mixed)
+	}
+	add(5, root)
+	if capped := page(root, fresh); len(capped.Collections) != 3 {
+		t.Fatalf("wrong source limit: %+v", capped)
+	}
+	continued := page(root, first)
+	if len(continued.Collections) != 2 || continued.Seed != first.Seed {
+		t.Fatalf("continuation changed sources: %+v", continued)
+	}
+	for i, col := range continued.Collections {
+		if col.URI != first.Collections[i].URI || col.Offset < first.Collections[i].Offset {
+			t.Fatalf("continuation lost offsets: %+v -> %+v", first, continued)
+		}
+	}
+	seedCollection(t, s, a, viewer, "moved", other, testBase)
+	if moved := page(root, first); len(moved.Collections) != 1 || moved.Collections[0].URI != b {
+		t.Fatalf("moved section remained eligible: %+v", moved)
+	}
+}

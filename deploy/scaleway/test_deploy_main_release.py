@@ -8,6 +8,7 @@ import unittest
 SCRIPT = Path(__file__).with_name("deploy-main-release.sh").read_text()
 # Load the real functions without executing privileged setup or deploying anything.
 FUNCTIONS = SCRIPT[SCRIPT.index("compose() {") : SCRIPT.index('case ",$services,"')]
+FUNCTIONS = FUNCTIONS.replace("/etc/currents/pitr/verified", "$TEST_DIR/verified")
 FAIL = SCRIPT[SCRIPT.index("fail() {") : SCRIPT.index("release_sha=${1:-}")]
 
 
@@ -82,6 +83,21 @@ deploy_appview
                     self.assertIn(message, result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_failed_archive_gate_stops_before_recreation(self):
+        result, calls = self.run_shell(r"""
+SCW_REGISTRY=registry.test
+release_sha=new
+prepare_rollback() { echo old; }
+container_id() { echo db; }
+timeout() { return 1; }
+compose() { echo recreated >> "$TEST_DIR/calls"; }
+touch "$TEST_DIR/verified"
+deploy_appview
+""")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not verify archived recovery point", result.stderr)
+        self.assertEqual(calls, [])
 
     def test_public_feed_has_time_to_respond(self):
         result, calls = self.run_shell(r'''

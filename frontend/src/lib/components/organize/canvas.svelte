@@ -23,6 +23,9 @@
 	import { emitSaveRemoved, onSaveRemoved } from '$lib/stores/save-events.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { collections } from '$lib/stores/collections.svelte';
+	import { favouriteCollections } from '$lib/stores/favourites.svelte';
+	import { orderCollections } from '$lib/organize-collections';
+	import SectionBar from './section-bar.svelte';
 	import { requireSupporter } from '$lib/stores/supporter.svelte';
 	import { copyLink, copyImage, downloadImage, shareLink, saveLink } from '$lib/save-actions';
 	import { isNative } from '$lib/platform';
@@ -166,6 +169,16 @@
 		});
 	});
 
+	let sections = $derived(
+		selectedUri && !search && !color && !similar
+			? orderCollections(
+					(ownContext ? collections.items : favouriteCollections.tree).filter(
+						(c) => c.parentUri === selectedUri
+					),
+					preferences.organizeCollectionSort
+				)
+			: []
+	);
 	let visible = $derived(feed.items.filter((i) => !shouldHide(i.labels)));
 	// Search, color, hybrid, and find-similar all expose the same collection filter
 	// shape. null means a regular collection/library view; [] means search across the
@@ -1048,6 +1061,12 @@
 	</LabeledMedia>
 {/snippet}
 
+{#if sections.length}
+	{#key selectedUri}
+		<SectionBar {sections} empty={!feed.loading && !feed.error && !visible.length} />
+	{/key}
+{/if}
+
 <!-- overflow-anchor:none disables the browser's native scroll anchoring, which
      misfires on the masonry's transform-based layout; we anchor manually instead. -->
 <div
@@ -1117,6 +1136,8 @@
 					No results for “{search.query}”.
 				{:else if unsorted}
 					No unsorted saves yet.
+				{:else if sections.length}
+					No images saved directly here. Open a section above to see its images.
 				{:else if selectedUri}
 					No images in this collection yet.
 				{:else}

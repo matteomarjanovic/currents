@@ -196,9 +196,11 @@
 		return pickerMode ? selectedCollectionUri === uri : !!isSavedIn(uri);
 	}
 
+	let useFavourites = $derived(feedPicker && feedTab === 'favourites');
+	let items = $derived(useFavourites ? favouriteCollections.tree : collections.items);
 	let childrenByParent = $derived.by(() => {
 		const m = new Map<string, CollectionView[]>();
-		for (const c of collections.items) {
+		for (const c of items) {
 			if (c.parentUri) {
 				const arr = m.get(c.parentUri) ?? [];
 				arr.push(c);
@@ -207,22 +209,29 @@
 		}
 		return m;
 	});
-	let selectorLastUsedUri = $derived(rememberLastUsed ? collections.lastUsedUri : '');
+	let selectorLastUsedUri = $derived(
+		rememberLastUsed && !feedPicker ? collections.lastUsedUri : ''
+	);
 	let topLevelEntries = $derived(
-		orderCollectionSelectorEntries(collections.items, selectorLastUsedUri)
+		useFavourites
+			? items.filter((c) => !c.parentUri)
+			: orderCollectionSelectorEntries(items, selectorLastUsedUri)
 	);
 	let drillSections = $derived(
-		drillParent
-			? orderCollectionSelectorSections(collections.items, drillParent.uri, selectorLastUsedUri)
-			: []
+		drillParent ? orderCollectionSelectorSections(items, drillParent.uri, selectorLastUsedUri) : []
 	);
+
+	function openFeedParent(parent: CollectionView | null) {
+		drillParent = parent;
+		feedQuery = '';
+	}
 
 	function sectionCount(uri: string): number {
 		return childrenByParent.get(uri)?.length ?? 0;
 	}
 
 	function sectionSubtitle(section: CollectionView): string {
-		const parent = collections.items.find((collection) => collection.uri === section.parentUri);
+		const parent = items.find((collection) => collection.uri === section.parentUri);
 		return parent ? `Section in ${parent.name}` : 'Section';
 	}
 
@@ -464,29 +473,38 @@
 	</button>
 {/snippet}
 
-{#snippet feedOption(col: CollectionView, subtitle: string)}
+{#snippet feedOption(col: CollectionView, subtitle: string, count = 0)}
 	<Command.Item
 		value={col.uri}
-		keywords={[col.name, subtitle]}
-		data-checked={showRowCheck(col.uri)}
+		keywords={[col.name, useFavourites ? col.author?.displayName || col.author?.handle || '' : '']}
+		data-checked={count ? showTreeCheck(col) : showRowCheck(col.uri)}
 		class="gap-2.5 rounded-2xl hover:bg-foreground/10 data-selected:bg-foreground/10"
-		onSelect={() => toggleCollection(col.uri)}
+		onSelect={() => (count ? openFeedParent(col) : toggleCollection(col.uri))}
 	>
 		{@render preview(col)}
 		<span class="flex min-w-0 flex-1 flex-col">
 			<span class="truncate">{col.name}</span>
 			{#if subtitle}<span class="truncate text-xs text-muted-foreground">{subtitle}</span>{/if}
 		</span>
+		{#if count}<ChevronRight class="order-last size-4 text-muted-foreground" />{/if}
 	</Command.Item>
 {/snippet}
 
-{#snippet feedCollectionList(items: CollectionView[], favourites: boolean)}
+{#snippet feedCollectionList()}
 	<Command.Root
 		class="h-auto min-h-0 flex-1 gap-2 overflow-visible bg-transparent p-0"
 		disableInitialScroll
 		filter={(_, query, keywords) =>
 			keywords?.some((text) => text.toLowerCase().includes(query.trim().toLowerCase())) ? 1 : 0}
 	>
+		{#if drillParent}
+			<button
+				class="flex items-center gap-1.5 rounded-2xl px-2 py-1.5 text-sm font-medium hover:bg-foreground/10"
+				onclick={() => openFeedParent(null)}
+			>
+				<ChevronLeft class="size-4" /> All collections
+			</button>
+		{/if}
 		<div
 			class="shrink-0 [&_[data-slot=command-input-wrapper]]:p-0 [&_[data-slot=input-group]]:border-border [&_[data-slot=input-group]]:bg-foreground/10"
 		>
@@ -506,16 +524,25 @@
 		>
 			<Command.List class="max-h-none overflow-visible">
 				<Command.Empty>No collections found.</Command.Empty>
-				{#each items as col (col.uri)}
-					{@render feedOption(
-						col,
-						favourites
-							? col.author?.displayName || col.author?.handle || ''
-							: col.parentUri
-								? sectionSubtitle(col)
-								: ''
-					)}
-				{/each}
+				{#if drillParent}
+					{#if !useFavourites || favouriteCollections.items.some((c) => c.uri === drillParent?.uri)}
+						{@render feedOption(drillParent, 'Whole collection')}
+					{/if}
+					{#each drillSections as section (section.uri)}
+						{@render feedOption(section, 'Section')}
+					{/each}
+				{:else}
+					{#each feedQuery.trim() ? items : topLevelEntries as col (col.uri)}
+						{@const count = sectionCount(col.uri)}
+						{@const author = useFavourites ? col.author?.displayName || col.author?.handle : ''}
+						{@const detail = col.parentUri
+							? sectionSubtitle(col)
+							: count
+								? `${count} ${count === 1 ? 'section' : 'sections'}`
+								: ''}
+						{@render feedOption(col, [author, detail].filter(Boolean).join(' • '), count)}
+					{/each}
+				{/if}
 			</Command.List>
 		</div>
 	</Command.Root>
@@ -526,7 +553,7 @@
 		'h-full hover:bg-foreground/8 data-active:bg-primary data-active:text-primary-foreground data-active:shadow-sm data-active:hover:bg-primary data-active:hover:text-primary-foreground dark:data-active:bg-primary dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground'}
 	<Tabs.Root
 		bind:value={feedTab}
-		onValueChange={() => (feedQuery = '')}
+		onValueChange={() => openFeedParent(null)}
 		class="min-h-0 gap-2 p-1.5 {variant === 'popover' ? 'max-h-[40dvh]' : ''}"
 	>
 		<Tabs.List
@@ -538,12 +565,12 @@
 		</Tabs.List>
 		<Tabs.Content value="own" class="min-h-0 flex-col data-[state=active]:flex">
 			{#if feedTab === 'own'}
-				{@render feedCollectionList(collections.items, false)}
+				{@render feedCollectionList()}
 			{/if}
 		</Tabs.Content>
 		<Tabs.Content value="favourites" class="min-h-0 flex-col data-[state=active]:flex">
 			{#if feedTab === 'favourites'}
-				{@render feedCollectionList(favouriteCollections.items, true)}
+				{@render feedCollectionList()}
 			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
@@ -733,10 +760,10 @@
 					{/if}
 				</Drawer.Title>
 				<Drawer.Description>
-					{#if drillParent}
+					{#if feedPicker}
+						Choose a collection or section to tune this feed.
+					{:else if drillParent}
 						Choose a section, or save to the whole collection.
-					{:else if feedPicker}
-						Choose a collection to tune this feed.
 					{:else if pickerMode}
 						Choose a collection for the uploads.
 					{:else if anySaved}

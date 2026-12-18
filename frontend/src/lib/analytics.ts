@@ -4,8 +4,9 @@ import { isNative, platform } from '$lib/platform';
 import {
 	sanitizeAnalyticsReferrer,
 	sanitizeAnalyticsUrl,
-	shouldTrackAnalyticsPath
-} from '$lib/analytics-path';
+	shouldTrackAnalyticsPath,
+	shouldTrackStardustPath
+} from './analytics-path';
 
 export type AuthIntent = 'login' | 'signup';
 export type AuthProvider = 'bluesky' | 'eurosky' | 'blacksky' | 'custom';
@@ -39,6 +40,7 @@ type PendingEvent = { name: keyof EventData; data: EventData[keyof EventData] };
 declare global {
 	interface Window {
 		umami?: Umami;
+		stardust?: { trackPageview: () => void };
 		currentsAnalyticsBeforeSend?: (
 			type: string,
 			payload: Record<string, unknown>
@@ -50,10 +52,34 @@ const AUTH_ATTEMPT_KEY = 'currents-analytics-auth-attempt';
 const AUTH_ATTEMPT_MAX_AGE = 60 * 60 * 1000;
 const pending: PendingEvent[] = [];
 let initialized = false;
+let stardustStarted = false;
 
 function enabledHere(): boolean {
 	if (!browser || !PUBLIC_UMAMI_SCRIPT_URL || !PUBLIC_UMAMI_WEBSITE_ID) return false;
 	return isNative() || window.location.hostname === 'currents.is';
+}
+
+// The tracker counts the first page itself. SvelteKit handles subsequent visits.
+export function trackStardustPageview() {
+	if (
+		isNative() ||
+		location.hostname !== 'currents.is' ||
+		navigator.doNotTrack === '1' ||
+		!shouldTrackStardustPath(location.pathname)
+	)
+		return;
+
+	if (stardustStarted) {
+		window.stardust?.trackPageview();
+		return;
+	}
+	stardustStarted = true;
+	const script = document.createElement('script');
+	script.defer = true;
+	script.src = 'https://analytics.matteomarjanovic.com/tracker.js';
+	script.dataset.site = 'ITLFSXDWBIDDHSOHCAUGDSHAYP';
+	script.referrerPolicy = 'no-referrer';
+	document.head.append(script);
 }
 
 function flush(): void {

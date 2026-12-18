@@ -198,11 +198,18 @@ deploy_appview() {
 	rollback_image=currents-appview:rollback
 	previous_id=$(prepare_rollback appview "$rollback_image")
 
-	if systemctl is-active --quiet "$backup_service"; then
-		fail 'a PostgreSQL backup is already active'
+	if [ -f /etc/currents/pitr/verified ]; then
+		point=$(timeout 300 /usr/local/sbin/currents-pitr-point "$(container_id db)" "$release_sha") ||
+			fail 'could not verify archived recovery point'
+		printf 'deploy-main: %s\n' "$point"
+		logger -t currents-deploy "$point"
+	else
+		if systemctl is-active --quiet "$backup_service"; then
+			fail 'a PostgreSQL backup is already active'
+		fi
+		printf 'deploy-main: taking a fresh database backup before appview\n'
+		systemctl start "$backup_service"
 	fi
-	printf 'deploy-main: taking a fresh database backup before appview\n'
-	systemctl start "$backup_service"
 
 	previous_migration_version=$(migration_version) || fail 'could not read the database migration version'
 	case "$previous_migration_version" in

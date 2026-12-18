@@ -44,8 +44,7 @@ data, and deduplicated resaves have a different cost from new images.
 The first full zstd level-1 backup on that date completed in 11m22s including
 upload and validation, versus 16m55s for the preceding gzip backup; its archive
 was about 3.5 GB. This is a live-workload comparison, not a throughput guarantee.
-The nightly schedule and fresh backup before every appview deployment remain
-unchanged.
+The nightly logical dump remains enabled.
 
 The production WAL counter on that date showed about 121 GB generated since
 2026-10-07 (roughly 17 days). This is raw WAL generation, not a forecast of
@@ -53,28 +52,19 @@ compressed archive storage. Size PITR retention using measured write volume
 and index-page churn; evaluate block-level incrementals because HNSW updates
 can change existing index files broadly even when relatively few rows change.
 
-Current backups export every row with `pg_dump`, serializing vector values and
-compressing the result anew. Index definitions are included, but index contents
-must be rebuilt during a logical restore. Faster compression helps the export;
-index quantization helps memory and disk usage, but does not shrink stored
-full-precision embeddings or eliminate the export/restore work.
+Since 2026-12-16, production uses pgBackRest with weekly full and daily
+differential backups, continuous WAL archiving, and two full backup chains.
+Every appview deployment waits for an archived named restore point. An
+unverified host still takes a logical dump before deploying. Nightly logical
+dumps provide portability and selective recovery.
 
-Logical dumps remain useful for portability and selective recovery. As primary
-disaster recovery at larger data volumes, use physical base backups plus
-continuous WAL archiving, with incremental/differential backups where useful.
-This avoids repeatedly serializing the whole logical dataset and permits
-recovery to a chosen time within the retained, complete backup/WAL history.
-Physical backups include indexes, trading a larger full baseline for avoiding
-index rebuilds on restore. Changed files, WAL volume, storage throughput, and
-restore/replay time still need measurement; PITR is not an instant restore or
-zero-data-loss guarantee, and a replica alone does not protect against bad
-writes or deletions.
-
-Evaluate pgBackRest against the existing Docker, ARM64, and Scaleway Object
-Storage setup. Set explicit loss and downtime budgets, measure backup/restore
-throughput, monitor archive failures and retained WAL growth, and test isolated
-recovery before retiring the current policy. This work is tracked in
-`BACKLOG.md`; nightly and per-appview-deployment logical backups remain enabled.
+The first production snapshot covered 20.4 GiB and used 10.7 GiB of repository
+storage. Its isolated restore to a named point took 497 seconds, including WAL
+replay. A later marker was excluded. The initial gate took 2.84 seconds and
+the repeat took 2.08 seconds, compared with 14m52s for the preceding dump.
+The recovery time excludes provisioning and application cutover. Monitor WAL
+backlog and disk headroom, especially after HNSW rebuilds. See the
+[recovery runbook](../deploy/scaleway/pitr/README.md).
 
 References: [PostgreSQL backup guidance](https://www.postgresql.org/docs/18/app-pgdump.html),
 [continuous archiving and PITR](https://www.postgresql.org/docs/18/continuous-archiving.html),

@@ -27,7 +27,7 @@
 	import SaveRemovalDialog from '$lib/components/save-removal-dialog.svelte';
 	import ModeTabs from '$lib/components/mode-tabs.svelte';
 	import { supporterGate } from '$lib/stores/supporter.svelte';
-	import { initAnalytics, trackPendingAuthSuccess } from '$lib/analytics';
+	import { initAnalytics, trackPendingAuthSuccess, trackStardustPageview } from '$lib/analytics';
 	// Side-effect import: registers the beforeinstallprompt listener on every page so the
 	// one-shot event is captured even before the top bar (which offers "Install app") mounts.
 	import '$lib/stores/pwa-install.svelte';
@@ -110,6 +110,7 @@
 
 	afterNavigate((navigation) => {
 		if (navigation.shallow) return;
+		if (page.status < 400) trackStardustPageview();
 		if (page.status >= 400 && feedReturnTransition) {
 			finishFeedNavigation();
 			feedReturnTransition.skipTransition();

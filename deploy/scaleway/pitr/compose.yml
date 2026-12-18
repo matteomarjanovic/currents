@@ -1,0 +1,36 @@
+services:
+  repo:
+    image: currents-pitr:18
+    pull_policy: never
+    restart: unless-stopped
+    user: postgres
+    entrypoint: [pgbackrest, server]
+    volumes:
+      - /etc/currents/pitr/repo:/etc/pgbackrest:ro
+    networks: [pitr]
+  db:
+    image: currents-pitr:18
+    pull_policy: never
+    depends_on: [repo]
+    stop_grace_period: 2m
+    command:
+      - postgres
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=5GB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - wal_compression=on
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=currents archive-push %p
+      - -c
+      - archive_timeout=300
+    volumes:
+      - /etc/currents/pitr/db:/etc/pgbackrest:ro
+    networks: [default,pitr]
+networks:
+  pitr:
