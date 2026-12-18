@@ -458,6 +458,7 @@ func runSyncPolarSubscriptions(cctx *cli.Context) error {
 			}
 			if err := store.UpsertPolarSubscription(ctx, PolarSubscription{
 				SubscriptionID: source.ID,
+				CreatedAt:      source.CreatedAt,
 				DID:            *source.Customer.ExternalID,
 				CustomerID:     source.CustomerID,
 				Status:         string(source.Status),
@@ -740,6 +741,9 @@ func runServer(cctx *cli.Context) error {
 		WipeWorker:            wipeWorker,
 	}
 	if token := cctx.String("polar-access-token"); token != "" {
+		srv.SupporterProducts = splitCSV(os.Getenv("PUBLIC_POLAR_PRODUCT_MONTHLY") + "," + os.Getenv("PUBLIC_POLAR_PRODUCT_YEARLY"))
+		// Staging can use a production token for reads. Never revoke live plans there.
+		srv.AllowPolarRevocation = cctx.String("polar-server") == "sandbox" || strings.TrimRight(srv.FrontendURL, "/") == "https://currents.is"
 		srv.Polar = polargo.New(
 			polargo.WithSecurity(token),
 			polargo.WithServer(cctx.String("polar-server")),
@@ -873,6 +877,8 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("POST /api/supporter/checkout", srv.APISupporterCheckout)
 	http.HandleFunc("POST /api/polar/webhook", srv.PolarWebhook)
 	http.HandleFunc("POST /api/account/delete", srv.APIAccountDelete)
+	http.HandleFunc("POST /api/account/deactivate", srv.APIAccountDeactivate)
+	http.HandleFunc("POST /api/account/deletion-status", srv.APIDeletionStatus)
 
 	tapHandler.CDNBaseURL = cdnURL
 	if ingestSource == "tap" {

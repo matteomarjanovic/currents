@@ -57,7 +57,7 @@
 	let image = $derived(getImageContent(current));
 	let trail = $derived(entries.slice(0, index + 1).map((entry) => entry.save));
 	let sequence = $derived(
-		(entries[index]?.sequence ?? []).filter((item) => !shouldHide(item.labels))
+		(entries[index]?.sequence ?? []).filter((item) => !shouldHide(item.labels, item.viewer?.suspectedCategories))
 	);
 	let swipePrevious = $derived(index > 0 ? neighbourOf(sequence, current.uri, -1) : mainPrevious);
 	let swipeNext = $derived(index > 0 ? neighbourOf(sequence, current.uri, 1) : mainNext);
@@ -74,7 +74,7 @@
 		const data = await res.json();
 		return { items: data.saves ?? [], cursor: data.cursor };
 	});
-	let visible = $derived(related.items.filter((item) => !shouldHide(item.labels)));
+	let visible = $derived(related.items.filter((item) => !shouldHide(item.labels, item.viewer?.suspectedCategories)));
 	let scrollEl = $state<HTMLDivElement>();
 	let hero = $state<HTMLDivElement>();
 	let sentinel = $state<HTMLDivElement>();
@@ -286,14 +286,14 @@
 						onNavigate={navigateSwipe}
 						onContinuePinch={(pointers) => onContinueFullScreenPinch(current, pointers)}
 					>
-						{#if shouldHide(current.labels)}
+						{#if shouldHide(current.labels, current.viewer?.suspectedCategories)}
 							<div
 								class="flex h-48 w-full items-center justify-center bg-muted text-sm text-muted-foreground"
 							>
 								Hidden by your settings
 							</div>
 						{:else if image}
-							<LabeledMedia labels={current.labels} class="flex w-full justify-center">
+							<LabeledMedia labels={current.labels} categories={current.viewer?.suspectedCategories} class="flex w-full justify-center">
 								<button
 									type="button"
 									data-swipe-image

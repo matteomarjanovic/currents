@@ -83,7 +83,7 @@
 	// Past a few multiples of its width, fitting an image by height leaves an
 	// unreadable sliver — those render at full width and scroll instead.
 	let long = $derived(isLongImage(image?.width, image?.height));
-	let hiddenByPrefs = $derived(shouldHide(currentSave.labels));
+	let hiddenByPrefs = $derived(shouldHide(currentSave.labels, currentSave.viewer?.suspectedCategories));
 	// Render the source only as an http(s) link — guards a "javascript:"/"data:"
 	// originUrl (defense in depth; the appview validates the scheme on write).
 	let sourceLink = $derived.by(() => {
@@ -935,10 +935,10 @@
 	{#snippet stagePane(s: SaveView, loading: 'lazy' | 'eager', focusable = false)}
 		{@const paneImage = getImageContent(s)}
 		{@const paneLong = isLongImage(paneImage?.width, paneImage?.height)}
-		{#if shouldHide(s.labels)}
+		{#if shouldHide(s.labels, s.viewer?.suspectedCategories)}
 			{@render hiddenState()}
 		{:else if paneImage}
-			<LabeledMedia labels={s.labels} class="flex justify-center">
+			<LabeledMedia labels={s.labels} categories={s.viewer?.suspectedCategories} class="flex justify-center">
 				<button
 					type="button"
 					class="flex max-w-full justify-center {paneLong ? 'w-full' : ''} {focusable
@@ -1017,7 +1017,7 @@
 					{@render hiddenState()}
 				{:else if image}
 					<LabeledMedia
-						labels={currentSave.labels}
+						labels={currentSave.labels} categories={currentSave.viewer?.suspectedCategories}
 						class={long ? 'w-full' : 'flex h-full w-full items-center justify-center'}
 					>
 						<div

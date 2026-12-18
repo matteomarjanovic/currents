@@ -191,7 +191,7 @@
 		contextDisabled={mobileActions}
 		{onViewFullScreen}
 	>
-		<LabeledMedia labels={item.labels}>
+		<LabeledMedia labels={item.labels} categories={item.viewer?.suspectedCategories}>
 			{#if linkToDetail || onSelectSave}
 				<a {href} class="block" draggable={false} onclick={handleClick}>
 					{@render media()}

@@ -62,7 +62,7 @@
 	// Drop saves the viewer has set to "hide" before the grid sees them: no
 	// card is rendered, no Frame reserved, and the <img> is never fetched.
 	let eligibleItems = $derived(
-		items.filter((i) => !shouldHide(i.labels) && (!discoveryFeed || !isHiddenFeedImage(i)))
+		items.filter((i) => !shouldHide(i.labels, i.viewer?.suspectedCategories) && (!discoveryFeed || !isHiddenFeedImage(i)))
 	);
 
 	// Identity for this grid instance, so the store can tell whether the run it holds is

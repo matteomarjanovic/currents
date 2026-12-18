@@ -36,7 +36,7 @@
 			<Card.Header class="gap-3">
 				<Card.Title class="text-3xl leading-tight">Privacy Policy</Card.Title>
 				<Card.Description>
-					Last updated December 17, 2026. This policy explains how the hosted Currents service
+					Last updated December 18, 2026. This policy explains how the hosted Currents service
 					collects, uses, and shares information.
 				</Card.Description>
 			</Card.Header>
@@ -91,7 +91,9 @@
 						<li>
 							Search and interaction data you submit to the service, such as text queries for
 							semantic search, query colors, and collection filters. Free color-search trials store
-							the colors used, your account identifier, and when each trial was used.
+							the colors used, your account identifier, and when each trial was used. We store up to
+							20 recent text searches per account so you can reuse them across devices. In the
+							native iOS app, searches within your library are excluded from this history.
 						</li>
 						<li>
 							Account preferences and interaction state stored on our servers, including pinned
@@ -117,7 +119,9 @@
 						<li>
 							Local app and browser state, such as your last-used collection, theme, temporary
 							sign-in flow state, and cached content. The extension also stores its save-button
-							settings locally.
+							settings locally. The native iOS app stores the last collection you used, your
+							collection feed selection and your grid layout on the device. Deleting your account in
+							the app clears those preferences for that account on that device.
 						</li>
 						<li>
 							If you use the browser extension, it may access the current page URL, page title,
@@ -129,14 +133,15 @@
 							upload your general browsing history to Currents.
 						</li>
 						<li>
-							In the mobile apps, the images you choose to save: pictures you pick from your photo
-							library or capture with your camera. Camera and photo access are used only when you
-							actively select or take an image to save, never in the background.
+							Images you choose to upload. The native iOS app uses the system picker, so you choose
+							what to share. Saving an image from Currents to your photo library requires permission
+							to add photos. Other versions of the mobile app may also offer camera capture when you
+							choose to take a photo.
 						</li>
 						<li>
-							Content shared to the mobile app from other apps (an image or link you send to
-							Currents through the system share sheet), used only to pre-fill a save you choose to
-							create.
+							When you share a webpage with the iOS share extension, it sends the URL to Currents to
+							find images on that page before you select which ones to save. A save is created only
+							when you confirm. The source URL may be part of the public save.
 						</li>
 						<li>
 							Subscription and billing data if you become a Supporter. Checkout and billing are
@@ -150,16 +155,19 @@
 							dashboard or API.
 						</li>
 						<li>
-							Usage analytics collected with Umami on the web and in the mobile apps, including page
-							views and events such as sign-in attempts, feature paywalls, and checkout starts or
-							completions. Events can include the platform, account-provider category, and
-							subscription plan. We do not supply your name, email, DID, or handle as an analytics
-							identifier. Page titles are omitted, search terms and content identifiers are removed
-							from analytics URLs, and external referrers are reduced to their website origin.
+							Usage analytics collected with Umami on the web and in mobile versions that use the
+							web interface, including page views and events such as sign-in attempts, feature
+							paywalls, and checkout starts or completions. Events can include the platform,
+							account-provider category, and subscription plan. We do not supply your name, email,
+							DID, or handle as an analytics identifier. Page titles are omitted, search terms and
+							content identifiers are removed from analytics URLs, and external referrers are
+							reduced to their website origin. The native iOS app and its share extension do not
+							send Umami events. Web analytics can still apply when you open a Currents webpage from
+							the app.
 						</li>
 						<li>
-							On the website, our self-hosted Stardust service also counts page views using the
-							page path and referring domain. We skip paths containing search terms or content
+							On the website, our self-hosted Stardust service also counts page views using the page
+							path and referring domain. We skip paths containing search terms or content
 							identifiers. Stardust does not use cookies, visitor IDs, or session IDs.
 						</li>
 					</ul>
@@ -245,8 +253,10 @@
 						</li>
 						<li>
 							With Polar, our payments provider and merchant of record, when you purchase or manage
-							a Supporter subscription, including your DID and selected plan. Polar processes your
-							billing details and checkout activity under its own
+							a Supporter subscription, including your DID and selected plan. When you delete your
+							account, we also use your DID to check for and cancel any remaining Supporter
+							subscriptions with Polar. Polar processes your billing details and checkout activity
+							under its own
 							<a
 								class="underline underline-offset-4"
 								href="https://polar.sh/legal/privacy-policy"
@@ -291,7 +301,9 @@
 					<p>
 						OAuth sessions are configured to expire after 90 days or 14 days of inactivity, with
 						cleanup performed when sessions are accessed. Account deletion removes sessions except
-						for one temporarily kept to complete an optional PDS deletion job.
+						for one temporarily kept to complete a requested PDS deletion. The iOS app keeps a
+						signed deletion receipt in the Keychain so you can check progress while signed out.
+						Tapping Done on the completion screen removes that receipt.
 					</p>
 					<p>
 						Account preferences, trial colors, and import history are retained until account
@@ -306,11 +318,24 @@
 						requirements.
 					</p>
 					<p>
-						Moderation reports, labels, and review or audit history are not automatically removed by
-						account deletion. They are retained to maintain moderation history, prevent abuse, and
-						handle disputes or legal obligations. Analytics and infrastructure logs are stored
-						separately and follow their configured retention settings; deleting an account does not
-						automatically erase those records. Contact us about retention or deletion of these data.
+						When you delete your account, we remove your account identifier and comments from
+						reports you submitted. We remove references to your account from closed reviews and
+						redact related audit entries. If someone reported your account and the case is still
+						open, moderators have 30 days from deletion to investigate. We remove the report and
+						clear the account identifier when the case closes or during the first daily cleanup
+						after that window ends.
+					</p>
+					<p>
+						We keep image safety decisions, including the fingerprints of blocked images, so we can
+						protect other copies and prevent repeat uploads. Signed moderation labels may contain
+						your account identifier in the original record address. We preserve these labels and
+						their corrections so other services can verify the decisions. We also keep your account
+						identifier to prevent automatic reindexing after deletion.
+					</p>
+					<p>
+						Analytics and infrastructure logs are stored separately and follow their configured
+						retention settings; deleting an account does not automatically erase those records.
+						Contact us about retention or deletion of these data.
 					</p>
 					<p>
 						Routine database backups in our Scaleway backup bucket are configured to expire after 30
@@ -332,22 +357,19 @@
 						as explained above.
 					</p>
 					<p>
-						By default, your original Currents records remain on your PDS, and signing in again can
-						restore them to Currents. Select the additional option to delete Currents records from
-						your AT Protocol repo if you want those removed too. That deletion runs in the
-						background, can take longer for large libraries or when your PDS limits requests, and
-						requires a working authorization. Signing in again while it runs stops the remaining
-						deletion. It does not delete your AT Protocol account or other apps' records, and cannot
-						erase copies already held by other users or independent services.
+						On iOS, you can deactivate your account to hide it on Currents until you sign in again.
+						Your records stay with your account provider and may remain visible elsewhere. Deleting
+						your account on iOS also removes your Currents records from your provider. On the web,
+						choose whether to remove those records. If you keep them, signing in again can restore
+						them. Removal runs in the background and may require you to sign in again to renew
+						permission. Signing in during removal does not cancel it. It does not delete your AT
+						Protocol account or other apps' records, and cannot erase copies already held by other
+						users or independent services.
 					</p>
 					<p>
-						The current self-service deletion flow is unavailable while a Supporter subscription
-						still grants access, including a canceled subscription through the end of its paid
-						period. Manage billing under <strong>Settings → Subscription</strong>. If you need help
-						with deletion, including while a subscription is active, email
-						<a class="underline underline-offset-4" href="mailto:privacy@currents.is"
-							>privacy@currents.is</a
-						>.
+						Deleting your account ends any current Supporter subscription immediately. You lose
+						remaining paid time and future renewals stop. Deletion does not automatically issue a
+						refund. Deactivating your account leaves your subscription active.
 					</p>
 					<ul class="list-disc space-y-2 pl-5 marker:text-muted-foreground">
 						<li>
@@ -358,11 +380,14 @@
 							session token on mobile.
 						</li>
 						<li>Change feed, saving, and moderation preferences in Settings.</li>
+						<li>
+							Remove individual recent searches or clear the list in Search. Account deletion also
+							removes this history.
+						</li>
 						<li>Clear local browser storage or app data through your device's settings.</li>
 						<li>
-							Web analytics is configured to honor your browser's Do Not Track preference. There is
-							currently no separate in-app analytics switch. Contact us with analytics privacy
-							requests or to object to processing.
+							Web analytics is configured to honor your browser's Do Not Track preference. Contact
+							us with analytics privacy requests or to object to processing.
 						</li>
 						<li>Avoid posting private, sensitive, or confidential material to Currents.</li>
 						<li>

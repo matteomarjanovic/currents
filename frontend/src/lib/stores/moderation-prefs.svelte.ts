@@ -16,21 +16,7 @@ interface Prefs {
 	aiGenerated: AiVisibility;
 }
 
-// Defaults mirror the appview DB column defaults (migration 025). Used until the
-// server load completes, and as the resting state for users who never change them.
 const DEFAULTS: Prefs = {
-	porn: 'blur',
-	sexual: 'blur',
-	nudity: 'blur',
-	graphicMedia: 'blur',
-	aiGenerated: 'show'
-};
-
-// Logged-out visitors get the safest possible defaults — every adult/violence
-// label fully hidden, only the informational AI-generated label shown — and have
-// no way to loosen them (preferences live in settings, behind auth). Logged-in
-// users use their own server-backed prefs (the blur DEFAULTS until they change them).
-const LOGGED_OUT_DEFAULTS: Prefs = {
 	porn: 'hide',
 	sexual: 'hide',
 	nudity: 'hide',
@@ -51,36 +37,38 @@ function isAi(v: unknown): v is AiVisibility {
  * (blur + badge) and the upstream filter via shouldHide().
  */
 export const modPrefs = $state<Prefs>({ ...DEFAULTS });
-export const modPrefsLoaded = $state({ value: false });
+export const modPrefsLoaded = $state({ value: false, did: '' });
 
 export async function loadModerationPrefs() {
+	const did = auth.user?.did;
+	if (!did) return;
+	if (modPrefsLoaded.did !== did) {
+		modPrefsLoaded.value = false;
+		Object.assign(modPrefs, DEFAULTS);
+	}
 	try {
 		const res = await apiFetch(`/api/moderation/prefs`);
 		if (!res.ok) return;
 		const data = (await res.json()) as Partial<Prefs>;
+		if (auth.user?.did !== did) return;
 		if (isAdult(data.porn)) modPrefs.porn = data.porn;
 		if (isAdult(data.sexual)) modPrefs.sexual = data.sexual;
 		if (isAdult(data.nudity)) modPrefs.nudity = data.nudity;
 		if (isAdult(data.graphicMedia)) modPrefs.graphicMedia = data.graphicMedia;
 		if (isAi(data.aiGenerated)) modPrefs.aiGenerated = data.aiGenerated;
+		modPrefsLoaded.did = did;
 		modPrefsLoaded.value = true;
 	} catch {
 		// best-effort; the defaults remain in effect until a later load
 	}
 }
 
-async function persist() {
+async function persist(values: Partial<Prefs>) {
 	try {
 		await apiFetch(`/api/moderation/prefs`, {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				porn: modPrefs.porn,
-				sexual: modPrefs.sexual,
-				nudity: modPrefs.nudity,
-				graphicMedia: modPrefs.graphicMedia,
-				aiGenerated: modPrefs.aiGenerated
-			})
+			body: JSON.stringify(values)
 		});
 	} catch {
 		// best-effort; will resync from the server on next load
@@ -89,12 +77,12 @@ async function persist() {
 
 export function setAdult(key: AdultKey, val: AdultVisibility) {
 	modPrefs[key] = val; // optimistic
-	void persist();
+	void persist({ ...modPrefs });
 }
 
 export function setAi(val: AiVisibility) {
 	modPrefs.aiGenerated = val; // optimistic
-	void persist();
+	void persist({ aiGenerated: val });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -116,7 +104,8 @@ export function setAi(val: AiVisibility) {
 // also covers the brief window before auth resolves — erring on the side of
 // hiding). Reads `auth.user` reactively, so visibility recomputes on login/logout.
 function activePrefs(): Prefs {
-	return auth.user ? modPrefs : LOGGED_OUT_DEFAULTS;
+	if (!auth.user || modPrefsLoaded.did !== auth.user.did || !modPrefsLoaded.value) return DEFAULTS;
+	return modPrefs;
 }
 
 /**
@@ -127,9 +116,8 @@ function activePrefs(): Prefs {
  * both directions: a viewer who set an axis to "show" watches their feed unblur
  * a beat later, and one who set it to "hide" gets a glimpse of what they asked
  * never to see. <LabeledMedia> holds the image back until this clears — the tile
- * keeps its reserved box and dominant-color background, so nothing moves when
- * the image lands. Collection previews are the deliberate exception: they ride
- * the `blur` default, already the conservative answer at thumbnail size.
+ * keeps its reserved box and dominant-color background until the image lands.
+ * Collection previews default to hiding sensitive images until preferences load.
  */
 export function prefsPending(): boolean {
 	return !auth.checked || (!!auth.user && !modPrefsLoaded.value);
@@ -140,14 +128,19 @@ export function visibilityFor(labelVal: string): 'show' | 'blur' | 'hide' {
 	switch (labelVal) {
 		case '!hide':
 			return 'hide';
+		case '!warn':
+			return 'hide';
+		case 'currents-nsfw-suspected':
 		case 'porn':
 			return prefs.porn;
 		case 'sexual':
 			return prefs.sexual;
 		case 'nudity':
 			return prefs.nudity;
+		case 'currents-violence-suspected':
 		case 'graphic-media':
 			return prefs.graphicMedia;
+		case 'currents-ai-generated-suspected':
 		case 'currents-ai-generated':
 			return prefs.aiGenerated;
 		default:
@@ -159,18 +152,27 @@ export function visibilityFor(labelVal: string): 'show' | 'blur' | 'hide' {
  * Whether a save should be filtered out of the user's view entirely (no card,
  * no image fetch). Called by MasonryGrid and save-detail.
  */
-export function shouldHide(labels?: LabelView[]): boolean {
-	if (!labels || labels.length === 0) return false;
+function provisionalValues(categories: string[] = []) {
+	return categories.map((key) =>
+		['nsfw', 'violence', 'ai-generated'].includes(key) ? `currents-${key}-suspected` : '!warn'
+	);
+}
+
+export function shouldHide(labels?: LabelView[], categories?: string[]): boolean {
+	if (!labels?.length && !categories?.length) return false;
 	// Never drop a card on a guess: while prefs are pending the tile stays (empty,
 	// see prefsPending) so the grid doesn't reflow around a provisional decision.
 	if (prefsPending()) return false;
-	return effectiveVisibility(labels) === 'hide';
+	return effectiveVisibility(labels, categories) === 'hide';
 }
 
-export function effectiveVisibility(labels?: LabelView[]): AdultVisibility {
-	return resolveVisibility(visibilityFor, !!auth.user, labels);
+export function effectiveVisibility(labels?: LabelView[], categories?: string[]): AdultVisibility {
+	return resolveVisibility(visibilityFor, !!auth.user, labels, provisionalValues(categories));
 }
 
 export function previewVisibility(preview: PreviewItem): AdultVisibility {
-	return resolveVisibility(visibilityFor, !!auth.user, preview.externalLabels, preview.labels);
+	return resolveVisibility(visibilityFor, !!auth.user, preview.externalLabels, [
+		...(preview.labels ?? []),
+		...provisionalValues(preview.suspectedCategories)
+	]);
 }

@@ -5,14 +5,28 @@ missing appview rows are not proof that a PDS record was deleted. Maintenance
 repairs surviving records on the PDS and lets TAP update the appview normally.
 It does not recreate deleted records or recover missing image blobs.
 
-## Currents account deletion
+## Currents deactivation and account deletion
 
-Deleting a Currents account stops repository tracking and records an opt-out
-before removing indexed records. TAP acknowledges buffered events for opted-out
-repositories without applying them. The repository lock makes this check
-atomic with account deletion. On the next sign-in, TAP starts a fresh backfill
-even if a profile event caused it to start tracking the repository in the
-meantime. A failed restart leaves the opt-out in place so sign-in can retry.
+Both actions stop repository tracking and record an opt-out under the repository
+lock. TAP acknowledges buffered events without restoring hidden records.
+Deactivation removes the Currents index and local sessions, preserving private
+preferences and public AT Protocol records. Other services can still read them.
+Signing back in starts a fresh backfill. The legacy web option to delete only
+local data also allows a later backfill, but removes private preferences.
+
+iOS permanent deletion requests `deletePdsData: true`. The appview removes
+local data and publishes the repository cleanup job in the final transaction.
+Only the six Currents namespaces in `wipeNSIDs` are deleted. Other people's
+copies, their follows and favourites, the opt-out marker and limited moderation
+data can remain. See [moderation retention](MODERATION.md#retention-after-account-deletion). The AT Protocol account and other applications are unchanged.
+
+The signed-out client stores a signed random receipt in Keychain and posts it
+to `/api/account/deletion-status`. No identity is needed for status checks.
+The worker re-enumerates remaining records after rate limits or failures.
+A sign-in during cleanup renews the authorization without restoring the
+profile. Completion removes the job, and a later login creates a new profile.
+Do not manually remove a pending job to retry it, since a missing job with a
+valid receipt signals completion.
 
 ## Stale indexed saves
 

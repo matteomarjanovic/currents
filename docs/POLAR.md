@@ -39,7 +39,7 @@ Semantic library search (`is.currents.feed.searchLibrarySaves`), find-similar-in
   plans to non-subscribers and a "Manage" button to subscribers; the latter calls
   `POST /api/supporter/portal`, which mints a customer session via the Polar API
   (`POLAR_ACCESS_TOKEN`) and returns the portal URL — invoices, payment method, plan
-  changes, and cancellation all happen there.
+  changes, and ordinary cancellation happen there. Account deletion follows the immediate cancellation flow below.
 
 ## Setup (sandbox first, then live)
 
@@ -48,24 +48,26 @@ Sandbox ([sandbox.polar.sh](https://sandbox.polar.sh)) and production
 organizations, tokens, product ids, and webhook secrets. Do everything below in
 sandbox first; repeat in production when ready. `POLAR_SERVER` on the appview picks
 the environment (`sandbox` / `production`, default `production`) — the token itself
-doesn't encode it.
+doesn't encode it. The Mac mini Compose file pins the appview to sandbox.
+Use sandbox credentials and product IDs in its local .env, then rebuild the frontend.
 
 1. **Catalog** — Polar > Products: create two products, `Currents Supporter (monthly)`
    at **$7 / month** and `Currents Supporter (yearly)` at **$70 / year** (Polar
    products have one price each). Note the two product UUIDs.
 2. **Access token** — Polar > Settings > Developers: create an organization access
-   token (`polar_oat_...`). Server-side secret. Scopes: `checkouts:write` and
-   `customer_sessions:write`, and `subscriptions:read` for
-   `appview sync-polar-subscriptions` (the one-shot repair for missed webhooks
-   and new mirrored fields).
+   token (`polar_oat_...`). Grant `checkouts:write`, `customer_sessions:write`,
+   `subscriptions:read` and `subscriptions:write`. Account deletion uses both
+   subscription scopes. Never put this token in a frontend build.
 3. **Webhook endpoint** — Polar > Settings > Webhooks > Add endpoint:
-   - URL: `https://api-dev.currents.is/api/polar/webhook` (sandbox) /
+   - URL: `https://dev.currents.is/api/polar/webhook` (sandbox) /
      `https://api.currents.is/api/polar/webhook` (live)
    - Format: **Raw**.
    - Events: tick all `subscription.*` events (created, updated, active, canceled,
      uncanceled, revoked). The handler converges them all with one upsert.
    - Generate a secret and note it — it's also the appview's paywall switch.
-4. **Env vars**:
+4. **Settings → Embedding** — add `dev.currents.is` in sandbox and `currents.is`
+   in production. The checkout session's `embed_origin` alone does not authorize framing.
+5. **Env vars**:
    - Appview: `POLAR_WEBHOOK_SECRET=...` (this is also the paywall switch),
      `POLAR_ACCESS_TOKEN=polar_oat_...` (enables checkout + billing portal), and
      `POLAR_SERVER=sandbox` while testing against sandbox.
@@ -89,3 +91,27 @@ doesn't encode it.
   replayable from the endpoint's delivery log in the dashboard. The handler answers
   non-2xx on any failure precisely so Polar retries. After 10 straight failures Polar
   disables the endpoint — re-enable it from the dashboard after fixing.
+
+## Account deletion
+
+Deactivation leaves billing unchanged. For deletion, the client displays the loss
+of any remaining paid time before sending `cancelSupporter: true`. Without that
+confirmation a live subscription returns 409. Clients must show the warning
+and ask again. No refund request is made.
+
+The appview uses `PUBLIC_POLAR_PRODUCT_MONTHLY` and `PUBLIC_POLAR_PRODUCT_YEARLY`
+at runtime. Keep them aligned with the checkout products. Live revocation is
+restricted to the production Currents origin. For staging use sandbox credentials,
+sandbox product IDs and `POLAR_SERVER=sandbox`. With a live token on staging,
+deletion of known subscribers is blocked before any billing changes.
+
+The account handler lists subscriptions by external customer ID, verifies the
+DID, and revokes current Supporter plans individually. Polar keeps its customer
+and transaction records. Temporary failures trigger a fresh listing before
+retry. If confirmation fails, deletion stops. A plan already revoked cannot
+be restored by rolling back a database transaction. A repeat request can
+finish deletion without revoking that plan again.
+
+The repository opt-out records a billing cutoff. Reconciliation and webhook
+updates for subscriptions created before deletion are ignored, even after
+the user returns. This does not block new subscriptions.

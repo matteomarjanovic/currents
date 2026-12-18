@@ -47,14 +47,19 @@ test('a logged-out visitor clicking a tier gets the login prompt', async ({ page
 	await expect(page.getByText('Log in to continue')).toBeVisible();
 });
 
-test('a logged-in visitor clicking a tier goes straight to checkout', async ({ page }) => {
-	await load(page, true);
-
-	await monthlyTier(page).click();
-	await page.waitForTimeout(800);
-
-	await expect(page.getByText('Log in to continue')).toHaveCount(0);
-});
+for (const host of ['sandbox.polar.sh', 'polar.sh']) {
+	test(`checkout on ${host} stays embedded`, async ({ page }) => {
+		await load(page, true);
+		const url = `https://${host}/checkout/test`;
+		await page.route(`${APPVIEW}/api/supporter/checkout`, (route) =>
+			route.fulfill({ json: { url } })
+		);
+		await page.route(`${url}**`, (route) => route.fulfill({ body: 'Test checkout' }));
+		await monthlyTier(page).click();
+		await expect(page.locator(`iframe[src^="${url}"]`)).toHaveCount(1);
+		await expect(page).toHaveURL(/\/support-us$/);
+	});
+}
 
 test('estimates monthly gross from active plans', async ({ page }) => {
 	await load(page, false);

@@ -115,9 +115,10 @@ func (s *Server) optionalAuth(r *http.Request) (*syntax.DID, error) {
 // Preview items retain the existing blob label values and carry the issuing
 // DID and subject URI for labels hydrated from Bluesky.
 type previewItem struct {
-	URL            string      `json:"url"`
-	Labels         []string    `json:"labels,omitempty"`
-	ExternalLabels []labelView `json:"externalLabels,omitempty"`
+	SuspectedCategories []string    `json:"suspectedCategories,omitempty"`
+	URL                 string      `json:"url"`
+	Labels              []string    `json:"labels,omitempty"`
+	ExternalLabels      []labelView `json:"externalLabels,omitempty"`
 }
 
 func (s *Server) collectionPreviews(ctx context.Context, rows []CollectionRow) map[string][]previewItem {
@@ -133,13 +134,20 @@ func (s *Server) collectionPreviews(ctx context.Context, rows []CollectionRow) m
 			}
 		}
 	}
+	suspected, err := s.Store.suspectedCategories(ctx, cids)
+	if err != nil {
+		slog.Warn("hydrate preview categories", "err", err)
+		return nil
+	}
 	local, err := s.Store.GetActiveLabelsByBlobCIDs(ctx, cids)
 	if err != nil {
 		slog.Warn("hydrate preview labels", "err", err)
+		return nil
 	}
 	external, err := s.Store.getBlueskyLabels(ctx, targets)
 	if err != nil {
 		slog.Warn("hydrate Bluesky labels", "err", err)
+		return nil
 	}
 	out := make(map[string][]previewItem)
 	for _, row := range rows {
@@ -148,7 +156,7 @@ func (s *Server) collectionPreviews(ctx context.Context, rows []CollectionRow) m
 			if did := targets[uri]; did != "" {
 				out[row.URI] = append(out[row.URI], previewItem{
 					URL:    s.CDNBaseURL + "/img/" + did + "/" + cid,
-					Labels: local[cid], ExternalLabels: external[uri],
+					Labels: local[cid], ExternalLabels: external[uri], SuspectedCategories: suspected[cid],
 				})
 			}
 		}

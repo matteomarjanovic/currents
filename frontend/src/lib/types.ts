@@ -1,6 +1,7 @@
 // One collection-preview image plus the active label values on its blob, so the
 // card can apply the viewer's blur/hide preferences (same logic as save tiles).
 export interface PreviewItem {
+	suspectedCategories?: string[];
 	url: string;
 	labels?: string[];
 	externalLabels?: LabelView[];
@@ -97,6 +98,7 @@ export interface SaveView {
 		saves?: { collectionUri: string; saveUri: string }[];
 		attribution?: SaveAttribution;
 		suspected?: boolean;
+		suspectedCategories?: string[];
 	};
 	labels?: LabelView[];
 }

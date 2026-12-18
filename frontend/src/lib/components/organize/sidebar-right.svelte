@@ -150,7 +150,7 @@
 		resizeTo(next);
 	}
 
-	let mainSequence = $derived(initialSequence.filter((item) => !shouldHide(item.labels)));
+	let mainSequence = $derived(initialSequence.filter((item) => !shouldHide(item.labels, item.viewer?.suspectedCategories)));
 	let mainPrevious = $derived(neighbourOf(mainSequence, save.uri, -1));
 	let mainNext = $derived(neighbourOf(mainSequence, save.uri, 1));
 	function navigateMainImage(direction: -1 | 1): boolean {
@@ -461,7 +461,7 @@
 						onNavigate={navigateMainImage}
 						onContinuePinch={(pointers) => onContinueFullScreenPinch(save, pointers)}
 					>
-						<LabeledMedia labels={save.labels} class="flex w-full shrink-0 justify-center">
+						<LabeledMedia labels={save.labels} categories={save.viewer?.suspectedCategories} class="flex w-full shrink-0 justify-center">
 							<button
 								type="button"
 								class="flex w-full max-w-full cursor-zoom-in flex-col items-center {native

@@ -39,7 +39,9 @@ type Server struct {
 	// Polar is the API client for server-side Polar calls (checkout sessions,
 	// customer portal sessions); nil when POLAR_ACCESS_TOKEN is unset, which
 	// makes the checkout and portal endpoints answer 503.
-	Polar *polargo.Polar
+	Polar                *polargo.Polar
+	SupporterProducts    []string
+	AllowPolarRevocation bool
 	// TapAdminURL is the base URL of TAP's admin HTTP API (repo add/remove).
 	TapAdminURL string
 	// TapAdminPassword authenticates TAP admin calls and the event channel

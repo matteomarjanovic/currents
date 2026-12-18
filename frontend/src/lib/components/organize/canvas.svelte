@@ -179,7 +179,7 @@
 				)
 			: []
 	);
-	let visible = $derived(feed.items.filter((i) => !shouldHide(i.labels)));
+	let visible = $derived(feed.items.filter((i) => !shouldHide(i.labels, i.viewer?.suspectedCategories)));
 	// Search, color, hybrid, and find-similar all expose the same collection filter
 	// shape. null means a regular collection/library view; [] means search across the
 	// whole library.
@@ -1035,7 +1035,7 @@
 	image: ReturnType<typeof getImageContent>,
 	ratio: { width: number; height: number }
 )}
-	<LabeledMedia labels={item.labels}>
+	<LabeledMedia labels={item.labels} categories={item.viewer?.suspectedCategories}>
 		{#if image}
 			<SaveImage
 				{image}
