@@ -309,6 +309,53 @@ test.describe('desktop Explore restoration', () => {
 		await expect(explore).toHaveAttribute('aria-selected', 'true');
 	});
 
+	test('mode tabs keep their names and icons when the labels collapse', async ({ page }) => {
+		await mockApi(page);
+		await page.goto('/explore/general');
+		const modes = page.getByRole('tablist', { name: 'Currents mode' });
+		for (const width of [1280, 900]) {
+			await page.setViewportSize({ width, height: 800 });
+			const insets: number[] = [];
+			for (const name of ['Explore', 'Organize']) {
+				const tab = modes.getByRole('tab', { name, exact: true });
+				await expect(tab.locator('svg')).toBeVisible();
+				const pill = (await tab.boundingBox())!;
+				const icon = (await tab.locator('svg').boundingBox())!;
+				expect(icon.x + icon.width / 2 - pill.x).toBeCloseTo(
+					(width >= 1024 ? pill.height : pill.width) / 2
+				);
+				if (width >= 1024) {
+					const label = (await tab.getByText(name).boundingBox())!;
+					insets.push(pill.x + pill.width - label.x - label.width);
+				}
+				await tab.hover();
+				if (width === 900) await expect(page.getByRole('tooltip')).toHaveText(name);
+				else await expect(page.getByRole('tooltip')).toHaveCount(0);
+				await expect(page.locator('[data-menu-dismiss-surface]')).toHaveCount(0);
+				await expect(tab.getByText(name)).toBeVisible({ visible: width >= 1024 });
+			}
+			if (insets.length) expect(insets[0]).toBeCloseTo(insets[1], 1);
+			const box = (await modes.boundingBox())!;
+			const feed = (await page.getByRole('navigation', { name: 'Explore feeds' }).boundingBox())!;
+			expect(box.x + box.width).toBeLessThan(feed.x);
+		}
+		await page.mouse.move(0, 0);
+		await expect(page.getByRole('tooltip')).toHaveCount(0);
+		await page.getByRole('link', { name: 'Currents', exact: true }).focus();
+		await page.keyboard.press('Tab');
+		await expect(page.getByRole('tooltip')).toHaveText('Explore');
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('tooltip')).toHaveCount(0);
+		await modes.getByRole('tab', { name: 'Organize' }).click();
+		await expect(page).toHaveURL('/organize');
+		await expect(modes.getByRole('tab', { name: 'Organize' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await modes.getByRole('tab', { name: 'Explore' }).click();
+		await expect(page).toHaveURL(/\/explore\/general/);
+	});
+
 	test('mode indicator slides horizontally after scrolling', async ({ page }) => {
 		await mockApi(page);
 		await page.goto('/explore/general');
@@ -571,15 +618,15 @@ test.describe('desktop Explore restoration', () => {
 		const { calls } = await mockApi(page);
 		await page.goto('/explore/general');
 		const general = await position(page);
-		await switchLevel(page, 'Personal');
+		await switchLevel(page, 'For you');
 		await expect(page.locator('[data-save-uri]').first()).toHaveAttribute(
 			'data-save-uri',
 			image('1', 1, 0).uri
 		);
 		const personal = await position(page, 1100);
-		await switchLevel(page, 'General');
+		await switchLevel(page, 'Discover');
 		await expectPosition(page, general);
-		await switchLevel(page, 'Personal');
+		await switchLevel(page, 'For you');
 		await expectPosition(page, personal);
 		expect(calls.filter((call) => !call.cursor)).toEqual([
 			{ level: '0', cursor: null },
@@ -614,7 +661,7 @@ test.describe('desktop Explore restoration', () => {
 		await page.goto('/explore/general');
 		await position(page, 2100);
 		await expect.poll(() => calls.length).toBe(2);
-		await switchLevel(page, 'Personal');
+		await switchLevel(page, 'For you');
 		await expect(page.locator('[data-save-uri]').first()).toHaveAttribute(
 			'data-save-uri',
 			image('1', 1, 0).uri

@@ -1,3 +1,9 @@
+<script module lang="ts">
+	const previewGrid =
+		'grid aspect-square grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden rounded-3xl';
+	export { collectionSkeleton };
+</script>
+
 <script lang="ts">
 	import type { CollectionView } from '$lib/types';
 	import { previewVisibility } from '$lib/stores/moderation-prefs.svelte';
@@ -23,9 +29,7 @@
 </script>
 
 <a {href} class="group block">
-	<div
-		class="relative grid aspect-square grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden rounded-lg bg-muted"
-	>
+	<div class="relative bg-muted {previewGrid}">
 		{#each cells as cell, i (i)}
 			{#if cell}
 				<img
@@ -40,7 +44,7 @@
 		{/each}
 		{#if sectionCount > 0}
 			<div
-				class="absolute top-1.5 right-1.5 rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white"
+				class="absolute top-3 right-3 rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white"
 			>
 				{sectionCount}
 				{sectionCount === 1 ? 'section' : 'sections'}
@@ -57,3 +61,17 @@
 		{/if}
 	</div>
 </a>
+
+{#snippet collectionSkeleton()}
+	<div aria-hidden="true" data-slot="collection-skeleton" class="motion-safe:animate-pulse">
+		<div class={previewGrid}>
+			{#each [0, 1, 2, 3] as i (i)}
+				<div class="bg-muted"></div>
+			{/each}
+		</div>
+		<div class="mt-2 flex h-9 flex-col justify-center gap-1.5 px-1">
+			<div class="h-3.5 w-2/3 rounded-full bg-muted"></div>
+			<div class="h-3 w-1/3 rounded-full bg-muted"></div>
+		</div>
+	</div>
+{/snippet}

@@ -16,7 +16,7 @@
 	import { buttonVariants } from '$lib/components/ui/button';
 	import CollectionEditDialog from '$lib/components/collection-edit-dialog.svelte';
 	import CollectionCreateDialog from '$lib/components/collection-create-dialog.svelte';
-	import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
+	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
@@ -223,7 +223,7 @@
 			class="{buttonVariants({ variant: 'ghost', size: 'icon' })} shrink-0"
 			aria-label="Collection options"
 		>
-			<MoreHorizontal class="size-5" />
+			<EllipsisVertical class="size-5" />
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end" class="w-60 overflow-x-visible overflow-y-visible">
 			{@render menuItems(dropdownMenu)}

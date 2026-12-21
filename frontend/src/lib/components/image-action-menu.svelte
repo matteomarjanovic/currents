@@ -15,7 +15,7 @@
 	import Scan from '@lucide/svelte/icons/scan';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Flag from '@lucide/svelte/icons/flag';
 	import LinkIcon from '@lucide/svelte/icons/link';
@@ -50,7 +50,7 @@
 	let reportOpen = $state(false);
 	$effect(() => {
 		onOpenChange?.(menuOpen);
-		onBusyChange?.(menuOpen || reportOpen);
+		onBusyChange?.(menuOpen || reportOpen || !!safetyAction);
 	});
 
 	function run(action: (save: SaveView) => Promise<void>) {
@@ -131,7 +131,7 @@
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
 				<Button {...props} variant={buttonVariant} size="icon-sm" aria-label="Image actions">
-					<Ellipsis class="size-4" />
+					<EllipsisVertical class="size-4" />
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>

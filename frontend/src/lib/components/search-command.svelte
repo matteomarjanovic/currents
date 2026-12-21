@@ -1,62 +1,39 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { Command as CommandPrimitive } from 'bits-ui';
+	import SearchCollection from './search-collection.svelte';
+	import SearchPanel, { type SearchOrigin } from './search-panel.svelte';
+	import { apiFetch } from '$lib/api';
+	import type { ActorProfileView, CollectionView } from '$lib/types';
+	import * as Avatar from '$lib/components/ui/avatar';
+	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import * as Command from '$lib/components/ui/command';
-	import * as InputGroup from '$lib/components/ui/input-group';
 	import { Button } from '$lib/components/ui/button';
-	import { ColorPicker } from '$lib/components/ui/color-picker';
-	import ColorPaletteIcon from '$lib/components/color-palette-icon.svelte';
-	import ColorTrialNote from '$lib/components/color-trial-note.svelte';
 	import { requireColorSearch } from '$lib/stores/supporter.svelte';
-	import {
-		features,
-		isFeatureSeen,
-		markFeatureSeen,
-		FEATURE_COLOR_SEARCH
-	} from '$lib/stores/features.svelte';
-	import SearchIcon from '@lucide/svelte/icons/search';
-	import ImageIcon from '@lucide/svelte/icons/image';
-	import Folder from '@lucide/svelte/icons/folder';
-	import UsersIcon from '@lucide/svelte/icons/users';
-	import PaletteIcon from '@lucide/svelte/icons/palette';
+	import SearchLensIcon from './search-lens-icon.svelte';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import Clock from '@lucide/svelte/icons/clock-3';
+	import User from '@lucide/svelte/icons/user';
+	import X from '@lucide/svelte/icons/x';
+	import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
 
-	let { open = $bindable(false) }: { open?: boolean } = $props();
-
-	const TYPES = [
-		{ value: 'saves', label: 'images', icon: ImageIcon },
-		{ value: 'collections', label: 'collections', icon: Folder },
-		{ value: 'users', label: 'users', icon: UsersIcon }
-	] as const;
-
-	// A curated spread across the hue wheel plus neutrals, for one-tap picking.
-	const PRESETS = [
-		'#e63946',
-		'#f4a261',
-		'#e9c46a',
-		'#2a9d8f',
-		'#457b9d',
-		'#7b2cbf',
-		'#ff70a6',
-		'#111111',
-		'#8d99ae',
-		'#f8f9fa'
-	];
+	let {
+		open = $bindable(false),
+		origin,
+		viewer
+	}: {
+		open?: boolean;
+		origin?: SearchOrigin;
+		viewer?: string;
+	} = $props();
 
 	let query = $state('');
 	let trimmed = $derived(query.trim());
 
 	let colorMode = $state(false);
 	let color = $state('#e63946');
-
-	// One-time "new" dot on the color-search toggle, cleared the moment the
-	// color panel opens — by the toggle, or by reopening on a color search.
-	let showColorNew = $derived(features.loaded && !isFeatureSeen(FEATURE_COLOR_SEARCH));
-	$effect(() => {
-		if (colorMode) void markFeatureSeen(FEATURE_COLOR_SEARCH);
-	});
 
 	// Reseed from the current search page each time the dialog opens: refining an
 	// active text search starts from its query, and opening on a color-search page
@@ -79,117 +56,259 @@
 		});
 	});
 
-	function submit(type: (typeof TYPES)[number]['value']) {
-		if (!trimmed) return;
-		goto(
-			resolve('/(with-navbar)/search/[type]/[query]', {
-				type,
-				query: encodeURIComponent(trimmed)
+	type RecentSearch = { q: string; color?: string };
+	let recent = $state<RecentSearch[]>([]);
+	let historyStatus = $state('');
+	let writes = Promise.resolve();
+	let displayHistory = $derived(
+		trimmed
+			? recent
+					.filter(
+						({ q, color }) =>
+							q.toLowerCase().includes(trimmed.toLowerCase()) ||
+							color?.includes(trimmed.toLowerCase())
+					)
+					.slice(0, 5)
+			: recent
+	);
+	$effect(() => {
+		recent = [];
+		historyStatus = '';
+		if (!open || !viewer) return;
+		const controller = new AbortController();
+		const { signal } = controller;
+		historyStatus = 'Loading recent searches…';
+		writes
+			.then(async () => {
+				const res = await apiFetch('/api/recent-searches', { signal });
+				if (!res.ok) throw new Error();
+				const data = await res.json();
+				if (!signal.aborted) {
+					recent = data.entries ?? [];
+					historyStatus = '';
+				}
 			})
-		);
+			.catch(() => {
+				if (!signal.aborted) historyStatus = 'Could not load recent searches.';
+			});
+		return () => controller.abort();
+	});
+
+	// Order writes so reopening immediately after a search sees the submitted query.
+	function updateHistory(entry?: RecentSearch, remove = false) {
+		const did = viewer;
+		if (!did) return;
+		writes = writes
+			.then(async () => {
+				if (did !== viewer) return;
+				const result = await apiFetch(
+					'/api/recent-searches' + (remove ? '/remove' : ''),
+					entry
+						? {
+								method: 'POST',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify(entry)
+							}
+						: { method: 'DELETE' }
+				);
+				if (!result.ok) throw new Error();
+				if (did === viewer && (remove || !entry))
+					recent = entry
+						? recent.filter((item) => item.q !== entry.q || item.color !== entry.color)
+						: [];
+			})
+			.catch(() => {
+				toast.error('Could not update recent searches.');
+			});
+	}
+
+	// Each section is pending (null) until its own request settles.
+	let actors = $state<ActorProfileView[] | null>(null);
+	let collections = $state<CollectionView[] | null>(null);
+	$effect(() => {
+		actors = null;
+		collections = null;
+		if (!open || colorMode || !trimmed) return;
+		const params = new URLSearchParams({ q: trimmed, limit: '3' });
+		const controller = new AbortController();
+		const { signal } = controller;
+		async function lookup(path: string, extra = '') {
+			const res = await apiFetch('/xrpc/is.currents.' + path + '?' + params + extra, { signal });
+			if (res.ok) return res.json();
+		}
+		const timer = setTimeout(() => {
+			void lookup('actor.searchActors')
+				.catch(() => null)
+				.then((data) => {
+					if (!signal.aborted) actors = data?.actors ?? [];
+				});
+			void lookup('feed.searchCollections', '&autocomplete=true')
+				.catch(() => null)
+				.then((data) => {
+					if (!signal.aborted) collections = data?.collections ?? [];
+				});
+		}, 150);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
+	});
+
+	function visit(url: string) {
 		open = false;
+		void goto(url);
+	}
+	function submit(type: 'saves' | 'users' | 'collections', text = trimmed) {
+		if (!text) return;
+		updateHistory({ q: text });
+		visit(
+			resolve('/(with-navbar)/search/[type]/[query]', { type, query: encodeURIComponent(text) })
+		);
 	}
 
 	// Color mode: color alone → color search; color + text → hybrid (color filters,
 	// text orders), carried as ?q on the color route.
-	async function submitColor() {
-		const hex = color.replace('#', '').toLowerCase();
+	async function submitColor(selected = color, text = trimmed) {
+		const hex = selected.replace('#', '').toLowerCase();
 		let target = resolve('/(with-navbar)/search/[type]/[query]', { type: 'color', query: hex });
-		if (trimmed) target += '?q=' + encodeURIComponent(trimmed);
-		const go = () => goto(target);
+		if (text) target += '?q=' + encodeURIComponent(text);
+		const go = () => {
+			updateHistory({ q: text, color: '#' + hex });
+			return goto(target);
+		};
 		open = false;
 		// Gate before navigating; on a completed checkout the paywall resumes `go`.
 		if (await requireColorSearch(go)) go();
 	}
-
-	// Enter starts the color search, mirroring how it runs a text search. In text
-	// mode bits-ui selects the highlighted list item; color mode has no item, so
-	// we submit here from anywhere in the dialog (text field, hex input, picker,
-	// presets). This runs before bits-ui's root handler, which the preventDefault
-	// then short-circuits; in text mode it no-ops and falls through. The IME guard
-	// matches bits-ui's own so Enter-to-commit-composition never submits.
-	function onDialogKeydown(e: KeyboardEvent) {
-		if (colorMode && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-			e.preventDefault();
-			void submitColor();
-		}
-	}
 </script>
 
-<Command.Dialog
+<SearchPanel
 	bind:open
-	shouldFilter={false}
-	onkeydown={onDialogKeydown}
+	bind:query
+	bind:color
+	bind:colorMode
+	{origin}
+	{submitColor}
 	title="Search"
 	description="Search images, collections, users, or by color."
-	class={colorMode ? 'top-1/2 -translate-y-1/2' : ''}
+	placeholder="Search…"
 >
-	<div class="p-1 pb-0">
-		<InputGroup.Root class="h-9 bg-input/50">
-			<CommandPrimitive.Input value={query}>
-				{#snippet child({ props })}
-					<InputGroup.Input
-						{...props}
-						bind:value={query}
-						placeholder={colorMode ? 'Describe it too (optional)…' : 'Search…'}
-					/>
-				{/snippet}
-			</CommandPrimitive.Input>
-			<InputGroup.Addon>
-				<SearchIcon class="size-4 shrink-0 opacity-50" />
-			</InputGroup.Addon>
-			<InputGroup.Addon align="inline-end">
-				<InputGroup.Button
-					size="icon-xs"
-					class="relative"
-					aria-label="Search by color"
-					aria-pressed={colorMode}
-					onclick={() => (colorMode = !colorMode)}
-				>
-					<ColorPaletteIcon filled={colorMode} />
-					{#if showColorNew}
-						<span
-							class="absolute -top-0.5 -right-0.5 inline-flex h-2 w-2 rounded-full bg-red-500 ring-2 ring-background"
-							aria-label="New feature available"
-						></span>
-					{/if}
-				</InputGroup.Button>
-			</InputGroup.Addon>
-		</InputGroup.Root>
-	</div>
-
-	{#if colorMode}
-		<div class="flex max-h-[75dvh] flex-col items-center gap-4 overflow-y-auto p-3">
-			<ColorPicker bind:value={color} formats={['hex']} class="w-full max-w-[22rem]" />
-			<div class="flex flex-wrap justify-center gap-2">
-				{#each PRESETS as preset (preset)}
-					<button
-						type="button"
-						aria-label="Pick {preset}"
-						class="size-7 rounded-full border shadow-sm transition-transform hover:scale-110"
-						style:background-color={preset}
-						onclick={() => (color = preset)}
-					></button>
-				{/each}
+	<Command.List class="mt-1.5 max-h-[min(70dvh,38rem)] overflow-y-auto overscroll-contain pb-1.5">
+		{#if trimmed}
+			<Command.Item
+				value="saves"
+				class="h-10 gap-2.5 rounded-2xl px-3"
+				onSelect={() => submit('saves')}
+			>
+				<SearchLensIcon class="size-4" />
+				<span class="min-w-0 flex-1 truncate">Search images for “{trimmed}”</span>
+				<CornerDownLeft class="size-4 text-muted-foreground" />
+			</Command.Item>
+		{/if}
+		{#if displayHistory.length}
+			<div
+				class="flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground"
+			>
+				Recent searches
+				{#if !trimmed}<button class="hover:text-foreground" onclick={() => updateHistory()}
+						>Clear all</button
+					>{/if}
 			</div>
-			<Button class="w-full" onclick={submitColor}>
-				<PaletteIcon />
-				{trimmed ? `Search “${trimmed}” in this color` : 'Search this color'}
-			</Button>
-			<ColorTrialNote />
-		</div>
-	{:else}
-		<Command.List>
-			<Command.Group>
-				{#each TYPES as t (t.value)}
-					<Command.Item value={t.value} disabled={!trimmed} onSelect={() => submit(t.value)}>
-						<t.icon />
-						<span class="truncate">
-							Search {t.label}{trimmed ? ` for “${trimmed}”` : ''}
-						</span>
+			{#each displayHistory as entry ((entry.color ?? '') + ':' + entry.q)}
+				{@const hex = entry.color?.toUpperCase()}
+				{@const label = [entry.q, hex].filter(Boolean).join(' ')}
+				<div class="relative">
+					<Command.Item
+						value={'recent:' + (entry.color ?? '') + ':' + entry.q}
+						aria-label={label}
+						class="h-10 gap-2.5 rounded-2xl pr-10 pl-3"
+						onSelect={() =>
+							entry.color ? submitColor(entry.color, entry.q) : submit('saves', entry.q)}
+					>
+						{#if entry.color}
+							<span
+								class="size-4 shrink-0 rounded-full ring-1 ring-foreground/15 ring-inset"
+								style:background-color={entry.color}
+								title={hex}
+							></span>
+						{:else}
+							<Clock class="text-muted-foreground" />
+						{/if}
+						<span class="truncate">{entry.q || hex}</span>
 					</Command.Item>
-				{/each}
-			</Command.Group>
-		</Command.List>
-	{/if}
-</Command.Dialog>
+					<Button
+						size="icon-sm"
+						variant="ghost"
+						class="absolute top-1 right-1 text-muted-foreground"
+						aria-label={'Remove ' + label}
+						onclick={() => updateHistory(entry, true)}><X /></Button
+					>
+				</div>
+			{/each}
+		{:else if !trimmed}
+			<p class="px-3 py-5 text-center text-sm text-muted-foreground">
+				{historyStatus ||
+					(viewer ? 'No recent searches' : 'Search images, profiles and collections')}
+			</p>
+		{/if}
+		{#if trimmed}
+			{@render heading('Profiles', 'users', actors === null)}
+			{#each actors ?? [] as actor (actor.did)}
+				<Command.Item
+					value={actor.did}
+					class="gap-3 rounded-2xl p-1.5"
+					onSelect={() =>
+						visit(
+							resolve('/(with-navbar)/profile/[handle]', {
+								handle: actor.handle || actor.did
+							})
+						)}
+				>
+					<Avatar.Root class="size-9">
+						{#if actor.avatar}<Avatar.Image src={actor.avatar} alt="" />{/if}
+						<Avatar.Fallback><User /></Avatar.Fallback>
+					</Avatar.Root>
+					<span class="min-w-0"
+						><span class="block truncate font-medium">{actor.displayName || actor.handle}</span
+						><span class="block truncate text-xs text-muted-foreground">@{actor.handle}</span></span
+					>
+				</Command.Item>
+			{/each}
+			{@render heading('Collections', 'collections', collections === null)}
+			{#each collections ?? [] as col (col.uri)}
+				{@const handle = col.author?.handle || col.uri.split('/')[2]}
+				<Command.Item
+					value={col.uri}
+					class="gap-3 rounded-2xl p-1.5"
+					onSelect={() =>
+						visit(
+							resolve('/(with-navbar)/profile/[handle]/collection/[rkey]', {
+								handle,
+								rkey: col.uri.split('/').pop()!
+							})
+						)}
+				>
+					<SearchCollection collection={col} context={'@' + handle} />
+				</Command.Item>
+			{/each}
+		{/if}
+	</Command.List>
+</SearchPanel>
+
+{#snippet heading(label: string, type: 'users' | 'collections', pending: boolean)}
+	<div class="mt-1 flex h-9 items-center justify-between pr-1 pl-3">
+		<h3 class="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+			{label}
+			{#if pending}
+				<Spinner class="size-3.5" aria-label={`Searching ${label.toLowerCase()}`} />
+			{/if}
+		</h3>
+		<Button
+			variant="link"
+			size="sm"
+			class="px-2 text-xs"
+			aria-label={`See all ${label.toLowerCase()}`}
+			onclick={() => submit(type)}>See all</Button
+		>
+	</div>
+{/snippet}

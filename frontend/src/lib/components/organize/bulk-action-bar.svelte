@@ -26,7 +26,7 @@
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 
 	let {
 		saves,
@@ -368,7 +368,7 @@
 							<X class="size-4" /> Cancel
 						</span>
 						<span class={buttonVariants({ variant: 'secondary', size: 'icon-sm' })}>
-							<Ellipsis class="size-4" />
+							<EllipsisVertical class="size-4" />
 						</span>
 						{#each actions as { label, Icon } (label)}
 							<span class={buttonVariants({ variant: 'secondary', size: 'sm' })}>
@@ -424,7 +424,7 @@
 						<Popover.Trigger>
 							{#snippet child({ props })}
 								<Button {...props} variant="secondary" size="icon-sm" aria-label="More actions">
-									<Ellipsis class="size-4" />
+									<EllipsisVertical class="size-4" />
 								</Button>
 							{/snippet}
 						</Popover.Trigger>

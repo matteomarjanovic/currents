@@ -83,7 +83,7 @@
 	<title>Become a supporter · Currents</title>
 	<meta
 		name="description"
-		content="Support Currents: an independent, ad-free visual discovery app on the AT Protocol, funded by the people who use it."
+		content="Help keep Currents independent and ad-free. See what it costs to run and what you get as a supporter."
 	/>
 </svelte:head>
 
@@ -97,17 +97,12 @@
 				Become a supporter
 			</h1>
 			<p>
-				Currents was born from a simple need: a calm way to discover visual inspiration and manage a
-				library of references, without the ads and the constant selling of your attention.
+				I built Currents because I wanted a quiet place to discover images and keep the ones that
+				inspire me. I want you to be able to do that without seeing ads or having your data sold.
 			</p>
 			<p>
-				That's not negotiable. Not selling your data is the hardest path, not the easiest. It's the
-				reason the big alternatives are covered in ads, and it's exactly what we're trying to avoid.
-			</p>
-			<p>
-				Which means this project depends entirely on people who find it useful and believe in it. It
-				also means the only way it keeps existing is by staying worth supporting, there's no other
-				funding behind it.
+				If Currents has become part of your routine, becoming a supporter is the best way to help me
+				keep it independent.
 			</p>
 		</section>
 
@@ -184,25 +179,24 @@
 		<section class="flex flex-col gap-4">
 			<h2 class="text-xl font-semibold text-foreground">Transparency</h2>
 			<p>
-				Transparency is fundamental for us. We'll share what's happening behind the scenes,
-				including how revenue gets used, as openly as we can.
+				The monthly revenue estimate includes a twelfth of each annual subscription. It’s shown
+				before fees and taxes.
 			</p>
-
 			<div class="grid grid-cols-3 gap-3 py-2">
-				<div class="flex flex-col gap-1 rounded-lg border border-border bg-card p-4">
-					<span class="text-2xl font-semibold tracking-tight text-foreground">
+				<div class="flex flex-col gap-1 rounded-2xl border border-border bg-card p-2.5 sm:p-4">
+					<span class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
 						{stats ? stats.totalUsers.toLocaleString() : '—'}
 					</span>
 					<span class="text-xs text-muted-foreground">People on Currents</span>
 				</div>
-				<div class="flex flex-col gap-1 rounded-lg border border-border bg-card p-4">
-					<span class="text-2xl font-semibold tracking-tight text-foreground">
+				<div class="flex flex-col gap-1 rounded-2xl border border-border bg-card p-2.5 sm:p-4">
+					<span class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
 						{stats ? stats.supporters.toLocaleString() : '—'}
 					</span>
 					<span class="text-xs text-muted-foreground">Supporters</span>
 				</div>
-				<div class="flex flex-col gap-1 rounded-lg border border-border bg-card p-4">
-					<span class="text-2xl font-semibold tracking-tight text-foreground">
+				<div class="flex flex-col gap-1 rounded-2xl border border-border bg-card p-2.5 sm:p-4">
+					<span class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
 						{monthlyGross === null ? '—' : `$${monthlyGross.toLocaleString()}`}
 					</span>
 					<span class="text-xs text-muted-foreground">Est. monthly gross</span>
@@ -211,20 +205,34 @@
 		</section>
 
 		<section class="flex flex-col gap-4">
-			<h3 class="text-lg font-semibold text-foreground">What support goes towards</h3>
-			<ol class="flex list-inside list-decimal flex-col gap-2">
-				<li>Cloud migration (stable hosting, no more single point of failure)</li>
-				<li>Paying the people who are working on the project</li>
-			</ol>
-			<p class="text-sm text-muted-foreground">
-				Note: Right now it's just
+			<h3 class="text-lg font-semibold text-foreground">What it costs to run Currents</h3>
+			<p>
+				My two biggest costs total about
+				<strong class="font-semibold whitespace-nowrap text-foreground">€3,200 a year</strong>.
+			</p>
+			<dl class="divide-y rounded-3xl border bg-card px-5 text-sm">
+				<div class="flex items-center justify-between gap-4 py-4">
+					<dt>Cloud hosting and image delivery (CDN)</dt>
+					<dd class="shrink-0 font-medium text-foreground">≈ €1,200 / year</dd>
+				</div>
+				<div class="flex items-center justify-between gap-4 py-4">
+					<dt>Accounting and VAT administration in Italy</dt>
+					<dd class="shrink-0 font-medium text-foreground">≈ €2,000 / year</dd>
+				</div>
+			</dl>
+			<p>
+				That’s before counting any of my time. Currents is still a long way from breaking even, so I
+				cover the difference out of pocket. Every subscription makes that gap a little smaller.
+			</p>
+			<p>
+				For now, it’s just
 				<a
 					class="underline underline-offset-4"
 					href="https://bsky.app/profile/matteomarjanovic.com"
 					target="_blank"
 					rel="noreferrer">me</a
-				>. The moment support allows it, I want to bring in contractors to help with making this
-				product better. That's what "paying the people working on the project" means.
+				>. Once subscriptions cover the bills, I’d love to bring in other people to help build
+				Currents.
 			</p>
 		</section>
 
@@ -259,14 +267,6 @@
 						<span class="w-px flex-1 bg-border"></span>
 					</div>
 					<div class="pb-6">Mobile apps (Android and iOS)</div>
-				</li>
-				<li class="flex gap-4">
-					<div class="flex w-3 flex-col items-center">
-						<span class="h-2 w-px shrink-0 bg-border"></span>
-						<span class="size-3 shrink-0 rounded-full border-2 border-muted-foreground/50"></span>
-						<span class="w-px flex-1 bg-border"></span>
-					</div>
-					<div class="pb-6"><em>Following</em> feed</div>
 				</li>
 				<li class="flex gap-4">
 					<div class="flex w-3 flex-col items-center">
@@ -382,8 +382,8 @@
 				<Accordion.Item value="costs">
 					<Accordion.Trigger>What does the money pay for?</Accordion.Trigger>
 					<Accordion.Content>
-						Servers, the database, the GPU inference that powers semantic and visual search, and the
-						development time to keep improving Currents.
+						Your subscription helps pay for cloud hosting, the network that delivers images, and the
+						accounting and administrative costs of running Currents in Italy.
 					</Accordion.Content>
 				</Accordion.Item>
 				<Accordion.Item value="payment-safety">

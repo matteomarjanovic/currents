@@ -212,3 +212,106 @@ test('desktop bulk actions move into More as the panel narrows', async ({ page }
 	await expect(labels).toBeVisible();
 	await expect(more).toBeHidden();
 });
+
+for (const width of [393, 1280]) {
+	test(`library search opens from its button, refines a scoped query and switches to color at ${width}px`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width, height: 800 });
+		await mockApi(page, { resave: [], deleted: [] }, [
+			{ collectionUri: TRAVEL, saveUri: saveUri('travel') }
+		]);
+		await page.goto('/organize');
+		const trigger = page.getByRole('button', { name: 'Search your library' });
+		const panel = page.getByRole('dialog', { name: 'Search your library' });
+		await trigger.click();
+		const input = panel.getByRole('combobox');
+		await expect(input).toBeFocused();
+		if (width >= 1024) {
+			const button = (await page.locator('[data-desktop-actions]').boundingBox())!;
+			await expect.poll(async () => (await panel.boundingBox())?.width).toBe(432);
+			const box = (await panel.boundingBox())!;
+			expect(Math.abs(box.x + box.width - button.x - button.width - 6)).toBeLessThan(1);
+		}
+		await panel.getByText('Travel', { exact: true }).click();
+		await input.fill('blue vase');
+		const request = page.waitForRequest((r) => r.url().includes('searchLibrarySaves'));
+		await input.press('Enter');
+		const params = new URL((await request).url()).searchParams;
+		expect(params.getAll('collections')).toEqual([TRAVEL]);
+		expect(params.get('q')).toBe('blue vase');
+		await expect(panel).toBeHidden();
+		await page.keyboard.press('Control+k');
+		await expect(input).toHaveValue('blue vase');
+		await expect(panel.getByRole('option', { name: /Travel/ })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		await panel.getByRole('button', { name: 'Clear search' }).click();
+		await expect(input).toBeFocused();
+		await expect(input).toHaveValue('');
+		await panel.getByRole('button', { name: 'Search by color' }).click();
+		await panel.getByRole('button', { name: 'Pick #457b9d' }).click();
+		await input.fill('vase');
+		await input.press('Enter');
+		await expect(page).toHaveURL(/color=457b9d/);
+		await expect(panel).toBeHidden();
+	});
+}
+
+for (const width of [393, 1280]) {
+	test(`library collection filter browses and matches sections independently at ${width}px`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width, height: 800 });
+		await mockApi(page, { resave: [], deleted: [] }, [
+			{ collectionUri: TRAVEL, saveUri: saveUri('travel') }
+		]);
+		const sections = ['Kyoto', 'Osaka'].map((name) => ({
+			name,
+			uri: collectionUri(name),
+			parentUri: TRAVEL
+		}));
+		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (r) =>
+			r.fulfill({ json: { collections: [...COLLECTIONS, ...sections] } })
+		);
+		await page.route(`${APPVIEW}/xrpc/is.currents.graph.getFavouriteCollections?**`, (r) =>
+			r.fulfill({ json: { collections: [{ name: 'Kyoto art', uri: collectionUri('favourite') }] } })
+		);
+		await page.goto('/organize');
+		await page.getByRole('button', { name: 'Search your library' }).click();
+		const panel = page.getByRole('dialog', { name: 'Search your library' });
+		const input = panel.getByRole('combobox');
+		const filter = panel.getByRole('searchbox', { name: 'Filter collections' });
+		const option = (name: RegExp) => panel.getByRole('option', { name });
+		await expect(input).toBeFocused();
+		await input.fill('red chair');
+		await expect(option(/Travel 2 sections/)).toBeVisible();
+		await expect(option(/^Kyoto$/)).toHaveCount(0);
+		await filter.fill('kYo');
+		await expect(option(/^Kyoto$/).locator('strong')).toHaveText('Kyo');
+		await expect(option(/Kyoto art/)).toBeVisible();
+		await expect(option(/Osaka/)).toHaveCount(0);
+		await option(/^Kyoto$/).click();
+		await expect(option(/^Kyoto$/)).toHaveAttribute('aria-checked', 'true');
+		await panel.getByRole('button', { name: /Travel/ }).click();
+		await expect(filter).toHaveValue('');
+		await expect(option(/^Kyoto$/)).toHaveAttribute('aria-checked', 'true');
+		await expect(option(/Whole collection/)).toHaveAttribute('aria-checked', 'mixed');
+		await option(/Whole collection/).click();
+		await expect(option(/Whole collection/)).toHaveAttribute('aria-checked', 'true');
+		await expect(option(/Osaka/)).toHaveAttribute('aria-checked', 'true');
+		await panel.getByRole('button', { name: 'All collections' }).click();
+		await expect(filter).toHaveValue('kYo');
+		await filter.fill('[missing]');
+		await expect(panel.getByText('No collections found.')).toBeVisible();
+		await expect(input).toHaveValue('red chair');
+		const request = page.waitForRequest((r) => r.url().includes('searchLibrarySaves'));
+		await input.press('Enter');
+		const params = new URL((await request).url()).searchParams;
+		expect(params.getAll('collections').sort()).toEqual(
+			[TRAVEL, ...sections.map((s) => s.uri)].sort()
+		);
+		expect(params.get('q')).toBe('red chair');
+	});
+}

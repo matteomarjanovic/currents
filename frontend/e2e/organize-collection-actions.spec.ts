@@ -88,7 +88,7 @@ for (const name of ['Interiors', 'Kyoto']) {
 
 		// The next tap is an ordinary collection selection.
 		await travel.tap();
-		await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(TRAVEL)}`);
+		await expect(page).toHaveURL('/organize/collection/travel');
 		await expect(sidebar).toBeHidden();
 	});
 }
@@ -110,7 +110,7 @@ test('mobile: a long-press menu can pin a collection without closing the sidebar
 	await menu(page).getByRole('menuitem', { name: 'Pin', exact: true }).tap();
 	expect((await pinRequest).postDataJSON()).toEqual({ collectionUri: INTERIORS, pinned: true });
 	await expect(menu(page)).toHaveCount(0);
-	await expect(sidebar.getByRole('button', { name: 'Unpin Interiors' })).toBeVisible();
+	await expect(sidebar.getByRole('button', { name: 'Unpin Interiors' })).toHaveCSS('opacity', '1');
 	await expect(page).toHaveURL(/\/organize$/);
 });
 
@@ -228,8 +228,10 @@ test('a collection with only sections opens the section bar and links into its g
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 	await expect(bar.getByText('3 saves')).toBeHidden();
 	await bar.getByRole('link', { name: 'Kyoto' }).click();
-	await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(KYOTO)}`);
-	await expect(bar).toHaveCount(0);
+	await expect(page).toHaveURL('/organize/collection/kyoto');
+	await expect(bar).toBeVisible();
+	await expect(bar.getByRole('link', { name: 'Kyoto' })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByText('No images in this section yet.')).toBeVisible();
 });
 
 test('sections stay compact and fixed above a scrolling collection', async ({ page }) => {
@@ -261,6 +263,202 @@ test('sections stay compact and fixed above a scrolling collection', async ({ pa
 	await grid.evaluate((el) => el.scrollTo(0, 500));
 	await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBe(500);
 	expect(await bar.boundingBox()).toEqual(before);
+	const gridPosition = () =>
+		grid.evaluate((el) => ({
+			top: el.getBoundingClientRect().top,
+			height: el.clientHeight,
+			scroll: el.scrollTop,
+			tileTop: el.querySelector('[data-uri]')!.getBoundingClientRect().top
+		}));
+	const position = await gridPosition();
 	await toggle.click();
 	await expect(bar.getByText('3 saves')).toBeVisible();
+	expect(await gridPosition()).toEqual(position);
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	expect(await gridPosition()).toEqual(position);
+});
+
+for (const width of [393, 1280]) {
+	test(`selecting a section collapses the bar and centers within scroll limits at ${width}px`, async ({
+		page
+	}) => {
+		await mockApi(page);
+		const sections = Array.from({ length: 25 }, (_, i) => ({
+			...COLLECTIONS[2],
+			uri: uri('section' + i),
+			name: 'Section ' + String(i).padStart(2, '0')
+		}));
+		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
+			route.fulfill({ json: { collections: [COLLECTIONS[1], ...sections] } })
+		);
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto(`/organize?c=${encodeURIComponent(TRAVEL)}`);
+		const bar = page.getByRole('navigation', { name: 'Collection sections' });
+		const toggle = bar.getByRole('button', { name: /Sections/ });
+		const strip = bar.locator('#organize-sections');
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		if (
+			await page.evaluate(() =>
+				CSS.supports('border-shape', 'polygon(round 1px, 0 0, 100% 0, 50% 100%)')
+			)
+		) {
+			await expect
+				.poll(() =>
+					bar.evaluate((el) => getComputedStyle(el, '::before').getPropertyValue('border-shape'))
+				)
+				.toContain('polygon');
+			await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+		}
+		const mask = () => strip.evaluate((el) => (el as HTMLElement).style.maskImage);
+		await expect.poll(mask).toMatch(/black.*transparent\)$/);
+		await strip.evaluate((el) => (el.scrollTop = el.scrollHeight));
+		await expect.poll(mask).toMatch(/transparent.*black\)$/);
+		await strip.evaluate((el) => el.setAttribute('data-persistent', 'yes'));
+		for (const i of [0, 24, 2, 22, 13, 9]) {
+			const link = bar.getByRole('link', { name: new RegExp(sections[i].name) });
+			await link.click();
+			await expect(link).toHaveAttribute('aria-current', 'page');
+			await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+			await expect(strip).toHaveAttribute('data-persistent', 'yes');
+			await expect(bar.locator('[aria-current=page]')).toHaveCount(1);
+			const box = (await strip.boundingBox())!;
+			const active = (await link.boundingBox())!;
+			const button = (await toggle.boundingBox())!;
+			expect(Math.abs(button.x + button.width / 2 - box.x - box.width / 2)).toBeLessThan(1);
+			expect(button.y).toBeGreaterThanOrEqual(box.y + box.height);
+			if (i === 0) await expect.poll(mask).toMatch(/to right, black.*transparent\)$/);
+			if (i === 24) await expect.poll(mask).toMatch(/to right, transparent.*black\)$/);
+			if (i === 13) await expect.poll(mask).toMatch(/transparent.*transparent/);
+			const first = (await strip.getByRole('link').first().boundingBox())!;
+			const last = (await strip.getByRole('link').last().boundingBox())!;
+			const centerOffset = active.x + active.width / 2 - box.x - box.width / 2;
+			const leftGap = first.x - box.x;
+			const rightGap = box.x + box.width - last.x - last.width;
+			expect(leftGap).toBeLessThan(1);
+			expect(rightGap).toBeLessThan(1);
+			if (centerOffset < -1) expect(Math.abs(leftGap)).toBeLessThan(1);
+			if (centerOffset > 1) expect(Math.abs(rightGap)).toBeLessThan(1);
+			await toggle.click();
+		}
+		await page.goBack();
+		await expect(bar.getByRole('link', { name: /Section 13/ })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+	});
+}
+
+test.describe('desktop sidebar', () => {
+	test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+	test('sidebar keeps folders visible and places pins before the expander on their own row', async ({
+		page
+	}) => {
+		await mockApi(page);
+
+		await page.goto('/organize');
+		const root = page.getByRole('link', { name: 'Travel', exact: true });
+		const folder = root.locator('svg');
+		const pin = page.getByRole('button', { name: 'Pin Travel' });
+		const expand = page.getByRole('button', { name: 'Toggle sections' });
+		await root.hover();
+		await expect(folder).toHaveCSS('opacity', '1');
+		await expect(pin).toHaveCSS('opacity', '1');
+		const labelBox = (await root.locator('span').boundingBox())!;
+		const pinBox = (await pin.boundingBox())!;
+		expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(pinBox.x);
+		expect(pinBox.x + pinBox.width).toBeLessThanOrEqual((await expand.boundingBox())!.x);
+		const rowColor = await root.evaluate((el) => getComputedStyle(el).backgroundColor);
+		await expand.hover();
+		await expect(root).toHaveCSS('background-color', rowColor);
+		await expect(expand).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+		await expand.click();
+		const section = page.getByRole('link', { name: 'Kyoto', exact: true });
+		await section.hover();
+		await section.focus();
+		await expect(pin).toHaveCSS('opacity', '0');
+		await expect(page.getByRole('button', { name: 'Pin Kyoto' })).toHaveCSS('opacity', '1');
+		const branch = page.locator('[data-sidebar=menu-sub-item]');
+		const connector = await branch.evaluate((el) => {
+			const style = getComputedStyle(el, '::before');
+			return {
+				x: el.getBoundingClientRect().x + parseFloat(style.left),
+				radius: style.borderBottomLeftRadius,
+				tail: getComputedStyle(el, '::after').content
+			};
+		});
+		const icon = (await folder.boundingBox())!;
+		expect(connector.x).toBeCloseTo(icon.x + icon.width / 2);
+		expect(connector.radius).toBe('12px');
+		expect(connector.tail).toBe('none');
+		await root.hover();
+		await pin.click();
+		await page.mouse.move(500, 500);
+		await expect(folder).toHaveCSS('opacity', '1');
+		await expect(page.getByRole('button', { name: 'Unpin Travel' })).toHaveCSS('opacity', '1');
+		await expect(page).toHaveURL('/organize');
+	});
+});
+
+test('sidebar filter highlights literal matches and reveals only matching sections', async ({
+	page
+}) => {
+	await mockApi(page);
+	await page.route(`${APPVIEW}/xrpc/is.currents.graph.getFavouriteCollections?**`, (route) =>
+		route.fulfill({
+			json: {
+				collections: [{ uri: uri('places'), name: 'Places' }],
+				hierarchy: [{ uri: uri('tokyo'), parentUri: uri('places'), name: 'Tokyo' }]
+			}
+		})
+	);
+	await page.goto('/organize');
+	await page.getByRole('button', { name: 'Toggle Sidebar' }).tap();
+	const sidebar = page.locator('[data-sidebar=sidebar][data-mobile=true]');
+	const filter = sidebar.getByPlaceholder('Filter collections…');
+	const travel = sidebar.getByRole('link', { name: 'Travel' });
+	const kyoto = sidebar.getByRole('link', { name: 'Kyoto' });
+	await filter.fill(' kYo ');
+	await expect(kyoto.locator('strong')).toHaveText('Kyo');
+	await expect(travel).toBeVisible();
+	await expect(travel.locator('strong')).toHaveCount(0);
+	await expect(sidebar.getByRole('link', { name: 'Tokyo' }).locator('strong')).toHaveText('kyo');
+	await expect(sidebar.getByRole('link', { name: 'Places' })).toBeVisible();
+	await sidebar.getByRole('button', { name: 'Toggle sections' }).tap();
+	await expect(kyoto).toBeHidden();
+	await filter.fill('T');
+	await expect(travel.locator('strong')).toHaveText('T');
+	await expect(kyoto.locator('strong')).toHaveText('t');
+	await filter.fill('rav');
+	await expect(travel.locator('strong')).toHaveText('rav');
+	await expect(kyoto).toBeHidden();
+	await filter.fill('.');
+	await expect(sidebar.getByText('No collections match.')).toBeVisible();
+	await filter.clear();
+	await expect(travel).toBeVisible();
+	await expect(kyoto).toBeHidden();
+	await expect(sidebar.getByRole('link', { name: 'Places' })).toBeHidden();
+	await expect(sidebar.locator('strong')).toHaveCount(0);
+});
+
+test('legacy links become short paths and retain collection identity across reload and Back', async ({
+	page
+}) => {
+	await mockApi(page);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const other = 'at://did:plc:other/is.currents.feed.collection/travel';
+	await page.route(`${APPVIEW}/xrpc/is.currents.graph.getFavouriteCollections?**`, (route) =>
+		route.fulfill({ json: { collections: [{ uri: other, name: 'Other travel' }] } })
+	);
+	await page.goto('/organize?c=' + encodeURIComponent(TRAVEL));
+	await expect(page).toHaveURL('/organize/collection/travel');
+	await page.reload();
+	await expect(page.locator('[data-organize-header]')).toContainText('Travel');
+	await page.getByText('Favourites from others').click();
+	await page.getByRole('link', { name: 'Other travel' }).click();
+	await expect(page).toHaveURL('/organize/collection/did:plc:other/travel');
+	await page.reload();
+	await expect(page.locator('[data-organize-header]')).toContainText('Other travel');
+	await page.goBack();
+	await expect(page.locator('[data-organize-header]')).toContainText('Travel');
 });

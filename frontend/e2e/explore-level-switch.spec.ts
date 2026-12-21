@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-// Switching feed levels (General/Personal/Collection based) reuses this route's
+// Switching feed levels (Discover/For you/Collection based) reuses this route's
 // component instance — only `page.params.level` changes — so a debounced
 // $effect is what actually refetches. That effect also fires once on the
 // component's first run, which used to trigger a redundant, unconditional
@@ -94,13 +94,13 @@ async function mockApi(page: Page, signedIn = true) {
 	});
 }
 
-test('switching to Personal refetches and shows the personal feed', async ({ page }) => {
+test('switching to For you refetches and shows the personal feed', async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/explore/general');
 	await page.waitForSelector('a.block img', { timeout: 10_000 });
 	await expect(page.locator('img[alt="general-tile-1"]')).toBeVisible();
 
-	await page.getByRole('link', { name: 'Personal', exact: true }).tap();
+	await page.getByRole('link', { name: 'For you', exact: true }).tap();
 
 	await expect(page).toHaveURL(/\/explore\/personal/);
 	await expect(page.locator('img[alt="personal-tile-2"]')).toBeVisible();
@@ -108,8 +108,8 @@ test('switching to Personal refetches and shows the personal feed', async ({ pag
 });
 
 for (const [slug, name] of [
-	['personal', 'Personal'],
-	['general', 'General']
+	['personal', 'For you'],
+	['general', 'Discover']
 ] as const) {
 	test(`clicking the active ${name} link returns to the top and requests a fresh feed`, async ({
 		page
@@ -144,16 +144,16 @@ test('choosing an owned or favourited collection opens its own feed', async ({ p
 	await mockApi(page);
 	await page.goto('/explore/general');
 	const nav = page.getByRole('navigation', { name: 'Explore feeds' });
-	await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
-	await expect(nav.getByRole('link', { name: 'General' })).toHaveCSS('font-weight', '550');
+	await expect(nav.getByRole('link', { name: 'Discover' })).toHaveAttribute('aria-current', 'page');
+	await expect(nav.getByRole('link', { name: 'Discover' })).toHaveCSS('font-weight', '550');
 	const activeColor = await nav
-		.getByRole('link', { name: 'General' })
+		.getByRole('link', { name: 'Discover' })
 		.evaluate((el) => getComputedStyle(el).color);
-	await expect(nav.getByRole('link', { name: 'Personal' })).not.toHaveCSS('color', activeColor);
+	await expect(nav.getByRole('link', { name: 'For you' })).not.toHaveCSS('color', activeColor);
 	expect(await nav.evaluate((el) => getComputedStyle(el, '::before').backgroundImage)).toContain(
 		'linear-gradient'
 	);
-	await expect(nav.getByRole('link', { name: 'General' })).toHaveCSS(
+	await expect(nav.getByRole('link', { name: 'Discover' })).toHaveCSS(
 		'text-decoration-thickness',
 		'2px'
 	);
@@ -220,7 +220,7 @@ test('choosing an owned or favourited collection opens its own feed', async ({ p
 	await expect(list.getByRole('option', { name: /^Favourite Collection/ })).toBeHidden();
 	await search.press('Enter');
 	await expect(page.locator('img[alt="general-tile-3"]')).toBeVisible();
-	await expect(nav.getByRole('link', { name: 'General' })).not.toHaveAttribute('aria-current');
+	await expect(nav.getByRole('link', { name: 'Discover' })).not.toHaveAttribute('aria-current');
 	await expect(picker).toHaveAttribute('aria-current', 'page');
 	await expect(pickerLabel).toHaveCSS('text-decoration-line', 'underline');
 	await expect(pickerLabel).toHaveCSS('text-decoration-thickness', '2px');
@@ -268,7 +268,7 @@ test('the feed picker scrolls to the edge and keeps padding after the last resul
 		list.scrollTop = list.scrollHeight;
 		return {
 			topPadding: Math.round(tablist.getBoundingClientRect().top - box.top),
-			bottomGap: Math.round(box.bottom - list.getBoundingClientRect().bottom),
+			bottomGap: Math.round(Math.abs(box.bottom - list.getBoundingClientRect().bottom)),
 			bottomPadding: Math.round(
 				box.bottom -
 					Array.from(list.querySelectorAll('[role=option]')).at(-1)!.getBoundingClientRect().bottom
@@ -327,9 +327,7 @@ test('the sticky feed header blocks clicks on the portion of a tile behind it', 
 	await expect(page.locator('[data-save-detail-overlay]')).toHaveCount(1);
 });
 
-test('the Explore entry route maps the retired New worlds default to Personal', async ({
-	page
-}) => {
+test('the Explore entry route maps the retired New worlds default to For you', async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/explore');
 

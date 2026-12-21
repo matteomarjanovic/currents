@@ -40,25 +40,51 @@ func parseOriginAtprotoRef(raw []byte) (*strongRef, error) {
 	return &ref, nil
 }
 
-// This edits one record in the viewer's own repository, including resaves.
-// A JSON null explicitly removes the reference; omission is a bad request.
+func (s *Server) UpdateSaveOriginURL(w http.ResponseWriter, r *http.Request) {
+	s.updateSaveOrigin(w, r, "originUrl")
+}
+
 func (s *Server) UpdateSaveOriginAtprotoRef(w http.ResponseWriter, r *http.Request) {
+	s.updateSaveOrigin(w, r, "originAtprotoRef")
+}
+
+// Only the route's field is editable. Explicit null clears it on a single
+// record in the viewer's repository, including resaves.
+func (s *Server) updateSaveOrigin(w http.ResponseWriter, r *http.Request, field string) {
 	c, did, err := s.apiClientFromSession(r)
 	if err != nil {
 		http.Error(w, "not authenticated", http.StatusUnauthorized)
 		return
 	}
-	var body struct {
-		OriginAtprotoRef json.RawMessage `json:"originAtprotoRef"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.OriginAtprotoRef) == 0 {
-		http.Error(w, "originAtprotoRef is required (use null to clear it)", http.StatusBadRequest)
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body[field]) == 0 {
+		http.Error(w, field+" is required (use null to clear it)", http.StatusBadRequest)
 		return
 	}
-	ref, err := parseOriginAtprotoRef(body.OriginAtprotoRef)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	raw := body[field]
+	var value any
+	if !bytes.Equal(raw, []byte("null")) {
+		if field == "originUrl" {
+			var url string
+			if err := json.Unmarshal(raw, &url); err != nil {
+				http.Error(w, "Source URL must be a string.", http.StatusBadRequest)
+				return
+			}
+			url = strings.TrimSpace(url)
+			parsed, err := validateFetchURL(url)
+			if err != nil || parsed.Hostname() == "" || strings.Contains(url, " ") || len(url) > 2000 {
+				http.Error(w, "Enter a valid HTTP or HTTPS URL (maximum 2000 bytes).", http.StatusBadRequest)
+				return
+			}
+			value = url
+		} else {
+			ref, err := parseOriginAtprotoRef(raw)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			value = ref
+		}
 	}
 	unlock, ok := s.lockRepositoryRequest(w, r, did.String())
 	if !ok {
@@ -66,21 +92,21 @@ func (s *Server) UpdateSaveOriginAtprotoRef(w http.ResponseWriter, r *http.Reque
 	}
 	defer unlock()
 	rkey := r.PathValue("id")
-	if err := putOriginAtprotoRefForRkey(r.Context(), c, did, rkey, ref); err != nil {
+	if err := putSaveOriginForRkey(r.Context(), c, did, rkey, field, value); err != nil {
 		if s.handleSessionError(err, w, r) {
 			return
 		}
-		http.Error(w, fmt.Sprintf("updating origin reference: %s", err), http.StatusInternalServerError)
+		http.Error(w, fmt.Sprintf("updating save source: %s", err), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"uri":              "at://" + did.String() + "/" + saveNSID + "/" + rkey,
-		"originAtprotoRef": ref,
+		"uri": "at://" + did.String() + "/" + saveNSID + "/" + rkey,
+		field: value,
 	})
 }
 
-func putOriginAtprotoRefForRkey(ctx context.Context, c *atclient.APIClient, did *syntax.DID, rkey string, ref *strongRef) error {
+func putSaveOriginForRkey(ctx context.Context, c *atclient.APIClient, did *syntax.DID, rkey, field string, value any) error {
 	existing, err := comatproto.RepoGetRecord(ctx, c, "", saveNSID, did.String(), rkey)
 	if err != nil {
 		return fmt.Errorf("get existing: %w", err)
@@ -92,10 +118,10 @@ func putOriginAtprotoRefForRkey(ctx context.Context, c *atclient.APIClient, did 
 	if err := json.Unmarshal(*existing.Value, &record); err != nil {
 		return fmt.Errorf("unmarshal existing: %w", err)
 	}
-	if ref == nil {
-		delete(record, "originAtprotoRef")
+	if value == nil {
+		delete(record, field)
 	} else {
-		record["originAtprotoRef"] = ref
+		record[field] = value
 	}
 	_, err = comatproto.RepoPutRecord(ctx, c, &comatproto.RepoPutRecord_Input{
 		Collection: saveNSID,

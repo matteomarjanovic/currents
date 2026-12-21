@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { MASONRY_GAP } from '$lib/image-ratio';
 	import LandingImage, { type Reference } from './landing-image.svelte';
 
 	let { action }: { action: Snippet } = $props();
@@ -104,7 +105,7 @@
 </script>
 
 <section class="hero" aria-labelledby="landing-title" {@attach pointerParallax}>
-	<div class="wall" aria-hidden="true">
+	<div class="wall" aria-hidden="true" style:--tile-gap="{MASONRY_GAP}px">
 		{#each columns as { offset, drift, minWidth, images } (offset + ':' + drift)}
 			{@const stackHeight = images.reduce((height, [, ratio]) => height + 1 / ratio, 0)}
 			<div class="column" data-min-width={minWidth}>
@@ -112,6 +113,7 @@
 					{#each images as [id, ratio], index (id)}
 						<LandingImage
 							{id}
+							class="rounded-3xl"
 							decorative
 							eager={index < 2}
 							minViewportWidth={minWidth}
@@ -145,7 +147,6 @@
 	}
 
 	.wall {
-		--tile-gap: clamp(0.45rem, 1vw, 1rem);
 		position: absolute;
 		z-index: -1;
 		inset: 0 -2.25%;
@@ -176,7 +177,6 @@
 		min-height: calc(
 			(var(--hero-height) - var(--column-offset) + var(--tile-overscan, 2rem)) * var(--height-share)
 		);
-		border-radius: calc(var(--radius) * 0.85);
 	}
 
 	.hero-copy h1 {
@@ -213,7 +213,7 @@
 	@media (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
 		.tiles {
 			--pointer-depth: 0.55;
-			translate: calc(var(--pointer-x, 0px) * var(--pointer-depth))
+			translate: var(--pointer-x, 0px)
 				calc(var(--column-offset) + var(--pointer-y, 0px) * var(--pointer-depth));
 			transition: translate 400ms cubic-bezier(0.2, 0.65, 0.3, 1);
 		}

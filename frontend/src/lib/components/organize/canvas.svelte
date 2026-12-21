@@ -40,7 +40,7 @@
 	} from '$lib/save-removal';
 	import ImageOff from '@lucide/svelte/icons/image-off';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import Scan from '@lucide/svelte/icons/scan';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
@@ -56,6 +56,7 @@
 
 	let {
 		selectedUri = '',
+		parentUri,
 		unsorted = false,
 		selectedSaveUri = null,
 		rightSidebarWidth,
@@ -72,6 +73,7 @@
 		color = null
 	}: {
 		selectedUri?: string;
+		parentUri?: string;
 		unsorted?: boolean;
 		selectedSaveUri?: string | null;
 		rightSidebarWidth: number;
@@ -173,13 +175,15 @@
 		selectedUri && !search && !color && !similar
 			? orderCollections(
 					(ownContext ? collections.items : favouriteCollections.tree).filter(
-						(c) => c.parentUri === selectedUri
+						(c) => c.parentUri === (parentUri || selectedUri)
 					),
 					preferences.organizeCollectionSort
 				)
 			: []
 	);
-	let visible = $derived(feed.items.filter((i) => !shouldHide(i.labels, i.viewer?.suspectedCategories)));
+	let visible = $derived(
+		feed.items.filter((i) => !shouldHide(i.labels, i.viewer?.suspectedCategories))
+	);
 	// Search, color, hybrid, and find-similar all expose the same collection filter
 	// shape. null means a regular collection/library view; [] means search across the
 	// whole library.
@@ -1062,9 +1066,16 @@
 {/snippet}
 
 {#if sections.length}
-	{#key selectedUri}
-		<SectionBar {sections} empty={!feed.loading && !feed.error && !visible.length} />
-	{/key}
+	<!-- The section panel expands over the grid without resizing its scrollport. -->
+	<div class="h-0 shrink-0">
+		{#key parentUri || selectedUri}
+			<SectionBar
+				{sections}
+				selectedUri={parentUri ? selectedUri : ''}
+				empty={!feed.loading && !feed.error && !visible.length}
+			/>
+		{/key}
+	</div>
 {/if}
 
 <!-- overflow-anchor:none disables the browser's native scroll anchoring, which
@@ -1074,7 +1085,9 @@
 	{@attach selectMode ? dragToSelect : null}
 	data-organize-scroll
 	onscroll={loadNearBottom}
-	class="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] [overflow-anchor:none] md:pb-4"
+	class="min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] [overflow-anchor:none] md:pb-4 {sections.length
+		? 'scroll-pt-22 [mask-image:linear-gradient(to_bottom,rgba(0,0,0,0.12),black_3.5rem)] pt-22'
+		: 'pt-4'}"
 >
 	{#if feed.error && visible.length === 0}
 		<div
@@ -1136,6 +1149,8 @@
 					No results for “{search.query}”.
 				{:else if unsorted}
 					No unsorted saves yet.
+				{:else if parentUri}
+					No images in this section yet.
 				{:else if sections.length}
 					No images saved directly here. Open a section above to see its images.
 				{:else if selectedUri}
@@ -1239,7 +1254,7 @@
 												aria-label="Options"
 												class="absolute right-2 bottom-2 aria-expanded:opacity-100 md:opacity-0 md:group-hover:opacity-100"
 											>
-												<Ellipsis />
+												<EllipsisVertical />
 											</Button>
 										{/snippet}
 									</DropdownMenu.Trigger>

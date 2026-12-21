@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
@@ -43,6 +44,7 @@ type PgStoreConfig struct {
 
 // Implements the [oauth.ClientAuthStore] interface, backed by PostgreSQL via pgx
 type PgStore struct {
+	collectionCounts    atomic.Pointer[map[string]int]
 	pool                *pgxpool.Pool
 	cfg                 *PgStoreConfig
 	hasHybridColorIndex bool
@@ -747,9 +749,9 @@ func (m *PgStore) GetFavouriteHierarchy(ctx context.Context, favourites []Collec
 // substring), ranked by save count. Offset-based pagination. Each row carries its
 // AuthorDID so the caller can hydrate per-collection author profiles.
 func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, limit, offset int) ([]CollectionRow, error) {
-	// Same aggregate-once rewrite as GetActorCollectionsPage. The ordering is by
-	// save count, so save stats are aggregated in one pass over save for every
-	// name match; previews run only for the returned page.
+	// Rank using the collection_uri index alone. Fetch timestamps and previews
+	// only for the page: computing max(created_at) across all matches can force
+	// a scan of the entire save table even for a three-result suggestion.
 	rows, err := m.pool.Query(ctx, `
 		WITH matched AS (
 			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at
@@ -763,15 +765,15 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 			UNION ALL
 			SELECT ch.uri, ch.parent_uri FROM collection ch WHERE ch.parent_uri IN (SELECT uri FROM matched)
 		),
-		save_stats AS (
-			SELECT sc.root, count(*)::int AS cnt, max(s.created_at) AS last_saved
-			FROM save s JOIN scope sc ON sc.curi = s.collection_uri
+		save_stats AS MATERIALIZED (
+			SELECT sc.root, sum((SELECT count(*) FROM save s WHERE s.collection_uri = sc.curi))::int AS cnt
+			FROM scope sc
 			GROUP BY sc.root
 		),
 		page AS (
-			SELECT m.*, COALESCE(ss.cnt, 0) AS save_count, ss.last_saved
+			SELECT m.*, ss.cnt AS save_count
 			FROM matched m
-			LEFT JOIN save_stats ss ON ss.root = m.uri
+			JOIN save_stats ss ON ss.root = m.uri
 			ORDER BY save_count DESC, m.created_at DESC NULLS LAST, m.uri ASC
 			LIMIT $3 OFFSET $4
 		),
@@ -802,7 +804,8 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 			COALESCE(p.description, ''),
 			COALESCE(p.parent_uri, ''),
 			p.created_at,
-			p.last_saved AS last_saved_at,
+			(SELECT max(s.created_at) FROM page_scope sc JOIN save s ON s.collection_uri = sc.curi
+			 WHERE sc.root = p.uri) AS last_saved_at,
 			p.save_count,
 			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs,
 			(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = p.uri)::int AS favourite_count,

@@ -4,6 +4,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CollectionSelector from '$lib/components/collection-selector.svelte';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
+	import { FEED_LEVELS, type FeedLevelSlug } from '$lib/feed-levels';
 	import { exploreFeedKey, exploreFeedPath, exploreFeedRefresh } from '$lib/explore-feed';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { collections } from '$lib/stores/collections.svelte';
@@ -25,7 +26,7 @@
 		if (viewer) void loadFavouriteCollections(viewer.did).catch(() => {});
 	});
 
-	function onFeedClick(event: MouseEvent, target: 'personal' | 'general') {
+	function onFeedClick(event: MouseEvent, target: FeedLevelSlug) {
 		if (target === 'personal' && !viewer) {
 			event.preventDefault();
 			promptLogin();
@@ -44,22 +45,23 @@
 
 <nav
 	aria-label="Explore feeds"
-	class="relative isolate mt-1 flex w-full min-w-0 items-center justify-center gap-4 px-2 text-[0.9375rem] leading-5 font-[550] sm:gap-6 md:absolute md:top-[calc(50%-0.25rem)] md:left-1/2 md:mt-0 md:w-max md:max-w-[36%] md:-translate-1/2"
-	data-sveltekit-replacestate
-	data-sveltekit-reset="false"
+	class={[
+		'relative isolate flex w-full min-w-0 items-center justify-center gap-4 text-[0.9375rem] leading-5 font-[550] sm:gap-6',
+		feed
+			? 'mt-1 px-2 md:absolute md:top-[calc(50%-0.25rem)] md:left-1/2 md:mt-0 md:w-max md:max-w-[36%] md:-translate-1/2'
+			: 'max-[960px]:gap-3 max-[960px]:text-sm max-[360px]:gap-2 xl:absolute xl:top-[calc(50%-0.25rem)] xl:left-1/2 xl:w-max xl:-translate-1/2'
+	]}
+	data-sveltekit-replacestate={feed ? '' : undefined}
+	data-sveltekit-reset={feed ? 'false' : undefined}
 >
-	<a
-		href="/explore/personal"
-		aria-current={feed === 'personal' ? 'page' : undefined}
-		class="feed-choice feed-label pointer-events-auto shrink-0 rounded-sm aria-[current=page]:underline"
-		onclick={(event) => onFeedClick(event, 'personal')}>Personal</a
-	>
-	<a
-		href="/explore/general"
-		aria-current={feed === 'general' ? 'page' : undefined}
-		class="feed-choice feed-label pointer-events-auto shrink-0 rounded-sm aria-[current=page]:underline"
-		onclick={(event) => onFeedClick(event, 'general')}>General</a
-	>
+	{#each FEED_LEVELS as { slug, label } (slug)}
+		<a
+			href={`/explore/${slug}`}
+			aria-current={feed === slug ? 'page' : undefined}
+			class="feed-choice feed-label pointer-events-auto shrink-0 rounded-sm aria-[current=page]:underline"
+			onclick={(event) => onFeedClick(event, slug)}>{label}</a
+		>
+	{/each}
 	{#if viewer}
 		<CollectionSelector
 			feedPicker
@@ -67,7 +69,7 @@
 			selectedUri={collection}
 			onSelect={(uri) => {
 				if (uri !== collection)
-					void goto(exploreFeedPath(`collection:${uri}`), { replace: true, reset: false });
+					void goto(exploreFeedPath(`collection:${uri}`), { replace: !!feed, reset: !feed });
 			}}
 		>
 			{#snippet trigger({ props })}

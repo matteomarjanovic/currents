@@ -94,7 +94,7 @@
 				</div>
 			{/each}
 		</div>
-		<span class="control feed"><Compass class="size-4" /> General</span>
+		<span class="control feed"><Compass class="size-4" /> Discover</span>
 	</div>
 {/snippet}
 

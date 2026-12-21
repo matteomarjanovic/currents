@@ -3,7 +3,8 @@
 	import { toast } from 'svelte-sonner';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { devicePixelRatio, scrollY } from 'svelte/reactivity/window';
+	import { scrollY } from 'svelte/reactivity/window';
+	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import { apiFetch, logoutUrl } from '$lib/api';
 	import { clearAuthToken } from '$lib/auth-storage';
 	import { isNative, isAndroid, isIos, isMobileWeb, isStandalonePwa } from '$lib/platform';
@@ -12,7 +13,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Avatar from '$lib/components/ui/avatar';
-	import { setMode, resetMode, userPrefersMode } from 'mode-watcher';
+	import { setMode, userPrefersMode } from 'mode-watcher';
 	import { fade, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import LogOut from '@lucide/svelte/icons/log-out';
@@ -22,6 +23,10 @@
 	import Moon from '@lucide/svelte/icons/moon';
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Check from '@lucide/svelte/icons/check';
+	import Images from '@lucide/svelte/icons/images';
+	import Folder from '@lucide/svelte/icons/folder';
 	import Plus from '@lucide/svelte/icons/plus';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import ImagePlus from '@lucide/svelte/icons/image-plus';
@@ -29,6 +34,7 @@
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Newspaper from '@lucide/svelte/icons/newspaper';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
+	import CircleHelp from '@lucide/svelte/icons/circle-question-mark';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Bell from '@lucide/svelte/icons/bell';
 	import Heart from '@lucide/svelte/icons/heart';
@@ -42,6 +48,7 @@
 	import NotificationsDialog from '$lib/components/notifications-dialog.svelte';
 	import ModeSwitcher from '$lib/components/mode-switcher.svelte';
 	import ExploreFeedNav from '$lib/components/explore-feed-nav.svelte';
+	import { measureSearch, searchPill, type SearchOrigin } from './search-panel.svelte';
 	import SearchCommand from '$lib/components/search-command.svelte';
 	import { addCollection } from '$lib/stores/collections.svelte';
 	import { notifications, refreshNotifications } from '$lib/stores/notifications.svelte';
@@ -69,7 +76,7 @@
 		site,
 		authPending = false,
 		actionsOnly = false,
-		mobileOnly = false,
+		inlineActions = false,
 		mobileTitle,
 		scrollbarInset = 0
 	}: {
@@ -79,7 +86,7 @@
 		site?: boolean;
 		authPending?: boolean;
 		actionsOnly?: boolean;
-		mobileOnly?: boolean;
+		inlineActions?: boolean;
 		mobileTitle?: string;
 		scrollbarInset?: number;
 	} = $props();
@@ -91,6 +98,15 @@
 	);
 
 	let searchCommandOpen = $state(false);
+	let desktopActionsEl = $state<HTMLDivElement>();
+	let searchOrigin = $state<SearchOrigin>();
+
+	function openSearch(
+		button: HTMLElement | null | undefined = desktopActionsEl?.querySelector('button')
+	) {
+		searchOrigin = measureSearch(button?.closest<HTMLElement>('[data-search-pill]') ?? button);
+		searchCommandOpen = true;
+	}
 	let createCollectionOpen = $state(false);
 	let browserExtensionDialogOpen = $state(false);
 	let installAppDialogOpen = $state(false);
@@ -100,6 +116,13 @@
 	$effect(() => {
 		if (user && moderationConsent) notificationsOpen = true;
 	});
+	const mobile = new IsMobile();
+	const themes = [
+		{ value: 'light', label: 'Light', icon: Sun },
+		{ value: 'dark', label: 'Dark', icon: Moon },
+		{ value: 'system', label: 'System', icon: Monitor }
+	] as const;
+
 	// Which cluster menu is open, if any. Opening one closes the rest: a touch tap
 	// on a second trigger never reaches bits-ui's interact-outside handler, so
 	// without this the first menu stays open behind the second one on phones
@@ -145,10 +168,7 @@
 		features.loaded && !supporter.subscribed && !isFeatureSeen(FEATURE_BECOME_SUPPORTER)
 	);
 
-	// Each menu carries its own dot: the avatar aggregates notifications + items
-	// inside the profile menu, the burger aggregates its own "new" items.
 	let avatarDot = $derived(unreadCount > 0 || showBlueskyImportNew || showSupporterNew);
-	let burgerDot = $derived(showPinterestNew);
 
 	// What's currently being searched, surfaced next to the search button so the
 	// query stays visible after the command dialog closes. Color searches carry the
@@ -161,6 +181,14 @@
 		}
 		return param ? { text: param, color: '' } : null;
 	});
+
+	const resultTypes = [
+		{ type: 'saves', label: 'Images', icon: Images },
+		{ type: 'users', label: 'Profiles', icon: UserIcon },
+		{ type: 'collections', label: 'Collections', icon: Folder }
+	] as const;
+
+	let resultType = $derived(resultTypes.find((t) => t.type === page.params.type));
 
 	// Mobile keeps a floating back button on every page except the explore home.
 	let showBack = $derived(
@@ -277,6 +305,8 @@
 		else goto(resolve('support-us'));
 	}
 
+	const actionMenu =
+		'max-h-(--bits-floating-available-height) w-68 max-w-[calc(100vw-1rem)] rounded-[calc(var(--radius-2xl)+--spacing(1.5))] max-md:**:data-[slot=dropdown-menu-item]:min-h-11';
 	// Shared shell for the floating button clusters (add display per instance).
 	const glassGroup =
 		'pointer-events-auto shrink-0 items-center gap-0.5 rounded-full border bg-primary-foreground/80 bg-clip-padding p-1 backdrop-blur-sm';
@@ -295,34 +325,85 @@
 	{/if}
 {/snippet}
 
-<!-- The search trigger. With `labelled`, an active query sits to the left of the
-     lens — desktop only, since the mobile bar has no room; there the query rides
-     above the bottom cluster instead. -->
-{#snippet searchButton(variant: 'ghost' | 'glass', extraClass: string, labelled: boolean)}
-	{@const withQuery = labelled && !!activeSearch}
-	<Button
-		{variant}
-		size="icon"
-		class="relative rounded-full {withQuery
-			? 'md:w-auto md:max-w-72 md:gap-1.5 md:px-3'
-			: ''} {extraClass}"
-		type="button"
-		aria-label="Search"
-		onclick={() => (searchCommandOpen = true)}
+{#snippet resultPill(mobile: boolean)}
+	<div
+		data-search-pill
+		class="pointer-events-auto flex h-10 items-center rounded-full border border-border bg-primary-foreground/80 bg-clip-padding pr-1 text-sm font-medium shadow-md shadow-black/15 backdrop-blur-sm {mobile
+			? 'max-w-[calc(100vw-2rem)]'
+			: 'max-w-80 md:max-lg:max-w-[calc(100vw-36rem)]'}"
 	>
-		{#if withQuery}
-			<!-- Baseline, not center: the hex is a size smaller than the query text, so
-			     centering the two boxes leaves their glyphs sitting a pixel apart. -->
-			<span class="hidden min-w-0 items-baseline gap-1.5 md:flex">{@render searchQuery()}</span>
-		{/if}
-		<SearchLensIcon class="size-4" color={activeSearch?.color} />
-		{#if showColorSearchNew}
-			<span
-				class="absolute top-0 right-0 inline-flex h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-background"
-				aria-label="New feature available"
-			></span>
-		{/if}
-	</Button>
+		<button
+			type="button"
+			aria-label={mobile ? activeSearch?.text : 'Search'}
+			class="flex h-full min-w-0 items-center gap-2 rounded-full pr-2.5 pl-[10px] hover:text-muted-foreground"
+			onclick={(e) => openSearch(e.currentTarget)}
+		>
+			{#if !mobile}<SearchLensIcon class="size-[18px] shrink-0" />{/if}
+			{@render searchQuery()}
+		</button>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger
+				aria-label="Search type: {resultType?.label}"
+				class="flex h-[30px] shrink-0 items-center gap-1 rounded-full border border-border bg-background pr-2 pl-3 text-[13px] font-medium shadow-[0_1px_3px_rgb(0_0_0/0.16)] hover:bg-muted dark:border-input dark:bg-muted dark:shadow-black/40"
+			>
+				{resultType?.label}<ChevronDown class="size-3.5" />
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content side={mobile ? 'top' : 'bottom'} align="end" class="w-40">
+				{#each resultTypes as item (item.type)}
+					<DropdownMenu.Item
+						aria-current={page.params.type === item.type ? 'page' : undefined}
+						class="aria-[current=page]:bg-muted"
+						onSelect={() => {
+							if (page.params.type !== item.type)
+								void goto(
+									resolve('/(with-navbar)/search/[type]/[query]', {
+										type: item.type,
+										query: encodeURIComponent(page.params.query!)
+									})
+								);
+						}}
+					>
+						<item.icon />{item.label}
+						{#if page.params.type === item.type}<Check class="ml-auto" />{/if}
+					</DropdownMenu.Item>
+				{/each}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	</div>
+{/snippet}
+
+{#snippet searchButton(variant: 'ghost' | 'glass', extraClass = '')}
+	{#if variant === 'glass' && activeSearch && resultType}
+		{@render resultPill(false)}
+	{:else}
+		<Button
+			{variant}
+			size="icon"
+			class="relative rounded-full {variant === 'glass' ? searchPill : ''} {activeSearch?.color
+				? 'md:max-lg:max-w-[calc(100vw-36rem)]'
+				: ''} {extraClass}"
+			type="button"
+			aria-label="Search"
+			onclick={(event) => openSearch(event.currentTarget)}
+		>
+			<SearchLensIcon class="size-4 md:size-[18px]" color={activeSearch?.color} />
+			{#if variant === 'glass'}
+				<span class="hidden min-w-0 items-baseline gap-1.5 md:flex">
+					{#if activeSearch}
+						{@render searchQuery()}
+					{:else}
+						Search
+					{/if}
+				</span>
+			{/if}
+			{#if showColorSearchNew}
+				<span
+					class="absolute top-0 right-0 inline-flex h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-background"
+					aria-label="New feature available"
+				></span>
+			{/if}
+		</Button>
+	{/if}
 {/snippet}
 
 {#snippet loginButton(size: 'default' | 'lg', extraClass = '')}
@@ -335,51 +416,15 @@
 	</Button>
 {/snippet}
 
-{#snippet guestActions(showTheme: boolean, labelled = false)}
+{#snippet guestActions(showTheme: boolean)}
 	<div class="pointer-events-auto flex h-12 shrink-0 items-center gap-2 max-[360px]:gap-1 sm:h-13">
 		{#if showTheme}<ThemeToggle class={floatingTheme} />{/if}
-		{@render searchButton('glass', 'size-10', labelled)}
+		{@render searchButton('glass', 'size-10')}
 		{@render loginButton(
 			'lg',
 			`border-border shadow-md shadow-black/15 max-[360px]:px-3 ${authPending ? 'invisible' : ''}`
 		)}
 	</div>
-{/snippet}
-
-{#snippet burgerIcon(open: boolean, mobile = false)}
-	{@const ratio = devicePixelRatio.current ?? 1}
-	<!-- Target 6 CSS pixels, snapping the separation to whole physical pixels. -->
-	{@const offset = ((Math.round(6 * ratio) / ratio / 2) * 24) / (mobile ? 22 : 20)}
-	<svg
-		class="size-5"
-		viewBox="0 0 24 24"
-		fill="none"
-		stroke="currentColor"
-		stroke-width="2"
-		stroke-linecap="round"
-		aria-hidden="true"
-	>
-		<line
-			x1="5"
-			y1={12 - offset}
-			x2="19"
-			y2={12 - offset}
-			style:translate="0 {open ? offset : 0}px"
-			class="origin-center transition-transform duration-200 [transform-box:fill-box] {open
-				? 'rotate-45'
-				: ''}"
-		/>
-		<line
-			x1="5"
-			y1={12 + offset}
-			x2="19"
-			y2={12 + offset}
-			style:translate="0 {open ? -offset : 0}px"
-			class="origin-center transition-transform duration-200 [transform-box:fill-box] {open
-				? '-rotate-45'
-				: ''}"
-		/>
-	</svg>
 {/snippet}
 
 {#snippet plusMenu(
@@ -393,9 +438,9 @@
 			{#snippet child({ props })}
 				<Button
 					{...props}
-					variant="ghost"
+					variant={anchor ? 'ghost' : 'glass'}
 					size="icon"
-					class="rounded-full"
+					class="relative rounded-full md:size-10"
 					type="button"
 					aria-label="Add"
 				>
@@ -405,10 +450,21 @@
 							? 'rotate-45'
 							: ''}"
 					/>
+					{#if showPinterestNew}
+						<span
+							class="absolute top-0 right-0 size-2.5 rounded-full bg-red-500 ring-2 ring-background"
+							aria-label="New feature available"
+						></span>
+					{/if}
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content {side} {align} customAnchor={anchor ?? null} class="w-48">
+		<DropdownMenu.Content
+			{side}
+			{align}
+			customAnchor={anchor ?? null}
+			class="{actionMenu} md:w-max"
+		>
 			<DropdownMenu.Item onclick={() => (createCollectionOpen = true)}>
 				<FolderPlus class="size-4" />
 				Create collection
@@ -416,6 +472,13 @@
 			<DropdownMenu.Item onclick={() => goto(resolve('upload'))}>
 				<ImagePlus class="size-4" />
 				Upload images
+			</DropdownMenu.Item>
+			<DropdownMenu.Item onclick={openPinterestImport}>
+				<Download class="size-4" />
+				Import from Pinterest
+				{#if showPinterestNew}
+					<Badge class="ml-auto bg-red-500/15 text-red-700 dark:text-red-300">New</Badge>
+				{/if}
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
@@ -431,9 +494,9 @@
 		<DropdownMenu.Root bind:open={() => openMenu === id, (v) => toggleMenu(id, v)}>
 			<DropdownMenu.Trigger
 				aria-label="Profile menu"
-				class="relative flex size-9 shrink-0 items-center justify-center rounded-full outline-none"
+				class="relative flex size-9 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-10 md:border md:bg-primary-foreground/80 md:bg-clip-padding md:shadow-md md:shadow-black/15 md:backdrop-blur-sm md:hover:bg-primary-foreground md:aria-expanded:bg-primary-foreground"
 			>
-				<Avatar.Root size="default">
+				<Avatar.Root class="md:size-full md:after:border-0">
 					{#if user.avatar}
 						<Avatar.Image src={user.avatar} alt={user.displayName ?? user.handle} />
 					{/if}
@@ -448,12 +511,17 @@
 					></span>
 				{/if}
 			</DropdownMenu.Trigger>
-			<DropdownMenu.Content {side} {align} customAnchor={anchor ?? null} class="w-56">
+			<DropdownMenu.Content
+				{side}
+				{align}
+				customAnchor={anchor ?? null}
+				class="{actionMenu} rounded-b-[1.75rem]"
+			>
 				<DropdownMenu.Label>
 					{#if user.displayName}
-						<div class="text-base text-primary">{user.displayName}</div>
+						<div class="truncate text-base text-primary">{user.displayName}</div>
 					{/if}
-					<div class="font-normal text-muted-foreground">@{user.handle}</div>
+					<div class="truncate font-normal text-muted-foreground">@{user.handle}</div>
 				</DropdownMenu.Label>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
@@ -474,6 +542,11 @@
 						</Badge>
 					{/if}
 				</DropdownMenu.Item>
+				<DropdownMenu.Item onclick={() => openSettings()}>
+					<Settings />
+					Settings
+				</DropdownMenu.Item>
+				<DropdownMenu.Separator />
 				<DropdownMenu.Item onclick={openSupportUs}>
 					<Heart class="size-4 fill-pink-500 stroke-pink-500" />
 					{supporter.subscribed ? "You're a supporter" : 'Become a supporter'}
@@ -481,122 +554,89 @@
 						<Badge class="ml-auto bg-red-500/15 text-red-700 dark:text-red-300">New</Badge>
 					{/if}
 				</DropdownMenu.Item>
+				<DropdownMenu.Sub>
+					<DropdownMenu.SubTrigger class="gap-2.5 max-md:min-h-11">
+						<CircleHelp />
+						Help &amp; Resources
+					</DropdownMenu.SubTrigger>
+					<DropdownMenu.Portal>
+						<DropdownMenu.SubContent
+							side={mobile.current ? 'top' : 'right'}
+							align={mobile.current ? 'center' : 'start'}
+							sideOffset={6}
+							collisionPadding={8}
+							class="z-60 w-60 rounded-[calc(var(--radius-2xl)+--spacing(1.5))] max-md:**:data-[slot=dropdown-menu-item]:min-h-11"
+						>
+							{#if showInstall}
+								<DropdownMenu.Item onclick={handleInstallApp}>
+									<Smartphone class="size-4" />
+									Install app
+								</DropdownMenu.Item>
+							{:else if showExtension}
+								<DropdownMenu.Item onclick={handleBrowserExtension}>
+									<Puzzle class="size-4" />
+									Get browser extension
+								</DropdownMenu.Item>
+							{/if}
+							<DropdownMenu.Item onclick={openBlog}>
+								<Newspaper class="size-4" />
+								Blog
+							</DropdownMenu.Item>
+							<DropdownMenu.Item onclick={openFeedback}>
+								<MessageSquare class="size-4" />
+								Leave feedback
+							</DropdownMenu.Item>
+						</DropdownMenu.SubContent>
+					</DropdownMenu.Portal>
+				</DropdownMenu.Sub>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item onclick={handleLogout}>
 					<LogOut class="size-4" />
 					Log out
 				</DropdownMenu.Item>
+				<DropdownMenu.Separator />
+				<DropdownMenu.RadioGroup
+					aria-label="Theme"
+					value={userPrefersMode.current}
+					class="flex rounded-full bg-foreground/5 p-1"
+				>
+					{#each themes as theme (theme.value)}
+						<DropdownMenu.RadioItem
+							value={theme.value}
+							closeOnSelect={false}
+							onSelect={() => setMode(theme.value)}
+							class="h-9 flex-1 justify-center gap-1.5 rounded-full p-0 text-xs text-muted-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden"
+						>
+							<theme.icon class="size-4" />
+							{theme.label}
+						</DropdownMenu.RadioItem>
+					{/each}
+				</DropdownMenu.RadioGroup>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 	{/if}
 {/snippet}
 
-{#snippet burgerItems()}
-	<DropdownMenu.Item onclick={openPinterestImport}>
-		<Download class="size-4" />
-		Import from Pinterest
-		{#if showPinterestNew}
-			<Badge class="ml-auto bg-red-500/15 text-red-700 dark:text-red-300">New</Badge>
-		{/if}
-	</DropdownMenu.Item>
-	{#if showInstall}
-		<DropdownMenu.Item onclick={handleInstallApp}>
-			<Smartphone class="size-4" />
-			Install app
-		</DropdownMenu.Item>
-	{:else if showExtension}
-		<DropdownMenu.Item onclick={handleBrowserExtension}>
-			<Puzzle class="size-4" />
-			Get browser extension
-		</DropdownMenu.Item>
-	{/if}
-	<DropdownMenu.Item onclick={openBlog}>
-		<Newspaper class="size-4" />
-		Blog
-	</DropdownMenu.Item>
-	<DropdownMenu.Item onclick={openFeedback}>
-		<MessageSquare class="size-4" />
-		Leave feedback
-	</DropdownMenu.Item>
-	<DropdownMenu.Item onclick={() => openSettings()}>
-		<Settings class="size-4" />
-		Settings
-	</DropdownMenu.Item>
-	<DropdownMenu.Separator />
-	<div class="mx-1.5 my-0.5 flex items-center gap-0.5">
-		<button
-			onclick={() => setMode('light')}
-			title="Light"
-			class="flex flex-1 cursor-default items-center justify-center rounded-2xl px-3 py-2 text-sm font-medium transition-colors {userPrefersMode.current ===
-			'light'
-				? 'bg-foreground/10 text-foreground'
-				: 'text-foreground/50 hover:bg-foreground/10 hover:text-foreground'}"
-		>
-			<Sun class="pointer-events-none size-4 shrink-0" />
-		</button>
-		<button
-			onclick={() => setMode('dark')}
-			title="Dark"
-			class="flex flex-1 cursor-default items-center justify-center rounded-2xl px-3 py-2 text-sm font-medium transition-colors {userPrefersMode.current ===
-			'dark'
-				? 'bg-foreground/10 text-foreground'
-				: 'text-foreground/50 hover:bg-foreground/10 hover:text-foreground'}"
-		>
-			<Moon class="pointer-events-none size-4 shrink-0" />
-		</button>
-		<button
-			onclick={() => resetMode()}
-			title="System"
-			class="flex flex-1 cursor-default items-center justify-center rounded-2xl px-3 py-2 text-sm font-medium transition-colors {userPrefersMode.current ===
-			'system'
-				? 'bg-foreground/10 text-foreground'
-				: 'text-foreground/50 hover:bg-foreground/10 hover:text-foreground'}"
-		>
-			<Monitor class="pointer-events-none size-4 shrink-0" />
-		</button>
-	</div>
+{#snippet accountActions()}
+	{@render plusMenu('plus-desktop', 'bottom', 'end')}
+	{@render avatarMenu('avatar-desktop', 'bottom', 'end')}
 {/snippet}
 
 {#snippet desktopActions()}
 	<div
+		bind:this={desktopActionsEl}
 		data-desktop-actions
 		in:fade={{ duration: 250, easing: cubicOut }}
-		class="{glassGroup} hidden border-border shadow-md shadow-black/15 md:flex"
+		class="pointer-events-auto hidden shrink-0 items-center gap-2 md:flex"
 	>
-		{@render searchButton('ghost', '', true)}
-		{@render plusMenu('plus-desktop', 'bottom', 'end')}
-		<DropdownMenu.Root
-			bind:open={() => openMenu === 'burger-desktop', (v) => toggleMenu('burger-desktop', v)}
-		>
-			<DropdownMenu.Trigger class="shrink-0 outline-none">
-				{#snippet child({ props })}
-					<Button
-						{...props}
-						variant="ghost"
-						size="icon"
-						class="relative rounded-full"
-						type="button"
-						aria-label="Menu"
-					>
-						{@render burgerIcon(openMenu === 'burger-desktop')}
-						{#if burgerDot}
-							<span
-								class="absolute top-0 right-0 inline-flex h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-background"
-								aria-label="New feature available"
-							></span>
-						{/if}
-					</Button>
-				{/snippet}
-			</DropdownMenu.Trigger>
-			<DropdownMenu.Content align="end" class="w-56">
-				{@render burgerItems()}
-			</DropdownMenu.Content>
-		</DropdownMenu.Root>
-		{@render avatarMenu('avatar-desktop', 'bottom', 'end')}
+		{@render searchButton('glass')}
+		{@render accountActions()}
 	</div>
 {/snippet}
 
-{#if actionsOnly && !mobileOnly}
+{#if inlineActions}
+	<div class="hidden items-center gap-2 md:flex">{@render accountActions()}</div>
+{:else if actionsOnly}
 	<header
 		class="pointer-events-none fixed inset-x-0 top-0 z-50 flex min-h-[calc(3.75rem+env(safe-area-inset-top))] items-center px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3"
 		style:right="{scrollbarInset}px"
@@ -617,10 +657,12 @@
 		data-guest-explore={guestExplore ? '' : undefined}
 		class={[
 			'sticky top-0 z-10 min-h-[calc(3.75rem+env(safe-area-inset-top))] w-full items-center gap-2 bg-transparent pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
-			isExploreFeed ? 'pointer-events-auto' : 'pointer-events-none',
+			isExploreFeed || activeSearch ? 'pointer-events-auto' : 'pointer-events-none',
 			fadeContent && 'explore-top-bar',
 			'flex max-[360px]:gap-1',
 			isExploreFeed && 'max-md:flex-wrap max-md:gap-y-0',
+			activeSearch && !user && 'md:max-lg:flex-wrap',
+			user && !site && 'md:min-h-[calc(4.5rem+env(safe-area-inset-top))]',
 			site || guestExplore ? 'px-3' : 'px-2',
 			desktopWordmark ? 'md:px-6' : 'md:px-4'
 		]}
@@ -634,7 +676,7 @@
 			</div>
 		{:else}
 			<div class="hidden shrink-0 md:block">
-				<div class="h-[46px] {user ? 'w-56' : 'w-[46px]'}" aria-hidden="true"></div>
+				<div class="h-[46px] {user ? 'w-[142px] lg:w-56' : 'w-[46px]'}" aria-hidden="true"></div>
 			</div>
 		{/if}
 		{#if showBack && !site}
@@ -658,24 +700,34 @@
 				{/if}
 			</div>
 		{/if}
-		<div class={['flex-1', isExploreFeed && user && 'max-md:hidden']}></div>
+		{#if activeSearch}
+			<div
+				class="min-w-0 flex-1 max-md:pl-12 {!user
+					? 'md:max-lg:order-last md:max-lg:basis-full'
+					: ''}"
+			>
+				<ExploreFeedNav />
+			</div>
+		{:else}
+			<div class={['flex-1', isExploreFeed && user && 'max-md:hidden']}></div>
+		{/if}
 		{#if user}
 			{@render desktopActions()}
 			{#if site}
 				<div class={`${glassGroup} flex shadow-md shadow-black/15 md:hidden`}>
-					{@render searchButton('ghost', '', false)}
+					{@render searchButton('ghost')}
 					{@render avatarMenu('avatar-site', 'bottom', 'end')}
 				</div>
 			{/if}
 		{:else if site || guestExplore}
 			{@render guestActions(true)}
 		{:else if desktopWordmark}
-			<div class="hidden shrink-0 md:block">
-				{@render guestActions(true, true)}
+			<div class="ml-auto hidden shrink-0 md:block">
+				{@render guestActions(true)}
 			</div>
 		{:else}
 			<div class="hidden shrink-0 items-center gap-2 md:flex">
-				{@render searchButton('glass', 'pointer-events-auto size-10 shrink-0', true)}
+				{@render searchButton('glass', 'pointer-events-auto size-10 shrink-0')}
 				<ThemeToggle class={floatingTheme} />
 				{@render loginButton('lg')}
 			</div>
@@ -688,16 +740,22 @@
 
 {#if !landing && !site && !mobileBottomBarState.hidden && !guestExplore}
 	{#if activeSearch}
-		<!-- The bottom cluster has no room beside the lens, so the active query rides
-		     just above it (44px cluster + 0.5rem gap over the cluster's own offset). -->
-		<button
-			type="button"
-			onclick={() => (searchCommandOpen = true)}
-			class="fixed left-1/2 z-10 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-baseline gap-1.5 rounded-full border border-border bg-primary-foreground/80 bg-clip-padding px-3 py-1.5 text-sm text-foreground shadow-md shadow-black/15 backdrop-blur-sm md:hidden"
+		<div
+			class="fixed left-1/2 z-10 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 md:hidden"
 			style="bottom: calc(env(safe-area-inset-bottom) + 4.25rem)"
 		>
-			{@render searchQuery()}
-		</button>
+			{#if resultType}
+				{@render resultPill(true)}
+			{:else}
+				<button
+					type="button"
+					onclick={() => openSearch()}
+					class="flex max-w-full items-baseline gap-1.5 rounded-full border border-border bg-primary-foreground/80 bg-clip-padding px-3 py-1.5 text-sm text-foreground shadow-md shadow-black/15 backdrop-blur-sm"
+				>
+					{@render searchQuery()}
+				</button>
+			{/if}
+		</div>
 	{/if}
 	<div
 		transition:fly={{ y: 16, duration: 180, easing: cubicOut }}
@@ -713,38 +771,6 @@
 		>
 			{#if user}
 				{@render avatarMenu('avatar-mobile', 'top', 'center', bottomBarEl)}
-				<DropdownMenu.Root
-					bind:open={() => openMenu === 'burger-mobile', (v) => toggleMenu('burger-mobile', v)}
-				>
-					<DropdownMenu.Trigger class="shrink-0 outline-none">
-						{#snippet child({ props })}
-							<Button
-								{...props}
-								variant="ghost"
-								size="icon"
-								class="relative rounded-full"
-								type="button"
-								aria-label="Menu"
-							>
-								{@render burgerIcon(openMenu === 'burger-mobile', true)}
-								{#if burgerDot}
-									<span
-										class="absolute top-0 right-0 inline-flex h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-background"
-										aria-label="New feature available"
-									></span>
-								{/if}
-							</Button>
-						{/snippet}
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content
-						side="top"
-						align="center"
-						customAnchor={bottomBarEl ?? null}
-						class="w-56"
-					>
-						{@render burgerItems()}
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
 				{@render plusMenu('plus-mobile', 'top', 'center', bottomBarEl)}
 				<ModeSwitcher
 					mode={routeMode}
@@ -756,7 +782,7 @@
 			{:else}
 				{@render loginButton('default')}
 			{/if}
-			{@render searchButton('ghost', '', false)}
+			{@render searchButton('ghost')}
 		</div>
 	</div>
 {/if}
@@ -767,12 +793,12 @@
 		if (actionsOnly) return;
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
-			searchCommandOpen = true;
+			openSearch();
 		}
 	}}
 />
 
-<SearchCommand bind:open={searchCommandOpen} />
+<SearchCommand bind:open={searchCommandOpen} origin={searchOrigin} viewer={user?.did} />
 
 {#if user}
 	<CollectionCreateDialog bind:open={createCollectionOpen} onCreated={handleCollectionCreated} />

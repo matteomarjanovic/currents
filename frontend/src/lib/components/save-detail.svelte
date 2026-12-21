@@ -48,7 +48,7 @@
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import Tag from '@lucide/svelte/icons/tag';
 	import Star from '@lucide/svelte/icons/star';
 	import {
@@ -694,7 +694,7 @@
 					onclick={() => (actionDrawerOpen = true)}
 					aria-label="Image actions"
 				>
-					<Ellipsis class="size-4" />
+					<EllipsisVertical class="size-4" />
 				</Button>
 			{:else}
 				<div class="ml-auto">

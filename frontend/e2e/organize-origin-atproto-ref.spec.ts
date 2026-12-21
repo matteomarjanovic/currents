@@ -8,7 +8,12 @@ const origin = {
 	cid: 'bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
 };
 
-async function mockApi(page: Page, own = true, initial: typeof origin | null = null) {
+async function mockApi(
+	page: Page,
+	own = true,
+	initial: typeof origin | null = null,
+	originUrl?: string
+) {
 	await page.route('https://example.com/**', (route) =>
 		route.fulfill({
 			status: 200,
@@ -24,6 +29,7 @@ async function mockApi(page: Page, own = true, initial: typeof origin | null = n
 		// Resaves may carry their own editable provenance.
 		resaveOf: { uri: 'at://did:plc:other/is.currents.feed.save/source', cid: origin.cid },
 		originAtprotoRef: initial ?? undefined,
+		originUrl,
 		content: {
 			$type: 'is.currents.content.defs#imageView',
 			imageUrl: 'https://example.com/image.jpg',
@@ -38,6 +44,11 @@ async function mockApi(page: Page, own = true, initial: typeof origin | null = n
 		const url = request.url();
 		const json = (body: unknown) =>
 			route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+		if (url.endsWith('/api/save/one/origin-url') && request.method() === 'PUT') {
+			const body = request.postDataJSON();
+			save.originUrl = body.originUrl ?? undefined;
+			return json({ uri: saveUri, ...body });
+		}
 		if (url.endsWith('/api/save/one/origin-atproto-ref') && request.method() === 'PUT') {
 			const body = request.postDataJSON();
 			writes.push(body);
@@ -60,6 +71,52 @@ async function mockApi(page: Page, own = true, initial: typeof origin | null = n
 }
 
 for (const width of [1280, 393]) {
+	test(`owner can update a resave's source URL independently at width ${width}`, async ({
+		page
+	}) => {
+		await mockApi(page, true, origin);
+		const writes: unknown[] = [];
+		page.on('request', (req) => {
+			if (req.url().endsWith('/api/save/one/origin-url')) writes.push(req.postDataJSON());
+		});
+		await page.setViewportSize({ width, height: 850 });
+		await page.goto('/organize');
+		await page.locator('[data-uri]').first().click();
+		const add = page.getByRole('button', { name: 'Add source URL' });
+		const edit = page.getByRole('button', { name: 'Edit source URL' });
+		const form = page.getByRole('form', { name: 'Edit source URL' });
+		const input = form.getByRole('textbox', { name: 'Source URL' });
+		await add.click();
+		await expect(input).toBeFocused();
+		await input.fill('javascript:alert(1)');
+		await input.press('Enter');
+		await expect(form.getByRole('alert')).toContainText('http');
+		expect(writes).toEqual([]);
+		const first = 'https://studio.example/work?q=blue#detail';
+		await input.fill(first);
+		await form.getByRole('button', { name: 'Save' }).click();
+		await expect(page.getByRole('link', { name: 'studio.example' })).toHaveAttribute('href', first);
+		await edit.click();
+		await expect(input).toHaveValue(first);
+		await input.fill('https://cancel.example');
+		await form.getByRole('button', { name: 'Cancel' }).click();
+		await edit.click();
+		await expect(input).toHaveValue(first);
+		const next = 'https://archive.example/second';
+		await input.fill(next);
+		await input.press('Enter');
+		await expect(page.getByRole('link', { name: 'archive.example' })).toHaveAttribute('href', next);
+		await page.reload();
+		await page.locator('[data-uri]').first().click();
+		await edit.click();
+		await expect(input).toHaveValue(next);
+		await input.fill('');
+		await form.getByRole('button', { name: 'Remove' }).click();
+		await expect(add).toBeVisible();
+		await expect(page.getByText(origin.uri, { exact: true })).toBeVisible();
+		expect(writes).toEqual([{ originUrl: first }, { originUrl: next }, { originUrl: null }]);
+	});
+
 	test(`owner can add, edit, and clear provenance in Organize at width ${width}`, async ({
 		page
 	}) => {
@@ -100,11 +157,16 @@ for (const width of [1280, 393]) {
 }
 
 test('another author’s provenance is visible but read-only in Organize', async ({ page }) => {
-	const writes = await mockApi(page, false, origin);
+	const writes = await mockApi(page, false, origin, 'https://other.example/photo');
 	await page.setViewportSize({ width: 1280, height: 850 });
 	await page.goto('/organize');
 	await page.locator('[data-uri]').first().click();
 	await expect(page.getByText(origin.uri, { exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'other.example' })).toHaveAttribute(
+		'href',
+		'https://other.example/photo'
+	);
+	await expect(page.getByRole('button', { name: /(Add|Edit) source URL/ })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Edit AT Protocol source' })).toBeHidden();
 	await expect(page.getByRole('button', { name: 'Add AT Protocol source' })).toBeHidden();
 	expect(writes).toHaveLength(0);

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import CollectionOptions from './collection-options.svelte';
+	import { preview } from './collection-preview.svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { resaveWithFallback } from '$lib/resave';
@@ -19,15 +21,12 @@
 	import * as Drawer from '$lib/components/ui/drawer';
 	import * as Command from '$lib/components/ui/command';
 	import * as Tabs from '$lib/components/ui/tabs';
-	import Check from '@lucide/svelte/icons/check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import User from '@lucide/svelte/icons/user';
 	import CollectionCreateDialog from '$lib/components/collection-create-dialog.svelte';
 	import SaveToast from '$lib/components/save-toast.svelte';
-	import { bunnyImageUrl } from '$lib/image-url';
 	import { drawerScrollSwipe } from '$lib/drawer-scroll-swipe';
 	import {
 		exploreSaveSuggestions,
@@ -35,10 +34,6 @@
 		recordExploreSaveDestination
 	} from '$lib/stores/save-suggestions.svelte';
 	import { needsImageRecommendation, resolveQuickSaveDestination } from '$lib/save-suggestion';
-	import {
-		orderCollectionSelectorEntries,
-		orderCollectionSelectorSections
-	} from '$lib/collection-selector-order';
 	import { preferences, type LastSaveRemovalAction } from '$lib/stores/preferences.svelte';
 	import { askLastSaveRemoval } from '$lib/stores/save-removal-dialog.svelte';
 	import { removalAction, removeSaveRecord } from '$lib/save-removal';
@@ -202,42 +197,6 @@
 
 	let useFavourites = $derived(feedPicker && feedTab === 'favourites');
 	let items = $derived(useFavourites ? favouriteCollections.tree : collections.items);
-	let childrenByParent = $derived.by(() => {
-		const m = new Map<string, CollectionView[]>();
-		for (const c of items) {
-			if (c.parentUri) {
-				const arr = m.get(c.parentUri) ?? [];
-				arr.push(c);
-				m.set(c.parentUri, arr);
-			}
-		}
-		return m;
-	});
-	let selectorLastUsedUri = $derived(
-		rememberLastUsed && !feedPicker ? collections.lastUsedUri : ''
-	);
-	let topLevelEntries = $derived(
-		useFavourites
-			? items.filter((c) => !c.parentUri)
-			: orderCollectionSelectorEntries(items, selectorLastUsedUri)
-	);
-	let drillSections = $derived(
-		drillParent ? orderCollectionSelectorSections(items, drillParent.uri, selectorLastUsedUri) : []
-	);
-
-	// One literal pattern drives both filtering and the highlighted substrings.
-	let query = $derived(searchText.trim());
-	let match = $derived(
-		query ? new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu') : null
-	);
-	let visibleSections = $derived(match ? drillSections.filter(matchesSearch) : drillSections);
-	function feedAuthor(col: CollectionView) {
-		return useFavourites ? col.author?.displayName || col.author?.handle || '' : '';
-	}
-	function matchesSearch(col: CollectionView) {
-		return !match || match.test(col.name) || match.test(feedAuthor(col));
-	}
-
 	function focusFeedSearch(event: Event) {
 		if (!feedPicker) return;
 		event.preventDefault();
@@ -255,28 +214,6 @@
 		searchText = parent ? '' : rootSearch;
 		// The command list scrolls its highlighted option into view after rendering.
 		requestAnimationFrame(() => (scroller.scrollTop = parent ? 0 : rootScroll));
-	}
-
-	function sectionCount(uri: string): number {
-		return childrenByParent.get(uri)?.length ?? 0;
-	}
-
-	function sectionSubtitle(section: CollectionView): string {
-		const parent = items.find((collection) => collection.uri === section.parentUri);
-		return parent ? `Section in ${parent.name}` : 'Section';
-	}
-
-	// A root is "saved" if the item is in it directly or in any of its sections.
-	function isSavedInTree(root: CollectionView): boolean {
-		if (isSavedIn(root.uri)) return true;
-		return (childrenByParent.get(root.uri) ?? []).some((c) => !!isSavedIn(c.uri));
-	}
-	function showTreeCheck(root: CollectionView): boolean {
-		if (!pickerMode) return isSavedInTree(root);
-		if (selectedCollectionUri === root.uri) return true;
-		return (childrenByParent.get(root.uri) ?? []).some(
-			(section) => section.uri === selectedCollectionUri
-		);
 	}
 
 	function openCreate(parent: CollectionView | null) {
@@ -446,82 +383,6 @@
 	}
 </script>
 
-{#snippet preview(col: CollectionView)}
-	{#if col.previews?.[0]}
-		<img
-			src={bunnyImageUrl(col.previews[0].url, {
-				aspectRatio: '1:1',
-				width: 96,
-				quality: 75
-			})}
-			alt=""
-			loading="lazy"
-			class="size-9 shrink-0 rounded-collection-preview object-cover"
-		/>
-	{:else}
-		<div class="size-9 shrink-0 rounded-collection-preview bg-muted"></div>
-	{/if}
-{/snippet}
-
-<!-- A collection with sections: clicking it drills into its sections. -->
-{#snippet navRow(root: CollectionView)}
-	{@const n = sectionCount(root.uri)}
-	{@const prefix = feedPicker ? feedAuthor(root) : 'Public'}
-	<button
-		class="flex w-full items-center gap-2.5 rounded-2xl p-1.5 text-sm hover:bg-foreground/10"
-		onkeydown={(event) => {
-			if (event.key === 'Enter') event.stopPropagation();
-		}}
-		onclick={() => openParent(root)}
-	>
-		{@render preview(root)}
-		<span class="flex flex-1 flex-col items-start truncate">
-			<span class="truncate">{root.name}</span>
-			<span class="text-xs text-muted-foreground">
-				{prefix ? prefix + ' • ' : ''}{n}
-				{n === 1 ? 'section' : 'sections'}
-			</span>
-		</span>
-		{#if showTreeCheck(root)}
-			<Check class="size-4 shrink-0 text-muted-foreground" />
-		{/if}
-		<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
-	</button>
-{/snippet}
-
-{#snippet highlighted(label: string)}
-	{#if match}
-		{#each label.split(match) as part, i (i)}{#if i % 2}<strong>{part}</strong
-				>{:else}{part}{/if}{/each}
-	{:else}
-		{label}
-	{/if}
-{/snippet}
-
-{#snippet sectionsHeading()}
-	<span
-		class="block px-2 pt-3 pb-1 text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase"
-		>Sections</span
-	>
-{/snippet}
-
-{#snippet collectionOption(col: CollectionView, detail = '', count = 0)}
-	<Command.Item
-		value={col.uri}
-		aria-label={[col.name, detail].filter(Boolean).join(' ')}
-		data-checked={count ? showTreeCheck(col) : showRowCheck(col.uri)}
-		class="gap-2.5 rounded-2xl p-1.5 hover:bg-foreground/10 data-selected:bg-foreground/10"
-		onSelect={() => (count ? openParent(col) : toggleCollection(col.uri))}
-	>
-		{@render preview(col)}
-		<span class="flex min-w-0 flex-1 flex-col">
-			<span class="truncate">{@render highlighted(col.name)}</span>
-			{#if detail}<span class="truncate text-xs text-muted-foreground">{detail}</span>{/if}
-		</span>
-		{#if count}<ChevronRight class="order-last size-4 text-muted-foreground" />{/if}
-	</Command.Item>
-{/snippet}
-
 {#snippet searchableList()}
 	<Command.Root
 		bind:ref={commandRoot}
@@ -600,73 +461,23 @@
 {#snippet resultList()}
 	<Command.List class="max-h-none overflow-visible">
 		<Command.Empty>No collections found.</Command.Empty>
-		{#if drillParent}
-			{#if matchesSearch(drillParent) && (!useFavourites || favouriteCollections.items.some((c) => c.uri === drillParent?.uri))}
-				{@render collectionOption(
-					drillParent,
-					feedPicker ? 'Whole collection' : 'Whole collection · Public'
-				)}
-			{/if}
-			{#if visibleSections.length}
-				{@render sectionsHeading()}
-				{#each visibleSections as section (section.uri)}
-					{@render collectionOption(section, feedPicker ? '' : 'Public')}
-				{/each}
-			{/if}
-		{:else}
-			{#if !feedPicker && !match}
-				<Command.Item
-					value="profile"
-					data-checked={showRowCheck(UNSORTED_URI)}
-					class="gap-2.5 rounded-2xl p-1.5 hover:bg-foreground/10 data-selected:bg-foreground/10"
-					onSelect={() => toggleCollection(UNSORTED_URI)}
-				>
-					<span
-						class="flex size-9 shrink-0 items-center justify-center rounded-collection-preview bg-muted"
-					>
-						<User class="size-4 text-muted-foreground" />
-					</span>
-					<span class="flex flex-1 flex-col items-start truncate">
-						<span class="truncate">Profile</span>
-						<span class="text-xs text-muted-foreground">Save without a collection</span>
-					</span>
-				</Command.Item>
-			{/if}
-			{#each topLevelEntries as col (col.uri)}
-				{@const count = sectionCount(col.uri)}
-				{@const children = match ? childrenByParent.get(col.uri)?.filter(matchesSearch) : null}
-				{#if col.parentUri}
-					{#if !match}
-						{@render collectionOption(col, sectionSubtitle(col))}
-					{/if}
-				{:else if matchesSearch(col)}
-					{@const detail = count ? `${count} ${count === 1 ? 'section' : 'sections'}` : ''}
-					{@render collectionOption(
-						col,
-						[feedPicker ? feedAuthor(col) : 'Public', detail].filter(Boolean).join(' • '),
-						count
-					)}
-				{:else if children?.length}
-					<!-- Keep Enter on the first actual match when the parent is just context. -->
-					{@render navRow(col)}
-				{/if}
-				{#if children?.length}
-					<div role="group" aria-label={col.name} class="ml-10">
-						{#each children as section (section.uri)}
-							<div class="branch">
-								{@render collectionOption(section, feedPicker ? '' : 'Public')}
-							</div>
-						{/each}
-					</div>
-				{/if}
-			{/each}
-		{/if}
+		<CollectionOptions
+			{items}
+			{searchText}
+			{drillParent}
+			{openParent}
+			{toggleCollection}
+			{showRowCheck}
+			{feedPicker}
+			{useFavourites}
+			lastUsed={rememberLastUsed && !feedPicker ? collections.lastUsedUri : ''}
+		/>
 	</Command.List>
 {/snippet}
 
 {#snippet feedCollectionTabs()}
 	{@const tabStyle =
-		'h-full hover:bg-foreground/8 data-active:bg-primary data-active:text-primary-foreground data-active:shadow-sm data-active:hover:bg-primary data-active:hover:text-primary-foreground dark:data-active:bg-primary dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground'}
+		'h-full hover:bg-foreground/8 data-active:bg-primary data-active:text-primary-foreground data-active:shadow-[0_1px_3px_rgb(0_0_0/0.16)] dark:data-active:shadow-black/40 data-active:hover:bg-primary data-active:hover:text-primary-foreground dark:data-active:bg-primary dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground'}
 	<Tabs.Root
 		bind:value={feedTab}
 		onValueChange={() => {
@@ -858,28 +669,3 @@
 		onCreated={handleCreated}
 	/>
 {/if}
-
-<style>
-	.branch {
-		position: relative;
-	}
-	.branch::before,
-	.branch:not(:last-child)::after {
-		content: '';
-		position: absolute;
-		left: -1rem;
-		border-color: color-mix(in srgb, var(--foreground) 25%, transparent);
-		border-left-width: 1px;
-	}
-	.branch::before {
-		top: 0;
-		bottom: 50%;
-		width: 1rem;
-		border-bottom-width: 1px;
-		border-bottom-left-radius: 12px;
-	}
-	.branch:not(:last-child)::after {
-		top: calc(50% - 12px);
-		bottom: 0;
-	}
-</style>

@@ -40,7 +40,7 @@ test('the public landing page previews modes, colors and feeds', async ({ page }
 	).toBeVisible();
 
 	await page.getByRole('button', { name: 'Choose an example feed' }).click();
-	await page.getByRole('menuitemradio', { name: 'Personal' }).click();
+	await page.getByRole('menuitemradio', { name: 'For you' }).click();
 	await expect(page.getByText('Closer to the things you already save.')).toBeVisible();
 	await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
 	expect(await banner.evaluate((el) => el.getBoundingClientRect().top)).toBe(0);
@@ -167,4 +167,26 @@ test('scrolling through the pinned mockup crossfades into Organize and back', as
 	await scrollThrough(0);
 	await expect(explore).toHaveAttribute('aria-selected', 'true');
 	await expect.poll(progress).toBe(0);
+});
+
+test('hero tiles use Explore spacing and corners across column breakpoints', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	const wall = page.locator('section[aria-labelledby="landing-title"] .wall');
+	await expect(wall).toBeVisible();
+	for (const width of [390, 768, 1024, 1440]) {
+		await page.setViewportSize({ width, height: 900 });
+		const geometry = await wall.evaluate((el) => {
+			const columns = Array.from(el.children).filter((column) => column.clientWidth);
+			const [first, second] = columns[0].querySelectorAll('img');
+			const next = columns[1].querySelector('img')!;
+			const box = first.getBoundingClientRect();
+			return {
+				rowGap: Math.round(second.getBoundingClientRect().top - box.bottom),
+				columnGap: Math.round(next.getBoundingClientRect().left - box.right),
+				radius: getComputedStyle(first).borderTopLeftRadius
+			};
+		});
+		expect(geometry).toEqual({ rowGap: 16, columnGap: 16, radius: '22px' });
+	}
 });

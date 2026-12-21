@@ -7,7 +7,7 @@
 	import { Search, ArrowLeft, Expand, RefreshCw } from '@lucide/svelte';
 	import { comparePDQ, PDQ_THRESHOLD, type Candidate, type Comparison } from '$lib/pdq-preview';
 
-	type Source = 'General' | 'Personal' | 'Search' | 'Related' | 'Reviewed pairs';
+	type Source = 'Discover' | 'For you' | 'Search' | 'Related' | 'Reviewed pairs';
 	type Review = {
 		id: number;
 		left: string;
@@ -24,12 +24,12 @@
 		comparison: Comparison;
 		cursor?: string;
 	};
-	const sources: Source[] = ['General', 'Personal', 'Search', 'Reviewed pairs'];
+	const sources: Source[] = ['Discover', 'For you', 'Search', 'Reviewed pairs'];
 	const views = ['Current', 'PDQ', 'Changes'] as const;
 	function emptyRun(source: Source, query = '', seed?: Candidate): Run {
 		return { source, query, seed, items: [], comparison: { images: [], hashes: {} } };
 	}
-	let run = $state<Run>(emptyRun('General'));
+	let run = $state<Run>(emptyRun('Discover'));
 	let history = $state<Run[]>([]);
 	let query = $state('');
 	let view = $state<(typeof views)[number]>('PDQ');
@@ -107,7 +107,7 @@
 					if (run.source === 'Search') {
 						method = 'searchSaves';
 						params.set('q', run.query);
-					} else params.set('personalized', run.source === 'Personal' ? '1' : '0');
+					} else params.set('personalized', run.source === 'For you' ? '1' : '0');
 				}
 				if (more && run.cursor) params.set('cursor', run.cursor);
 				const data = await read('/xrpc/is.currents.feed.' + method + '?' + params, signal);
@@ -180,7 +180,7 @@
 	onMount(() => {
 		query = page.url.searchParams.get('q') ?? '';
 		start(
-			page.url.searchParams.has('review') ? 'Reviewed pairs' : query.trim() ? 'Search' : 'General'
+			page.url.searchParams.has('review') ? 'Reviewed pairs' : query.trim() ? 'Search' : 'Discover'
 		);
 		return () => controller?.abort();
 	});

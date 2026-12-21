@@ -1,28 +1,19 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { Command as CommandPrimitive } from 'bits-ui';
+	import SearchPanel, { type SearchOrigin } from '../search-panel.svelte';
 	import { page } from '$app/state';
 	import { SvelteSet } from 'svelte/reactivity';
 	import * as Command from '$lib/components/ui/command';
-	import * as InputGroup from '$lib/components/ui/input-group';
-	import { Button } from '$lib/components/ui/button';
-	import { ColorPicker } from '$lib/components/ui/color-picker';
-	import ColorPaletteIcon from '$lib/components/color-palette-icon.svelte';
-	import ColorTrialNote from '$lib/components/color-trial-note.svelte';
-	import {
-		features,
-		isFeatureSeen,
-		markFeatureSeen,
-		FEATURE_COLOR_SEARCH
-	} from '$lib/stores/features.svelte';
 	import type { CollectionView } from '$lib/types';
-	import CollectionFilterItems from '$lib/components/organize/collection-filter-items.svelte';
-	import SearchIcon from '@lucide/svelte/icons/search';
+	import CollectionOptions from '../collection-options.svelte';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
 	import FolderSearchIcon from '@lucide/svelte/icons/folder-search';
-	import PaletteIcon from '@lucide/svelte/icons/palette';
 
 	let {
 		open = $bindable(false),
+		origin,
 		collections,
 		favourites,
 		initial = [],
@@ -32,6 +23,7 @@
 		onColorSearch
 	}: {
 		open?: boolean;
+		origin?: SearchOrigin;
 		collections: CollectionView[];
 		favourites: CollectionView[];
 		initial?: string[];
@@ -46,29 +38,28 @@
 		onColorSearch?: (hex: string, text?: string) => void;
 	} = $props();
 
-	const PRESETS = [
-		'#e63946',
-		'#f4a261',
-		'#e9c46a',
-		'#2a9d8f',
-		'#457b9d',
-		'#7b2cbf',
-		'#ff70a6',
-		'#111111',
-		'#8d99ae',
-		'#f8f9fa'
-	];
-
 	let query = $state('');
+	let searchText = $state('');
+	let drillParent = $state<CollectionView | null>(null);
+	let results = $state<HTMLDivElement>();
+	let rootSearch = '';
+	let rootScroll = 0;
+	let inFavourites = $derived(drillParent && favourites.some((c) => c.uri === drillParent?.uri));
+
+	function openParent(parent: CollectionView | null) {
+		const list = results!;
+		if (parent) {
+			rootSearch = searchText;
+			rootScroll = list.scrollTop;
+		}
+		drillParent = parent;
+		searchText = parent ? '' : rootSearch;
+		requestAnimationFrame(() => (list.scrollTop = parent ? 0 : rootScroll));
+	}
+
 	let colorMode = $state(false);
 	let color = $state('#e63946');
 
-	// One-time "new" dot on the color-search toggle, cleared the moment the
-	// color panel opens — by the toggle, or by reopening on a color search.
-	let showColorNew = $derived(features.loaded && !isFeatureSeen(FEATURE_COLOR_SEARCH));
-	$effect(() => {
-		if (colorMode) void markFeatureSeen(FEATURE_COLOR_SEARCH);
-	});
 	// Collection URIs the search is narrowed to (empty = whole library).
 	let selected = new SvelteSet<string>();
 	// Collections pinned to the top of the list: a snapshot of the selection taken each
@@ -95,7 +86,9 @@
 				const activeColor = page.url.searchParams.get('color');
 				colorMode = !!activeColor;
 				if (activeColor) color = '#' + activeColor;
-				query = activeColor ? initialText : '';
+				query = initialText;
+				searchText = '';
+				drillParent = null;
 				gateChecked = false;
 				const key = initial.join(' ');
 				if (key !== prevInitialKey) {
@@ -124,9 +117,14 @@
 		});
 	});
 
-	function toggle(uri: string) {
-		if (selected.has(uri)) selected.delete(uri);
-		else selected.add(uri);
+	// Library search accepts exact URIs, so include each section in a whole collection.
+	function toggleCollection(uri: string, sections: CollectionView[] = []) {
+		const targets = [uri, ...sections.map((s) => s.uri)];
+		const remove = targets.every((target) => selected.has(target));
+		for (const target of targets) {
+			if (remove) selected.delete(target);
+			else selected.add(target);
+		}
 	}
 
 	async function submit() {
@@ -142,90 +140,99 @@
 		onColorSearch?.(color, query.trim() || undefined);
 		open = false;
 	}
-
-	function onKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
-			e.preventDefault();
-			if (colorMode) submitColor();
-			else submit();
-		}
-	}
 </script>
 
-<Command.Dialog
+<SearchPanel
 	bind:open
-	shouldFilter={false}
+	bind:query
+	bind:color
+	bind:colorMode
+	{origin}
+	{submitColor}
+	submitText={submit}
 	title="Search your library"
 	description="Search your saved images by text or color, optionally narrowed to specific collections."
-	class={colorMode ? 'top-1/2 -translate-y-1/2' : ''}
+	placeholder="Search your images…"
 >
-	<div class="p-1 pb-0">
-		<InputGroup.Root class="h-9 bg-input/50">
-			<CommandPrimitive.Input value={query}>
-				{#snippet child({ props })}
-					<InputGroup.Input
-						{...props}
-						bind:value={query}
-						onkeydown={onKeydown}
-						placeholder={colorMode ? 'Describe it too (optional)…' : 'Search your images…'}
-					/>
-				{/snippet}
-			</CommandPrimitive.Input>
-			<InputGroup.Addon>
-				<SearchIcon class="size-4 shrink-0 opacity-50" />
-			</InputGroup.Addon>
-			<InputGroup.Addon align="inline-end">
-				<InputGroup.Button
-					size="icon-xs"
-					class="relative"
-					aria-label="Search by color"
-					aria-pressed={colorMode}
-					onclick={() => (colorMode = !colorMode)}
+	<div class="mt-1.5 flex max-h-[min(70dvh,38rem)] flex-col">
+		{#if query.trim()}
+			<button
+				type="button"
+				class="flex h-10 shrink-0 items-center gap-2.5 rounded-2xl bg-foreground/5 px-3 text-left hover:bg-foreground/10"
+				onclick={submit}
+			>
+				<FolderSearchIcon class="size-4" />
+				<span class="min-w-0 flex-1 truncate">Search for “{query.trim()}”{scopeLabel}</span>
+				<CornerDownLeft class="size-4 text-muted-foreground" />
+			</button>
+		{/if}
+		<div
+			class="flex shrink-0 items-center justify-between gap-2 py-1.5 pr-1 pl-2 text-xs text-muted-foreground"
+		>
+			{#if drillParent}
+				<button
+					type="button"
+					class="flex min-w-0 items-center gap-1 font-medium hover:text-foreground"
+					aria-label="All collections"
+					onclick={() => openParent(null)}
 				>
-					<ColorPaletteIcon filled={colorMode} />
-					{#if showColorNew}
-						<span
-							class="absolute -top-0.5 -right-0.5 inline-flex h-2 w-2 rounded-full bg-red-500 ring-2 ring-background"
-							aria-label="New feature available"
-						></span>
-					{/if}
-				</InputGroup.Button>
-			</InputGroup.Addon>
-		</InputGroup.Root>
-	</div>
-
-	{#if colorMode}
-		<div class="flex max-h-[75dvh] flex-col items-center gap-4 overflow-y-auto p-3">
-			<ColorPicker bind:value={color} formats={['hex']} class="w-full max-w-[22rem]" />
-			<div class="flex flex-wrap justify-center gap-2">
-				{#each PRESETS as preset (preset)}
-					<button
-						type="button"
-						aria-label="Pick {preset}"
-						class="size-7 rounded-full border shadow-sm transition-transform hover:scale-110"
-						style:background-color={preset}
-						onclick={() => (color = preset)}
-					></button>
-				{/each}
-			</div>
-			<Button class="w-full" onclick={submitColor}>
-				<PaletteIcon />
-				{query.trim() ? `Search “${query.trim()}” in this color` : 'Search this color'}
-			</Button>
-			<ColorTrialNote />
+					<ChevronLeft class="size-4 shrink-0" /><span class="truncate">{drillParent.name}</span>
+				</button>
+			{:else}
+				<span class="font-medium">Filter by collection</span>
+			{/if}
+			<label
+				class="flex h-8 w-40 max-w-[48%] shrink-0 items-center gap-1.5 rounded-full bg-foreground/5 px-2.5 ring-1 ring-foreground/10 ring-inset focus-within:ring-ring"
+			>
+				<ListFilter class="size-3.5 shrink-0" />
+				<input
+					type="search"
+					aria-label="Filter collections"
+					placeholder={drillParent ? 'Sections…' : 'Filter…'}
+					bind:value={searchText}
+					oninput={() => {
+						if (results) results.scrollTop = 0;
+					}}
+					onkeydown={(event) => {
+						if (['Home', 'End'].includes(event.key)) event.stopPropagation();
+					}}
+					autocapitalize="off"
+					spellcheck={false}
+					class="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-xs"
+				/>
+			</label>
 		</div>
-	{:else}
-		<Command.List>
-			<Command.Group>
-				<Command.Item value="__search__" disabled={!query.trim()} onSelect={submit}>
-					<FolderSearchIcon />
-					<span class="truncate">
-						Search {query.trim() ? `for “${query.trim()}”` : 'your library'}{scopeLabel}
-					</span>
-				</Command.Item>
-			</Command.Group>
+		<div
+			bind:this={results}
+			class="scrollbar-hide min-h-0 overflow-y-auto overscroll-contain pb-1.5"
+		>
+			<Command.List class="max-h-none overflow-visible">
+				<Command.Empty>No collections found.</Command.Empty>
+				{#if !inFavourites}
+					{@render options(collections, false)}
+				{/if}
+				{#if favourites.length && (!drillParent || inFavourites)}
+					<div class="hidden has-[[role=option]]:block">
+						{#if !drillParent}<p class="px-2 py-2 text-xs font-medium text-muted-foreground">
+								Favourites from others
+							</p>{/if}
+						{@render options(favourites, true)}
+					</div>
+				{/if}
+			</Command.List>
+		</div>
+	</div>
+</SearchPanel>
 
-			<CollectionFilterItems {collections} {favourites} {selected} {pinned} onToggle={toggle} />
-		</Command.List>
-	{/if}
-</Command.Dialog>
+{#snippet options(items: CollectionView[], useFavourites: boolean)}
+	<CollectionOptions
+		{items}
+		{useFavourites}
+		{drillParent}
+		{searchText}
+		{openParent}
+		{toggleCollection}
+		initialSelection={pinned}
+		showRowCheck={(uri) => selected.has(uri)}
+	/>
+{/snippet}

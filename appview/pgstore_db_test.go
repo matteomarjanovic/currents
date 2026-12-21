@@ -17,6 +17,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -356,6 +357,20 @@ func TestSearchCollections(t *testing.T) {
 	}
 	if page[0].FavouriteURI != nil {
 		t.Fatal("unauthenticated FavouriteURI should be nil")
+	}
+
+	// The count subquery keeps empty matches. A separately matching section
+	// contributes to its own row and its parent exactly once.
+	seedCollection(t, s, zeta+"empty", author, "Empty Art", "", testBase)
+	seedCollection(t, s, alphaSec, author, "Art Detail", alpha, testBase)
+	matches, err := s.SearchCollections(ctx, "art", viewer, 3, 0)
+	if err != nil || len(matches) != 3 || matches[0].SaveCount != 5 ||
+		matches[1].URI != alphaSec || matches[1].SaveCount != 2 || matches[2].URI != beta {
+		t.Fatalf("section ranking: %+v, %v", matches, err)
+	}
+	empty, err := s.SearchCollections(ctx, "art", viewer, 3, 3)
+	if err != nil || len(empty) != 1 || empty[0].SaveCount != 0 || empty[0].LastSavedAt != nil {
+		t.Fatalf("empty collection: %+v, %v", empty, err)
 	}
 
 	none, err := s.SearchCollections(ctx, "nomatch", "", 10, 0)
@@ -1646,6 +1661,7 @@ func TestImportJobExpectedCount(t *testing.T) {
 
 func TestRecentSearches(t *testing.T) {
 	srv := &Server{Store: newTestStore(t), CookieStore: sessions.NewCookieStore([]byte("recent-test"))}
+	var entries []recentSearch
 	call := func(user, method, body string, status int) []string {
 		t.Helper()
 		path := "/api/recent-searches"
@@ -1665,12 +1681,16 @@ func TestRecentSearches(t *testing.T) {
 		if res.Code != status {
 			t.Fatalf("%s: %d %s", method, res.Code, res.Body.String())
 		}
-		var data struct{ Queries []string }
+		var data struct {
+			Queries []string
+			Entries []recentSearch
+		}
 		if status == 200 {
 			if err := json.Unmarshal(res.Body.Bytes(), &data); err != nil || data.Queries == nil {
 				t.Fatalf("invalid response %s", res.Body)
 			}
 		}
+		entries = data.Entries
 		return data.Queries
 	}
 	for _, method := range []string{"GET", "POST", "DELETE"} {
@@ -1682,6 +1702,26 @@ func TestRecentSearches(t *testing.T) {
 	}
 	if got := call("alice", "GET", "", 200); strings.Join(got, ",") != "clothes,trees" {
 		t.Fatal(got)
+	}
+	call("alice", "POST", `{"q":"trees","color":"red"}`, 400)
+	call("alice", "POST", `{"q":"trees","color":"#11AA22"}`, 204)
+	call("alice", "POST", `{"q":"trees","color":"#000000"}`, 204)
+	call("alice", "POST", `{"color":"#ffffff"}`, 204)
+	call("alice", "POST", `{"q":" trees ","color":"11aa22"}`, 204)
+	if got := call("alice", "GET", "", 200); strings.Join(got, ",") != "clothes,trees" || !slices.Equal(entries, []recentSearch{
+		{Q: "trees", Color: "#11aa22"}, {Color: "#ffffff"}, {Q: "trees", Color: "#000000"}, {Q: "clothes"}, {Q: "trees"},
+	}) {
+		t.Fatalf("mixed history: %v, %v", got, entries)
+	}
+	call("alice", "remove", `{"q":"trees","color":"11AA22"}`, 204)
+	call("alice", "GET", "", 200)
+	if len(entries) != 4 || entries[0].Color != "#ffffff" || entries[1].Color != "#000000" {
+		t.Fatal(entries)
+	}
+	call("alice", "remove", `{"color":"#ffffff"}`, 204)
+	call("bob", "GET", "", 200)
+	if len(entries) != 0 {
+		t.Fatal(entries)
 	}
 	for i := 0; i < 21; i++ {
 		call("bob", "POST", fmt.Sprintf(`{"q":"%d"}`, i), 204)
@@ -1695,7 +1735,7 @@ func TestRecentSearches(t *testing.T) {
 	}
 	call("alice", "DELETE", "", 204)
 	call("alice", "DELETE", "", 204)
-	if got := call("alice", "GET", "", 200); len(got) != 0 {
+	if got := call("alice", "GET", "", 200); len(got) != 0 || len(entries) != 0 {
 		t.Fatal(got)
 	}
 	if got := call("bob", "GET", "", 200); len(got) != 20 || got[0] != "20" || got[19] != "1" {
@@ -1749,4 +1789,47 @@ func TestFavouriteHierarchyAndFeedScope(t *testing.T) {
 	fav(root, "parent")
 	check(root, 2)
 	check(osaka, 1)
+}
+
+func TestCollectionAutocomplete(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const author = "did:plc:artist"
+	const viewer = "did:plc:viewer"
+	const base = "at://did:plc:artist/is.currents.feed.collection/"
+	const exact, prefix, other, partial, section = base + "exact", base + "prefix", base + "other", base + "partial", base + "section"
+	seedCollection(t, s, exact, author, "ART", "", testBase)
+	seedCollection(t, s, prefix, author, "Art prints", "", testBase)
+	seedCollection(t, s, other, author, "Art deco", "", testBase.Add(time.Hour))
+	seedCollection(t, s, partial, author, "Modern art", "", testBase)
+	seedCollection(t, s, section, author, "100% cotton", prefix, testBase)
+	for i, uri := range []string{section, section, other, partial, partial, partial} {
+		key := fmt.Sprint(i)
+		seedImageSave(t, s, "at://did:plc:artist/is.currents.feed.save/"+key, author, uri, "image"+key, 0.5, testBase)
+	}
+	if err := s.refreshCollectionCounts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHarmState(ctx, "image0", HarmStateBlocked, "auto", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SuggestCollections(ctx, "art", viewer, 25)
+	if err != nil || len(got) != 3 || got[0].URI != exact || got[1].URI != prefix || got[2].URI != other {
+		t.Fatalf("ranking: %+v, %v", got, err)
+	}
+	if got[1].SaveCount != 2 || len(got[1].PreviewBlobs) != 1 || !strings.HasSuffix(got[1].PreviewBlobs[0], ",image1") {
+		t.Fatalf("section rollup and moderation: %+v", got[1])
+	}
+	if got, err := s.SuggestCollections(ctx, "%", viewer, 3); err != nil || len(got) != 1 || got[0].URI != section {
+		t.Fatalf("literal substring: %+v, %v", got, err)
+	}
+	if got, err := s.SuggestCollections(ctx, "art", viewer, 1); err != nil || len(got) != 1 || got[0].URI != exact {
+		t.Fatalf("limit: %+v, %v", got, err)
+	}
+	if _, err := s.pool.Exec(ctx, "INSERT INTO actor_block (uri,blocker_did,subject_did) VALUES ('block', $1,$2)", author, viewer); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SuggestCollections(ctx, "art", viewer, 3); err != nil || len(got) != 0 {
+		t.Fatalf("live block: %+v, %v", got, err)
+	}
 }

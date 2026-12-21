@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { organizeCollectionPath, organizeRecordUri, organizeRecordKey } from '$lib/organize-path';
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -13,6 +14,8 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { Separator } from '$lib/components/ui/separator';
 	import { Button } from '$lib/components/ui/button';
+	import TopBar from '$lib/components/top-bar.svelte';
+	import { auth } from '$lib/stores/auth.svelte';
 	import OrganizeSidebarLeft from '$lib/components/organize/sidebar-left.svelte';
 	import OrganizeCanvas from '$lib/components/organize/canvas.svelte';
 	import OrganizeSidebarRight from '$lib/components/organize/sidebar-right.svelte';
@@ -22,7 +25,12 @@
 	import type { BulkApi } from '$lib/organize-bulk';
 	import CollectionFilterItems from '$lib/components/organize/collection-filter-items.svelte';
 	import CollectionActions from '$lib/components/collection-actions.svelte';
-	import { Kbd } from '$lib/components/ui/kbd';
+	import SearchLensIcon from '$lib/components/search-lens-icon.svelte';
+	import {
+		measureSearch,
+		searchPill,
+		type SearchOrigin
+	} from '$lib/components/search-panel.svelte';
 	import { collections } from '$lib/stores/collections.svelte';
 	import { favouriteCollections } from '$lib/stores/favourites.svelte';
 	import { preferences, preferencesLoaded } from '$lib/stores/preferences.svelte';
@@ -38,12 +46,28 @@
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import X from '@lucide/svelte/icons/x';
 
-	// The selected collection/section lives in the URL (`?c=<uri>`), so tree rows are real
-	// links. Find-similar lives in `?sim=<sourceUri>` so it gets its own history entry —
-	// back returns to the prior view. Both empty = the "My library" root.
-	let selectedUri = $derived(page.url.searchParams.get('c') ?? '');
-	let unsorted = $derived(!selectedUri && page.url.searchParams.get('unsorted') === '1');
-	let similarUri = $derived(page.url.searchParams.get('sim') ?? '');
+	let source = $derived(page.params.source ?? '');
+	let selectedUri = $derived(
+		source.startsWith('collection/')
+			? organizeRecordUri(source.slice('collection/'.length), 'collection')
+			: (page.url.searchParams.get('c') ?? '')
+	);
+	let unsorted = $derived(
+		!selectedUri && (source === 'unsorted' || page.url.searchParams.get('unsorted') === '1')
+	);
+	let similarUri = $derived(organizeRecordUri(page.url.searchParams.get('sim') ?? '', 'save'));
+
+	// Keep bookmarked query links and the native share handoff working without
+	// inserting a second history entry for the same view.
+	$effect(() => {
+		if (source || !(page.url.searchParams.has('c') || page.url.searchParams.has('unsorted')))
+			return;
+		const url = new URL(page.url.href);
+		url.pathname = sourceHref();
+		url.searchParams.delete('c');
+		url.searchParams.delete('unsorted');
+		void goto(url, { replace: true, reset: false });
+	});
 
 	// Text (ephemeral `searchQuery`) and color (URL `?color=`, below) can combine
 	// into a hybrid search: the color filters, the text orders. They share one
@@ -51,6 +75,12 @@
 	// both. Navigating to a collection clears the text query and scope; the
 	// URL-driven ?color / ?sim clear themselves on navigation.
 	let searchOpen = $state(false);
+	let searchTrigger = $state<HTMLElement | null>(null);
+	let searchOrigin = $state<SearchOrigin>();
+	function openLibrarySearch() {
+		searchOrigin = measureSearch(searchTrigger);
+		searchOpen = true;
+	}
 	let searchQuery = $state<string | null>(null);
 	let scope = new SvelteSet<string>();
 	let search = $derived(searchQuery ? { query: searchQuery, collections: [...scope] } : null);
@@ -113,13 +143,6 @@
 	});
 	let similar = $derived(similarUri ? { uri: similarUri, collections: [...similarScope] } : null);
 
-	function simHref(uri: string) {
-		const p = new URLSearchParams();
-		if (selectedUri) p.set('c', selectedUri);
-		if (unsorted) p.set('unsorted', '1');
-		p.set('sim', uri);
-		return `/organize?${p}`;
-	}
 	function toggleSimScope(uri: string) {
 		if (similarScope.has(uri)) similarScope.delete(uri);
 		else similarScope.add(uri);
@@ -132,14 +155,6 @@
 	let colorSearch = $derived(
 		colorParam ? { hex: '#' + colorParam, collections: [...scope] } : null
 	);
-	function colorHref(hex: string) {
-		const p = new URLSearchParams();
-		if (selectedUri) p.set('c', selectedUri);
-		if (unsorted) p.set('unsorted', '1');
-		p.set('color', hex.replace('#', '').toLowerCase());
-		return `/organize?${p}`;
-	}
-
 	// Resolve against own + favourited collections (a selection can be either).
 	let known = $derived([...collections.items, ...favouriteCollections.tree]);
 	let selected = $derived(known.find((c) => c.uri === selectedUri) ?? null);
@@ -150,11 +165,8 @@
 	// for own collections — `collections` holds exactly those (favourites don't).
 	let ownSelected = $derived(collections.items.find((c) => c.uri === selectedUri) ?? null);
 
-	function hrefFor(uri: string) {
-		return uri ? `/organize?c=${encodeURIComponent(uri)}` : '/organize';
-	}
 	function sourceHref() {
-		return unsorted ? '/organize?unsorted=1' : hrefFor(selectedUri);
+		return unsorted ? '/organize/unsorted' : organizeCollectionPath(selectedUri);
 	}
 
 	// Library search and find-similar are supporter-tier features (enforced
@@ -170,8 +182,7 @@
 		// On mobile the detail panel is a full-screen overlay that would cover the
 		// results, so close it; the header chip's thumbnail reopens it on demand.
 		if (isMobile.current) selection = null;
-		// simHref carries no ?color, so navigating here also clears any color search.
-		goto(simHref(s.uri));
+		goto(`${sourceHref()}?sim=${organizeRecordKey(s.uri)}`);
 	}
 
 	// Color search in the library, optionally with a text query (hybrid: the color
@@ -182,7 +193,7 @@
 		searchQuery = text?.trim() ? text.trim() : null;
 		scope.clear();
 		if (isMobile.current) selection = null;
-		goto(colorHref(hex));
+		goto(`${sourceHref()}?color=${hex.replace('#', '').toLowerCase()}`);
 	}
 	async function onColorSearch(hex: string, where: 'explore' | 'library') {
 		if (where === 'library') return searchColorInLibrary(hex);
@@ -196,7 +207,7 @@
 	function onWindowKeydown(e: KeyboardEvent) {
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
-			searchOpen = true;
+			openLibrarySearch();
 		}
 	}
 	const isMac =
@@ -339,8 +350,10 @@
      since the page itself never scrolls). -->
 <Sidebar.Provider
 	bind:open={sidebarOpen}
-	class="h-dvh overflow-hidden"
-	style="--sidebar: color-mix(in srgb, var(--background) 60%, var(--muted) 40%);"
+	class="h-dvh overflow-hidden {selectedSave ? '' : 'md:[scrollbar-gutter:stable]'}"
+	style="--sidebar: color-mix(in srgb, var(--background) 60%, var(--muted) 40%); {selectedSave
+		? '--sidebar-width: clamp(12rem, 100vw - 36rem, 16rem);'
+		: ''}"
 >
 	<OrganizeSidebarLeft {selectedUri} {unsorted} />
 	<!-- The inset must stay a direct sibling of the sidebar: its gutter margins come
@@ -350,7 +363,9 @@
 	     div below, leaving it free to act as the column that the panel and the bulk
 	     bar stack inside. -->
 	<Sidebar.Inset
-		class="overflow-hidden bg-transparent md:mr-1! md:peer-data-[variant=inset]:rounded-none md:peer-data-[variant=inset]:shadow-none"
+		class="overflow-hidden bg-transparent {selectedSave
+			? 'md:mr-1!'
+			: 'md:mr-2!'} md:peer-data-[variant=inset]:rounded-none md:peer-data-[variant=inset]:shadow-none"
 	>
 		<!-- The rounded panel. flex-1, so when the bar slides in below it the panel
 		     shrinks to make room — the same reflow the sidebars cause horizontally.
@@ -358,11 +373,11 @@
 		     view is edge-to-edge, where rounded corners would just expose the page
 		     background behind them. -->
 		<div
-			class="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-2xl md:ring-1 md:ring-border/50 md:ring-inset"
+			class="@container/panel flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-[calc(1.25rem+--spacing(2))] md:ring-1 md:ring-border/50 md:ring-inset"
 		>
 			<header
 				data-organize-header
-				class="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b px-4 pt-[env(safe-area-inset-top)]"
+				class="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 px-4 pt-[env(safe-area-inset-top)] shadow-[inset_0_-1px_var(--border)] md:pr-2 md:@max-[27rem]/panel:grid md:@max-[27rem]/panel:h-auto md:@max-[27rem]/panel:grid-cols-[auto_auto_minmax(0,1fr)] md:@max-[27rem]/panel:gap-y-1 md:@max-[27rem]/panel:py-2"
 			>
 				<Sidebar.Trigger class="-ml-1" />
 				<Separator orientation="vertical" class="mr-1 data-[orientation=vertical]:h-4" />
@@ -372,7 +387,7 @@
 					<div class="flex min-w-0 items-center gap-2 text-sm font-medium">
 						<button
 							type="button"
-							onclick={() => (searchOpen = true)}
+							onclick={openLibrarySearch}
 							class="size-4 shrink-0 rounded-full border transition-transform hover:scale-110"
 							style="background-color: {colorSearch.hex}"
 							aria-label="Change color"
@@ -393,15 +408,12 @@
 						</button>
 					</div>
 				{:else if search}
-					<!-- A text search replaces the breadcrumb with this chip: it names the mode
-				     and shows the collection scope in words. The scope is live-editable via
-				     the filter (re-running the search without reopening the command); the
-				     query text and clear control live in the search field on the right. -->
 					<div class="flex min-w-0 items-center gap-2 text-sm font-medium">
 						<SearchIcon class="size-4 shrink-0 text-muted-foreground" />
-						<span class="truncate">Search results</span>
-						<span class="shrink-0 text-muted-foreground">·</span>
-						<span class="shrink-0 text-muted-foreground">{scopeLabel}</span>
+						<span class="hidden truncate @min-[42rem]:inline">Search results</span>
+						<span class="truncate @min-[42rem]:hidden">{search.query}</span>
+						<span class="shrink-0 text-muted-foreground @max-[26rem]:hidden">·</span>
+						<span class="shrink-0 text-muted-foreground @max-[26rem]:hidden">{scopeLabel}</span>
 						<Popover.Root>
 							<Popover.Trigger>
 								{#snippet child({ props })}
@@ -428,12 +440,10 @@
 								</Command.Root>
 							</Popover.Content>
 						</Popover.Root>
-						<!-- On mobile the search field (and its clear X) collapses to an icon,
-					     so the chip carries the clear control instead. -->
 						<button
 							type="button"
 							onclick={() => (searchQuery = null)}
-							class="rounded p-1 text-muted-foreground hover:bg-muted md:hidden"
+							class="rounded p-1 text-muted-foreground hover:bg-muted"
 							aria-label="Clear search"
 						>
 							<X class="size-3.5" />
@@ -515,7 +525,7 @@
 					<div class="flex min-w-0 items-center gap-2 text-sm font-medium">
 						<button
 							type="button"
-							onclick={() => (searchOpen = true)}
+							onclick={openLibrarySearch}
 							class="size-4 shrink-0 rounded-full border transition-transform hover:scale-110"
 							style="background-color: {colorSearch.hex}"
 							aria-label="Change color"
@@ -571,7 +581,7 @@
 					     own width rather than wrap the trail onto a second line or push the
 					     actions menu off-screen. -->
 						<Breadcrumb.Root class="min-w-0">
-							<Breadcrumb.List class="flex-nowrap">
+							<Breadcrumb.List class="flex-nowrap whitespace-nowrap">
 								{#if unsorted}
 									<Breadcrumb.Item>
 										<Breadcrumb.Link href="/organize">My library</Breadcrumb.Link>
@@ -581,11 +591,8 @@
 										<Breadcrumb.Page>Unsorted</Breadcrumb.Page>
 									</Breadcrumb.Item>
 								{:else if selected}
-									<!-- On mobile the ancestors collapse into a single "…" menu — always,
-								     even when "My library" is the only one, so the header keeps the
-								     same shape in a collection and in a section. Desktop shows the
-								     full trail. -->
-									<Breadcrumb.Item class="md:hidden">
+									<!-- Collapse ancestors when either sidebar leaves a narrow header. -->
+									<Breadcrumb.Item class="@min-[39rem]:hidden">
 										<DropdownMenu.Root>
 											<DropdownMenu.Trigger aria-label="Go to a parent collection">
 												<Breadcrumb.Ellipsis />
@@ -597,7 +604,7 @@
 												</DropdownMenu.Item>
 												{#if parent}
 													{@const p = parent}
-													<DropdownMenu.Item onSelect={() => goto(hrefFor(p.uri))}>
+													<DropdownMenu.Item onSelect={() => goto(organizeCollectionPath(p.uri))}>
 														<Folder />
 														<span class="truncate">{p.name}</span>
 													</DropdownMenu.Item>
@@ -605,13 +612,15 @@
 											</DropdownMenu.Content>
 										</DropdownMenu.Root>
 									</Breadcrumb.Item>
-									<Breadcrumb.Item class="hidden md:inline-flex">
+									<Breadcrumb.Item class="hidden @min-[39rem]:inline-flex">
 										<Breadcrumb.Link href="/organize">My library</Breadcrumb.Link>
 									</Breadcrumb.Item>
 									{#if parent}
-										<Breadcrumb.Separator class="hidden md:block" />
-										<Breadcrumb.Item class="hidden md:inline-flex">
-											<Breadcrumb.Link href={hrefFor(parent.uri)}>{parent.name}</Breadcrumb.Link>
+										<Breadcrumb.Separator class="hidden @min-[39rem]:block" />
+										<Breadcrumb.Item class="hidden @min-[39rem]:inline-flex">
+											<Breadcrumb.Link href={organizeCollectionPath(parent.uri)}
+												>{parent.name}</Breadcrumb.Link
+											>
 										</Breadcrumb.Item>
 									{/if}
 									<Breadcrumb.Separator />
@@ -634,10 +643,7 @@
 					</div>
 				{/if}
 
-				<!-- Right-hand cluster: the multi-select toggle then search. One `ml-auto` on
-			     the wrapper — putting it on both children strands the first one mid-header,
-			     since the earlier auto margin eats the free space before the later one sees it. -->
-				<div class="ml-auto flex shrink-0 items-center gap-1">
+				<div class="col-span-full ml-auto flex shrink-0 items-center gap-1 md:gap-2">
 					<!-- Multi-select toggle: enter/leave bulk-selection mode for the grid. -->
 					<Button
 						variant={selectMode ? 'default' : 'ghost'}
@@ -648,51 +654,33 @@
 						onclick={toggleSelectMode}
 					>
 						<ListChecks class="size-4" />
-						<span class="hidden md:inline">{selectMode ? 'Done' : 'Select'}</span>
+						<span class="hidden @min-[42rem]:inline">{selectMode ? 'Done' : 'Select'}</span>
 					</Button>
 
-					<!-- Search: icon-only on mobile (the field would crowd the header); on desktop
-				     a field whose text area opens the command dialog and whose X clears an
-				     active search and restores the collection grid. -->
-					<Button
-						variant="ghost"
-						size="icon"
-						class="shrink-0 md:hidden"
-						aria-label="Search your library"
-						onclick={() => (searchOpen = true)}
-					>
-						<SearchIcon />
-					</Button>
-					<div
-						class="hidden h-9 w-full max-w-64 items-center rounded-md border bg-background text-sm md:flex"
-					>
-						<button
-							type="button"
-							onclick={() => (searchOpen = true)}
-							class="flex min-w-0 flex-1 items-center gap-2 px-3 text-muted-foreground hover:text-foreground"
+					<div data-desktop-actions class="flex items-center gap-2">
+						<Button
+							bind:ref={searchTrigger}
+							variant="glass"
+							size="icon"
+							class="rounded-full {searchPill} @max-[42rem]:size-10! @max-[42rem]:px-0!"
+							aria-label="Search your library"
+							aria-keyshortcuts="Meta+k Control+k"
+							title="Search your library ({isMac ? '⌘' : 'Ctrl'} K)"
+							onclick={openLibrarySearch}
 						>
-							<SearchIcon class="size-4 shrink-0" />
-							<span class="truncate">{search ? search.query : 'Search your library…'}</span>
-							{#if !search}
-								<Kbd class="ml-auto hidden shrink-0 md:inline-flex">{isMac ? '⌘' : 'Ctrl'} K</Kbd>
-							{/if}
-						</button>
-						{#if search}
-							<button
-								type="button"
-								onclick={() => (searchQuery = null)}
-								class="mr-1 rounded p-1 text-muted-foreground hover:bg-muted"
-								aria-label="Clear search"
+							<SearchLensIcon class="size-4 md:size-[18px]" color={colorSearch?.hex} />
+							<span class="hidden min-w-0 truncate @min-[42rem]:block"
+								>{search?.query || 'Search library'}</span
 							>
-								<X class="size-3.5" />
-							</button>
-						{/if}
+						</Button>
+						<TopBar user={auth.user} actionsOnly inlineActions />
 					</div>
 				</div>
 			</header>
 
 			<OrganizeCanvas
 				{selectedUri}
+				parentUri={selected?.parentUri}
 				{unsorted}
 				{search}
 				{similar}
@@ -728,6 +716,9 @@
 			onSavesChange={(saves) => {
 				if (selection) selection.save.viewer = { ...(selection.save.viewer ?? {}), saves };
 			}}
+			onOriginUrlChange={(url) => {
+				if (selection) selection.save.originUrl = url ?? undefined;
+			}}
 			onOriginAtprotoRefChange={(ref) => {
 				if (selection) selection.save.originAtprotoRef = ref ?? undefined;
 			}}
@@ -740,11 +731,12 @@
 
 	<OrganizeSearchCommand
 		bind:open={searchOpen}
+		origin={searchOrigin}
 		collections={collections.items}
-		favourites={favouriteCollections.items}
-		initial={selectedUri ? [selectedUri] : []}
+		favourites={favouriteCollections.tree}
+		initial={search ? search.collections : selectedUri ? [selectedUri] : []}
 		initialText={searchQuery ?? ''}
-		canSearch={() => requireSupporter('library_search', () => (searchOpen = true))}
+		canSearch={() => requireSupporter('library_search', openLibrarySearch)}
 		onSearch={(q, cols) => {
 			// Text search is ephemeral; drop any find-similar or color search from the URL.
 			if (similarUri || colorParam) goto(sourceHref());

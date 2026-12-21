@@ -20,6 +20,11 @@
             "maximum": 100,
             "default": 25
           },
+          "autocomplete": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return up to three suggestions with one preview each. Exact names precede prefixes and other substring matches, then approximate save count breaks ties. Ignores cursor and does not paginate."
+          },
           "cursor": {
             "type": "string"
           }
