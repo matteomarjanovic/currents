@@ -1,4 +1,5 @@
 import XCTest
+import StoreKitTest
 
 final class ExploreTests: XCTestCase {
     @MainActor func testBrowseLiveFeedAndInlineRelated() throws {
@@ -145,13 +146,13 @@ final class ExploreTests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .phone {
             XCTAssertGreaterThan(creation.frame.minY, app.frame.height * 0.35)
         }
-        app.buttons["newCollectionParent"].tap()
-        app.buttons["Architecture"].tap()
+        XCTAssertFalse(app.buttons["newCollectionParent"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["Collection description"].firstMatch.exists)
         app.textFields["Collection name"].tap()
         app.textFields["Collection name"].typeText("Study")
         creation.buttons["Create"].tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        let created = app.buttons["Architecture / Study"]
+        let created = app.buttons["Study"]
         XCTAssertTrue(created.waitForExistence(timeout: 5))
         XCTAssertTrue(created.isEnabled)
         XCTAssertTrue((created.value as? String)?.contains("saved") == true)
@@ -516,6 +517,49 @@ final class ExploreTests: XCTestCase {
 
     }
 
+    @MainActor func testSupporterOptions() throws {
+        let store = try SKTestSession(configurationFileNamed: "Currents")
+        store.disableDialogs = true
+        store.clearTransactions()
+        defer { store.clearTransactions() }
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-apple"]
+        app.launch()
+        tab("Profile", in: app).tap()
+        app.buttons["Settings"].tap()
+        app.buttons["Subscription"].tap()
+        XCTAssertTrue(app.buttons["Subscribe"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["Restore purchases"].exists)
+        snapshot("StoreKit monthly")
+        let annual = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Yearly")).firstMatch
+        annual.tap()
+        XCTAssertTrue(annual.isSelected)
+        // Let the selection animation finish before capturing the review screenshot.
+        Thread.sleep(forTimeInterval: 0.5)
+        snapshot("StoreKit yearly")
+        try XCTSkipUnless(store.disableDialogs, "This simulator does not support local StoreKit purchases")
+        app.buttons["Subscribe"].tap()
+        XCTAssertTrue(app.buttons["Manage Apple subscription"].waitForExistence(timeout: 12))
+        snapshot("StoreKit purchase complete")
+    }
+
+    @MainActor func testAppleSubscription() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-apple", "--test-subscribed"]
+        app.launch()
+        tab("Profile", in: app).tap()
+        app.buttons["Settings"].tap()
+        app.buttons["Subscription"].tap()
+        XCTAssertTrue(app.buttons["Manage Apple subscription"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Subscribe"].exists)
+        snapshot("StoreKit active")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Account"].tap()
+        app.buttons["Delete account"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Manage Apple subscription"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "remaining paid time")).firstMatch.exists)
+    }
+
     @MainActor func testPrivacyAndSupportLinks() {
         let app = XCUIApplication()
         app.launchArguments = ["--test-library", "--staging"]
@@ -749,6 +793,214 @@ final class ExploreTests: XCTestCase {
         app.buttons["Sign out"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Welcome back"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.tabBars.firstMatch.exists)
+    }
+
+    @MainActor func testSharedPhotos() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-upload", "--test-share", "--test-share-photos"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Image details"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Photo Library"].exists)
+        app.buttons["Next"].tap()
+        app.buttons["Apply to all"].tap()
+        app.buttons["Next"].tap()
+        app.buttons["Architecture"].firstMatch.tap()
+        app.buttons["Interiors"].firstMatch.tap()
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Share closed"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testSharedTextLink() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-upload", "--test-profile-preview", "--test-share", "--test-share-text"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Image details"].waitForExistence(timeout: 10))
+        snapshot("Share details")
+        app.buttons["Next"].tap()
+        app.buttons["Create collection"].tap()
+        app.textFields["Collection name"].tap()
+        app.textFields["Collection name"].typeText("New collection")
+        let description = app.descendants(matching: .any)["Collection description"].firstMatch
+        description.tap()
+        description.typeText("Design ideas")
+        app.buttons["Create"].tap()
+        let save = app.navigationBars.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Share closed"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testSharedWebpage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-upload", "--test-profile-preview", "--test-share"]
+        app.launch()
+        let tile = app.buttons["uploadImage-1"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.press(forDuration: 1)
+        XCTAssertTrue(app.staticTexts["0 selected"].exists)
+        tile.tap()
+        snapshot("Share selection")
+        app.buttons["Next"].tap()
+        let alt = app.descendants(matching: .any)["uploadAlt"].firstMatch
+        alt.tap()
+        alt.typeText("Glazed teapot")
+        let note = app.textFields["Add a note"]
+        note.tap()
+        note.typeText("Morning tea")
+        app.buttons["Next"].tap()
+        app.buttons["uploadUnsorted"].tap()
+        snapshot("Share destination")
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Share closed"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor private func openUpload() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-library", "--test-upload", "--test-profile-preview"]
+        app.launch()
+        tab("Organize", in: app).tap()
+        app.buttons["Add"].tap()
+        app.buttons["Upload images"].tap()
+        XCTAssertTrue(app.buttons["Web URL"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Photo Library"].exists)
+        XCTAssertFalse(app.buttons["Browse Files"].exists)
+        XCTAssertGreaterThan(app.navigationBars["Upload images"].frame.minY, app.frame.height * 0.5)
+        snapshot("Upload sources")
+        return app
+    }
+
+    @MainActor private func uploadFromWeb(_ url: String) -> XCUIApplication {
+        let app = openUpload()
+        app.buttons["Web URL"].tap()
+        let field = app.textFields["Website or image URL"]
+        field.tap()
+        field.typeText(url)
+        app.buttons["Find images"].tap()
+        return app
+    }
+
+    @MainActor func testPhotoUpload() throws {
+        let app = openUpload()
+        app.buttons["Photo Library"].tap()
+        let image = app.images["PXGGridLayout-Info"].firstMatch
+        guard image.waitForExistence(timeout: 8) else { throw XCTSkip("Requires a simulator with a photo in the system picker.") }
+        // The system Photos picker exposes the image as a non-hittable accessibility element.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: image.frame.midX, dy: image.frame.midY)).tap()
+        let second = app.images.matching(identifier: "PXGGridLayout-Info").element(boundBy: 1)
+        if second.exists {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: second.frame.midX, dy: second.frame.midY)).tap()
+        }
+        let done = app.navigationBars["Photos"].buttons["Done"]
+        done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.navigationBars["Image details"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.navigationBars["Select images"].exists)
+        snapshot("Upload photo details")
+        app.buttons["Next"].tap()
+        if app.navigationBars["Content labels"].waitForExistence(timeout: 2) {
+            app.buttons["Next"].tap()
+        }
+        app.buttons["uploadUnsorted"].tap()
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testUploadDismissal() {
+        let app = uploadFromWeb("https://example.com/gallery")
+        let first = app.buttons["uploadImage-0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.tap()
+        XCTAssertLessThan(app.navigationBars["Select images"].frame.minY, app.frame.height * 0.25)
+        snapshot("Unedited selection")
+        func pullDown(_ title: String) {
+            let start = app.navigationBars[title].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+            start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        }
+        pullDown("Select images")
+        XCTAssertTrue(app.buttons["Upload images"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        app.buttons["Add"].tap()
+        app.buttons["Upload images"].tap()
+        app.buttons["Web URL"].tap()
+        let field = app.textFields["Website or image URL"]
+        field.tap()
+        field.typeText("https://example.com/single")
+        app.buttons["Find images"].tap()
+        let alt = app.descendants(matching: .any)["uploadAlt"].firstMatch
+        XCTAssertTrue(alt.waitForExistence(timeout: 5))
+        XCTAssertLessThan(app.navigationBars["Image details"].frame.minY, app.frame.height * 0.25)
+        alt.tap()
+        alt.typeText("Blue poster")
+        app.navigationBars["Image details"].tap()
+        snapshot("Edited selection")
+        pullDown("Image details")
+        XCTAssertTrue(app.alerts.buttons["Keep editing"].waitForExistence(timeout: 4))
+        snapshot("Discard confirmation")
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertTrue(app.navigationBars["Image details"].exists)
+        XCTAssertEqual(alt.value as? String, "Blue poster")
+        pullDown("Image details")
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testSingleImageUpload() {
+        let app = uploadFromWeb("https://example.com/single")
+        XCTAssertTrue(app.navigationBars["Image details"].waitForExistence(timeout: 8))
+        app.buttons["Content labels"].tap()
+        XCTAssertTrue(app.switches["Nudity"].waitForExistence(timeout: 4))
+        app.buttons["Next"].tap()
+        app.buttons["Create collection"].tap()
+        app.textFields["Collection name"].tap()
+        app.textFields["Collection name"].typeText("New collection")
+        let description = app.descendants(matching: .any)["Collection description"].firstMatch
+        description.tap()
+        description.typeText("Design ideas")
+        snapshot("New collection description")
+        app.buttons["Create"].tap()
+        let save = app.navigationBars.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        let progress = app.staticTexts["Saved 0 of 1"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 3))
+        app.navigationBars["Save in…"].swipeDown()
+        XCTAssertTrue(progress.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testUploadFlow() {
+        let app = uploadFromWeb("https://example.com/gallery")
+        let first = app.buttons["uploadImage-0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.press(forDuration: 1.8)
+        XCTAssertTrue(app.staticTexts["0 selected"].exists)
+        first.tap()
+        app.buttons["uploadImage-1"].tap()
+        XCTAssertTrue(app.staticTexts["2 selected"].exists)
+        snapshot("Upload selection")
+        app.buttons["Next"].tap()
+        let alt = app.descendants(matching: .any)["uploadAlt"].firstMatch
+        XCTAssertTrue(alt.waitForExistence(timeout: 4))
+        snapshot("Upload details")
+        alt.tap()
+        alt.typeText("Blue poster")
+        app.buttons["Next"].tap()
+        app.buttons["Apply to all"].tap()
+        snapshot("Upload labels")
+        app.buttons["Next"].tap()
+        app.buttons["Architecture"].firstMatch.tap()
+        app.buttons["Interiors"].firstMatch.tap()
+        snapshot("Upload destination")
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.alerts.buttons["OK"].waitForExistence(timeout: 5))
+        app.alerts.buttons["OK"].tap()
+        app.navigationBars.buttons["Retry"].tap()
+        XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 8))
     }
 
     @MainActor func testPinterestImportFromOrganize() {
@@ -1326,16 +1578,9 @@ final class ExploreTests: XCTestCase {
 
         app.buttons["Add"].tap()
         app.buttons["Upload images"].tap()
-        let upload = app.navigationBars["Add an image"]
+        let upload = app.navigationBars["Upload images"]
         XCTAssertTrue(upload.waitForExistence(timeout: 8))
-        let saveImage = upload.buttons["Save"]
-        XCTAssertFalse(saveImage.isEnabled)
-        let url = app.textFields["Or paste an image URL"]
-        url.tap()
-        url.typeText("https://preview.example.invalid/0")
-        saveImage.tap()
-        XCTAssertTrue(upload.buttons["Done"].waitForExistence(timeout: 8))
-        upload.buttons["Done"].tap()
+        upload.buttons["Cancel"].tap()
         XCTAssertTrue(upload.waitForNonExistence(timeout: 8))
 
         tab("Profile", in: app).tap()

@@ -66,7 +66,15 @@
 				<section class="space-y-3">
 					<h2 class="text-lg font-semibold text-foreground">Subscriptions and refunds</h2>
 					<p>
-						For billing questions or refund requests, email
+						For App Store purchases, <a
+							class="underline underline-offset-4"
+							href="https://apps.apple.com/account/subscriptions">manage your subscription</a
+						>
+						or
+						<a class="underline underline-offset-4" href="https://reportaproblem.apple.com/"
+							>request a refund</a
+						>
+						through Apple. For web billing questions or refund requests, email
 						<a class="underline underline-offset-4" href="mailto:refunds@currents.is"
 							>refunds@currents.is</a
 						>. Include the email address used at checkout and your order number if available. Read
@@ -74,7 +82,7 @@
 						for eligibility and details.
 					</p>
 					<p>
-						To manage or cancel a Supporter subscription, open
+						To manage or cancel a web subscription, open
 						<strong>Settings → Subscription → Manage</strong> in Currents to access your Polar billing
 						portal.
 					</p>

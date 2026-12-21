@@ -34,7 +34,7 @@ struct CollectionActions<Content: View>: View {
             .sheet(isPresented: Binding(get: { !actionSheet.isEmpty }, set: { if !$0 { actionSheet = "" } })) {
                 NavigationStack {
                     if actionSheet == "Section" {
-                        NewCollectionView(items: [], fixedParent: collection) { section in
+                        NewCollectionView(api: session.api, message: { session.message(for: $0) }, fixedParent: collection) { section in
                             nav.newCollections[section.uri] = section
                             actionSheet = ""
                         }

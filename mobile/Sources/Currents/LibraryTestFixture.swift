@@ -7,8 +7,10 @@ final class LibraryTestFixture: URLProtocol {
     static let slowStart = ProcessInfo.processInfo.arguments.contains("--test-slow-start")
     static let actor = Actor(did: "did:example:library", handle: "library.example", avatar: "https://preview.example.invalid/0", displayName: "Library")
 
+    private static var uploadAttempts: [String] = []
     private static var recentSearches = ["ocean waves", "woodland"]
     private static var blocked = false
+    private static var applePurchased = ProcessInfo.processInfo.arguments.contains("--test-subscribed")
     private static let root = "at://did:example:library/is.currents.feed.collection/"
     private static let importLock = NSLock()
     private static var importID = ""
@@ -73,6 +75,37 @@ final class LibraryTestFixture: URLProtocol {
                 "description": "Finding green spaces and quiet corners in the city.",
                 "followersCount": 2, "followsCount": 4]
             switch url.lastPathComponent {
+            case "me":
+                payload = ["did": Self.actor.did, "handle": Self.actor.handle, "avatar": Self.actor.avatar ?? ""]
+            case "extract-images":
+                let single = requestBody().map { String(decoding: $0, as: UTF8.self).contains("single") } ?? false
+                payload = ["images": (single ? ["1"] : ["1", "2", "3", "1"]).map { "https://preview.example.invalid/" + $0 }]
+            case "save" where ProcessInfo.processInfo.arguments.contains("--test-upload"):
+                let form = requestBody().map { String(decoding: $0, as: UTF8.self) } ?? ""
+                if ProcessInfo.processInfo.arguments.contains("--test-share") {
+                    let local = ProcessInfo.processInfo.arguments.contains("--test-share-photos")
+                    if ProcessInfo.processInfo.arguments.contains("--test-share-text") {
+                        if !form.contains("https://example.com/single") || !form.contains(Self.root + "new") { statusOverride = 400 }
+                    } else if local {
+                        if !form.contains("Content-Type: image/") || !form.contains("nudity") || !form.contains(Self.root + "section") { statusOverride = 400 }
+                    } else if !form.contains("https://example.com/gallery") || !form.contains("https://preview.example.invalid/2") ||
+                                !form.contains("Glazed teapot") || !form.contains("Morning tea") { statusOverride = 400 }
+                } else if form.contains("filename=\"photo\"") {
+                    if !form.contains("Content-Type: image/") { statusOverride = 400 }
+                } else if form.contains("example.com/single") {
+                    // Keep the mock request in flight for the sheet dismissal test.
+                    Thread.sleep(forTimeInterval: 4)
+                    if !form.contains(Self.root + "new") { statusOverride = 400 }
+                } else {
+                    let first = form.contains("invalid/1")
+                    Self.uploadAttempts.append(first ? "1" : "2")
+                    if !form.contains("https://preview.example.invalid/") || !form.contains("example.com") ||
+                        !form.contains("nudity") || !form.contains(Self.root + "section") ||
+                        first != form.contains("Blue poster") { statusOverride = 400 }
+                    else if Self.uploadAttempts == ["1", "2"] { statusOverride = 429 }
+                    else if Self.uploadAttempts != ["1"] && Self.uploadAttempts != ["1", "2", "2"] { statusOverride = 400 }
+                }
+                payload = ["uri": "at://did:example:library/is.currents.feed.save/added"]
             case "deactivate" where url.path == "/api/account/deactivate":
                 statusOverride = 204
                 payload = [:]
@@ -296,6 +329,26 @@ final class LibraryTestFixture: URLProtocol {
                 payload = ["saves": [image]] // TAP has yet to index newly written memberships.
             case "save-suggestions": payload = ["suggestions": [Self.image["uri"] as! String: Self.root + "1"]]
             case "preferences": payload = ["defaultFeed": "general", "saveSuggestionMode": "recommended"]
+            case "account" where url.path == "/api/apple/account":
+                payload = ["appAccountToken": "509fc12b-d9d1-411c-baa7-e72c85faf895"]
+            case "transactions" where url.path == "/api/apple/transactions":
+                let fields = requestBody().flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+                let parts = fields?["signedTransactionInfo"]?.split(separator: ".") ?? []
+                if parts.count == 3 {
+                    var encoded = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                    while encoded.count % 4 != 0 { encoded.append("=") }
+                    if let data = Data(base64Encoded: encoded),
+                       let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       info["environment"] as? String == "Xcode",
+                       (info["appAccountToken"] as? String)?.lowercased() == "509fc12b-d9d1-411c-baa7-e72c85faf895",
+                       info["productId"] as? String == "is.currents.app.pro.yearly" {
+                        Self.applePurchased = true
+                    }
+                }
+                statusOverride = Self.applePurchased ? 204 : 400
+                payload = [:]
+            case "status" where url.path == "/api/supporter/status" && ProcessInfo.processInfo.arguments.contains("--test-apple"):
+                payload = ["subscribed": Self.applePurchased, "storeKit": true, "apple": Self.applePurchased, "polar": false]
             case "status" where url.path == "/api/supporter/status":
                 let trial = ProcessInfo.processInfo.arguments.contains("--test-color-trial")
                 payload = ["subscribed": !trial, "active": !trial, "colorTrialsLeft": trial ? 5 : 0]
@@ -321,7 +374,12 @@ final class LibraryTestFixture: URLProtocol {
                     payload = [:]
                 }
             case "bulk": payload = ["applied": 1, "skipped": 0, "failed": 0]
-            case "collection" where !testingPinterest: payload = ["uri": Self.root + "new"]
+            case "collection" where !testingPinterest:
+                if ProcessInfo.processInfo.arguments.contains("--test-upload") {
+                    let form = requestBody().map { String(decoding: $0, as: UTF8.self) } ?? ""
+                    if !form.contains("description=Design%20ideas") || !form.contains("parent=&") { statusOverride = 400 }
+                }
+                payload = ["uri": Self.root + "new"]
             case "favourite": payload = ["uri": "at://did:example:library/is.currents.graph.favourite/fixture-star"]
             case "resave": payload = ["uri": "at://did:example:library/is.currents.feed.save/new-" + UUID().uuidString]
             default:

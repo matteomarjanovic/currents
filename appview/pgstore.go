@@ -26,7 +26,8 @@ import (
 var migrationsFS embed.FS
 
 type PgStoreConfig struct {
-	DSN string
+	AppleEnvironment string
+	DSN              string
 
 	SessionExpiryDuration     time.Duration
 	SessionInactivityDuration time.Duration
@@ -1056,18 +1057,19 @@ func (m *PgStore) UpsertPolarSubscription(ctx context.Context, sub PolarSubscrip
 	return err
 }
 
-// HasSupporterSubscription reports whether the DID has a subscription in an
-// access-granting status. past_due keeps access while Polar retries payment;
-// a mid-period cancel stays `active` (with ends_at set) until it takes
-// effect, so it needs no special case.
+// Keep the two providers separate for billing and combine them only for access.
+func (m *PgStore) supporterProviders(ctx context.Context, did string) (polar, apple bool, err error) {
+	err = m.pool.QueryRow(ctx, `
+        SELECT count(*) FILTER (WHERE provider='Polar') > 0,
+               count(*) FILTER (WHERE provider=$2) > 0
+        FROM supporter_access WHERE did=$1
+    `, did, m.cfg.AppleEnvironment).Scan(&polar, &apple)
+	return
+}
+
 func (m *PgStore) HasSupporterSubscription(ctx context.Context, did string) (bool, error) {
-	var ok bool
-	err := m.pool.QueryRow(ctx,
-		`SELECT EXISTS (
-		   SELECT 1 FROM polar_subscription
-		   WHERE did = $1 AND status IN ('active', 'trialing', 'past_due')
-		 )`, did).Scan(&ok)
-	return ok, err
+	polar, apple, err := m.supporterProviders(ctx, did)
+	return polar || apple, err
 }
 
 // GetPolarCustomerID returns the Polar customer id from the DID's most
@@ -1094,9 +1096,9 @@ func (m *PgStore) SupporterDIDs(ctx context.Context, dids []string) (map[string]
 		return out, nil
 	}
 	rows, err := m.pool.Query(ctx, `
-		SELECT DISTINCT did FROM polar_subscription
-		WHERE did = ANY($1) AND status IN ('active', 'trialing', 'past_due')
-	`, dids)
+		SELECT DISTINCT did FROM supporter_access
+		WHERE did = ANY($1) AND provider IN ('Polar',$2)
+	`, dids, m.cfg.AppleEnvironment)
 	if err != nil {
 		return nil, err
 	}
@@ -1147,15 +1149,15 @@ func (m *PgStore) CountUsers(ctx context.Context) (int, error) {
 }
 
 // CountSupportersByProduct returns the number of paid access-granting
-// subscriptions per Polar product id — the public transparency numbers on the
+// subscriptions per product id — the public transparency numbers on the
 // support page.
 // The client maps product ids to dollar amounts (it knows the configured ids).
 func (m *PgStore) CountSupportersByProduct(ctx context.Context) (map[string]int, error) {
 	rows, err := m.pool.Query(ctx, `
-		SELECT product_id, count(*) FROM polar_subscription
-		WHERE status IN ('active', 'trialing', 'past_due') AND NOT complimentary
+		SELECT product_id, count(*) FROM supporter_access
+		WHERE provider IN ('Polar',$1) AND NOT complimentary
 		GROUP BY product_id
-	`)
+	`, m.cfg.AppleEnvironment)
 	if err != nil {
 		return nil, err
 	}
@@ -1177,9 +1179,9 @@ func (m *PgStore) CountSupportersByProduct(ctx context.Context) (map[string]int,
 func (m *PgStore) CountSupporters(ctx context.Context) (int, error) {
 	var n int
 	err := m.pool.QueryRow(ctx, `
-		SELECT count(DISTINCT did) FROM polar_subscription
-		WHERE status IN ('active', 'trialing', 'past_due') AND NOT complimentary
-	`).Scan(&n)
+		SELECT count(DISTINCT did) FROM supporter_access
+		WHERE provider IN ('Polar',$1) AND NOT complimentary
+	`, m.cfg.AppleEnvironment).Scan(&n)
 	return n, err
 }
 
@@ -1276,6 +1278,7 @@ func (m *PgStore) removeAccount(ctx context.Context, did, keepSessionID, receipt
 		`DELETE FROM import_upload_budget WHERE owner_did = $1`,
 		`UPDATE jetstream_repo SET billing_deleted_at=now() WHERE did=$1`,
 		`DELETE FROM polar_subscription WHERE did = $1`,
+		`DELETE FROM apple_account WHERE did = $1`,
 		`DELETE FROM admin WHERE did = $1`,
 		`DELETE FROM moderator WHERE did = $1`,
 	} {

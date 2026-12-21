@@ -87,13 +87,21 @@ struct LibraryView: View {
         } message: { Text(sortProblem ?? "") }
         .sheet(isPresented: Binding(get: { !action.isEmpty }, set: { if !$0 { action = "" } })) {
             if action == "Upload" {
+                #if os(iOS) && !SKIP
+                ImageUploadFlow(items: items, viewer: viewer, api: session.api, prefs: session.prefs,
+                    message: { session.message(for: $0) }, created: { nav.newCollections[$0.uri] = $0 },
+                    completed: { count in
+                        nav.saveNotice = SaveNotice(message: count == 1 ? "Image saved" : "\(count) images saved", success: true)
+                    }, changed: { Task { await refreshCollections() } })
+                #else
                 NavigationStack { UploadView(items: items) }
+                #endif
             } else if action == "Pinterest" {
                 NavigationStack { PinterestImportView(viewerDID: viewer.did) }
                     .onDisappear { Task { await refresh(reload: true) } }
             } else {
                 NavigationStack {
-                    NewCollectionView(items: items) { item in
+                    NewCollectionView(api: session.api, message: { session.message(for: $0) }) { item in
                         nav.newCollections[item.uri] = item
                         items.append(item)
                         action = ""
@@ -109,7 +117,7 @@ struct LibraryView: View {
     }
 
     private var allSaves: some View {
-        Gallery(endpoint: "getLibrarySaves", query: [], empty: "No saves here yet.", organizing: true)
+        Gallery(endpoint: "getLibrarySaves", query: [], empty: "No saves here yet.", refreshRevision: unsortedRevision, organizing: true)
     }
 
     @ViewBuilder private var collections: some View {
@@ -265,72 +273,7 @@ struct CollectionSectionRail: View {
     }
 }
 
-struct NewCollectionView: View {
-    let items: [CollectionItem]
-    var saveAfterCreating = false
-    var fixedParent: CollectionItem? = nil
-    let created: (CollectionItem) -> Void
-    @Environment(Session.self) private var session
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var parent = ""
-    @State private var busy = false
-    @State private var problem: String?
-
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        Form {
-            TextField("Collection name", text: $name)
-                .submitLabel(.done).onSubmit { create() }
-            if let fixedParent {
-                LabeledContent("Collection", value: fixedParent.name)
-            } else {
-                Picker("Location", selection: $parent) {
-                    Text("My library").tag("")
-                    ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
-                        Text(item.name).tag(item.uri)
-                    }
-                }.accessibilityIdentifier("newCollectionParent")
-            }
-            if saveAfterCreating {
-                Text("The image will be saved to this collection.").font(.footnote).foregroundStyle(.secondary)
-            }
-            if let problem { Text(problem) }
-        }
-        .disabled(busy)
-        .navigationTitle(fixedParent == nil ? "New collection" : "New section")
-        .inlineTitle()
-        .toolbar {
-            if !saveAfterCreating {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(busy ? "Creating…" : "Create", action: create)
-                    .sheetConfirmationStyle().disabled(trimmedName.isEmpty || busy)
-            }
-        }
-        .interactiveDismissDisabled(busy)
-    }
-
-    private func create() {
-        let name = trimmedName
-        guard !name.isEmpty, !busy else { return }
-        busy = true
-        problem = nil
-        Task {
-            defer { busy = false }
-            do { created(try await session.api.createCollection(name, parent: fixedParent?.uri ?? parent)) }
-            catch { problem = session.message(for: error) }
-        }
-    }
-}
-
-func destinationName(_ item: CollectionItem, among items: [CollectionItem]) -> String {
-    if let parent = items.first(where: { $0.uri == item.parentUri }) { return parent.name + " / " + item.name }
-    return item.name
-}
-
+#if !os(iOS) || SKIP
 struct UploadView: View {
     let items: [CollectionItem]
     @Environment(Session.self) private var session
@@ -403,3 +346,4 @@ struct UploadView: View {
         } catch { problem = session.message(for: error) }
     }
 }
+#endif

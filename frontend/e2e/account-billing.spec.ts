@@ -53,3 +53,31 @@ test('a newly detected subscription requires a second confirmation', async ({ pa
 	await alert.getByRole('button', { name: 'Delete account' }).click();
 	await expect.poll(() => requests).toEqual([false, true]);
 });
+
+test('Apple subscribers manage renewal with Apple and never cancel Polar on deletion', async ({
+	page
+}) => {
+	await page.route('https://api-dev.currents.is/**', async (route) => {
+		const path = new URL(route.request().url()).pathname;
+		if (path === '/api/me')
+			return route.fulfill({ json: { did: 'did:plc:test', handle: 'test.example' } });
+		if (path === '/api/supporter/status')
+			return route.fulfill({ json: { subscribed: true, active: true, apple: true, polar: false } });
+		if (path === '/api/account/delete') return route.fulfill({ status: 202, json: { ok: true } });
+		return route.fulfill({ json: { seen: [], collections: [] } });
+	});
+	await page.goto('/settings/subscription');
+	await expect(page.getByRole('link', { name: 'Manage Apple subscription' })).toHaveAttribute(
+		'href',
+		'https://apps.apple.com/account/subscriptions'
+	);
+	await expect(page.getByText('Billed monthly')).toHaveCount(0);
+	await page.goto('/settings/account');
+	await page.getByRole('button', { name: 'Delete account', exact: true }).click();
+	const alert = page.getByRole('alertdialog');
+	await expect(alert.getByText('Deleting your account won’t cancel Apple billing.')).toBeVisible();
+	await expect(alert.getByText('Your Supporter subscription will end immediately.')).toHaveCount(0);
+	const sent = page.waitForRequest((r) => r.url().endsWith('/api/account/delete'));
+	await alert.getByRole('button', { name: 'Delete account' }).click();
+	expect((await sent).postDataJSON().cancelSupporter).toBe(false);
+});

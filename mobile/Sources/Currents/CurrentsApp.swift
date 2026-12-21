@@ -11,14 +11,26 @@ public struct CurrentsRootView: View {
 
     public init() {}
 
+    private func mainContent(_ viewer: Actor) -> some View {
+        ContentView(nav: navigation).id(viewer.did)
+            .sheet(isPresented: $incoming.presented) {
+                NavigationStack { SharedImagesView(share: incoming) }
+            }
+    }
+
     public var body: some View {
         Group {
             if session.ready {
                 if let viewer = session.viewer {
-                    ContentView(nav: navigation).id(viewer.did)
-                        .sheet(isPresented: $incoming.presented) {
-                            NavigationStack { SharedImagesView(share: incoming) }
-                        }
+                    #if DEBUG && os(iOS) && targetEnvironment(simulator)
+                    if LibraryTestFixture.enabled && ProcessInfo.processInfo.arguments.contains("--test-share") {
+                        ShareFixtureView()
+                    } else {
+                        mainContent(viewer)
+                    }
+                    #else
+                    mainContent(viewer)
+                    #endif
                 } else if let receipt = session.deletionReceipt {
                     DeletionStatusView(receipt: receipt)
                 } else {
@@ -44,6 +56,12 @@ public struct CurrentsRootView: View {
             else { navigation = MobileNavigation() }
         }
         #if os(iOS) && !SKIP
+        .task(id: session.viewer?.did) {
+            await AppleSubscriptions.observe(session: session)
+        }
+        .task(id: session.viewer?.did) {
+            if session.viewer != nil { await AppleSubscriptions.retryUnfinished(api: session.api) }
+        }
         .task(id: phase) {
             guard phase == .active, let viewer = session.viewer else { return }
             #if DEBUG && targetEnvironment(simulator)

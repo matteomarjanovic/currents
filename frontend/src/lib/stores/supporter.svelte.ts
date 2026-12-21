@@ -12,6 +12,8 @@ import type { SupporterFeature } from '$lib/analytics';
 export const supporter = $state({
 	active: false,
 	subscribed: false,
+	apple: false,
+	polar: false,
 	// What's left of the color-search trial allowance (see requireColorSearch).
 	// Only meaningful while `active` is false — the server reports 0 otherwise.
 	colorTrialsLeft: 0,
@@ -81,10 +83,14 @@ export async function loadSupporterStatus() {
 		const data = (await res.json()) as {
 			active?: boolean;
 			subscribed?: boolean;
+			apple?: boolean;
+			polar?: boolean;
 			colorTrialsLeft?: number;
 		};
 		supporter.active = data.active === true;
 		supporter.subscribed = data.subscribed === true;
+		supporter.apple = data.apple === true;
+		supporter.polar = data.polar ?? (supporter.subscribed && !supporter.apple);
 		supporter.colorTrialsLeft = data.colorTrialsLeft ?? 0;
 		supporter.loaded = true;
 	} catch {

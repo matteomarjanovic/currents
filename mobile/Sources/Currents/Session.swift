@@ -3,11 +3,12 @@ import Observation
 import SkipKeychain
 
 @MainActor @Observable final class Session {
-    static let key = CurrentsAPI.staging ? "is.currents.app.staging-session" : "is.currents.app.native-session"
+    static let key = CurrentsAPI.sessionKey
     private var token: String?
     var viewer: Actor?
     var prefs = Moderation.guest
     var deletionReceipt: String?
+    var billingRevision = 0
     var ready = false
     var problem: String?
     var api: CurrentsAPI { CurrentsAPI(token: token) }
@@ -34,6 +35,12 @@ import SkipKeychain
             #if SKIP
             try migrateAndroidSession(Self.key)
             #elseif os(iOS)
+            #if DEBUG
+            let environment = CurrentsAPI.staging ? "staging" : "production"
+            if try Keychain.shared.string(forKey: CurrentsAPI.shareEnvironmentKey) != environment {
+                try Keychain.shared.set(environment, forKey: CurrentsAPI.shareEnvironmentKey, access: .unlockedThisDeviceOnly)
+            }
+            #endif
             if !CurrentsAPI.staging { try migrateShareCredential() }
             #endif
             deletionReceipt = try Keychain.shared.string(forKey: Self.key + ".deletion")

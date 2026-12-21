@@ -36,8 +36,9 @@
 			<Card.Header class="gap-3">
 				<Card.Title class="text-3xl leading-tight">Terms of Service</Card.Title>
 				<Card.Description>
-					Last updated July 2, 2026. These Terms apply to the hosted Currents service, including the
-					web app, mobile apps, browser extension, APIs, appview, and related infrastructure.
+					Last updated December 18, 2026. These Terms apply to the hosted Currents service,
+					including the web app, mobile apps, browser extension, APIs, appview, and related
+					infrastructure.
 				</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-8 text-sm leading-6 text-foreground/90 md:text-[15px]">
@@ -164,11 +165,12 @@
 						saving and collecting experience remains free.
 					</p>
 					<p>
-						The Supporter tier costs <strong>$7 per month</strong> or <strong>$70 per year</strong>.
-						The exact amount, including any applicable taxes, is shown at checkout before you pay.
+						On the web, the Supporter tier costs <strong>$7 per month</strong> or
+						<strong>$70 per year</strong>. The exact amount, including any applicable taxes, is
+						shown at checkout before you pay.
 					</p>
 					<p>
-						Payments are processed by
+						Web payments are processed by
 						<a
 							class="underline underline-offset-4"
 							href="https://polar.sh"
@@ -184,8 +186,13 @@
 						>.
 					</p>
 					<p>
-						Subscriptions <strong>renew automatically</strong> at the end of each billing period
-						(monthly or yearly) until canceled. You can cancel anytime from
+						Subscriptions <strong>renew automatically</strong> at the end of each billing period (monthly
+						or yearly) until canceled. App Store prices appear in your local currency before purchase.
+						Manage App Store subscriptions through your Apple Account. Deleting your Currents account
+						does not stop Apple billing.
+					</p>
+					<p>
+						For web subscriptions, cancel from
 						<em>Settings → Subscription → Manage</em>, which opens your Polar billing portal — the
 						same place to update your payment method and download invoices. Cancellation takes
 						effect at the end of the current paid period, and you keep Supporter features until
@@ -201,14 +208,18 @@
 				<section class="space-y-3">
 					<h2 class="text-lg font-semibold text-foreground">10. Refunds</h2>
 					<p>
-						We offer a full refund of your <strong>first payment within 14 days</strong> of the
-						initial purchase, and renewal charges can be refunded if you contact us within
+						For App Store purchases, request a refund through
+						<a class="underline underline-offset-4" href="https://reportaproblem.apple.com/"
+							>Apple</a
+						>. For web purchases, we offer a full refund of your
+						<strong>first payment within 14 days</strong>
+						of the initial purchase, and renewal charges can be refunded if you contact us within
 						<strong>14 days</strong> of the charge. The full policy, including how to request a
 						refund, is our
 						<a class="underline underline-offset-4" href={resolve('refunds')}>Refund Policy</a>.
 					</p>
 					<p>
-						To request a refund, email
+						To request a web purchase refund, email
 						<a class="underline underline-offset-4" href="mailto:refunds@currents.is"
 							>refunds@currents.is</a
 						>

@@ -94,7 +94,7 @@ struct ImageActions: View {
                         list(parent: nil).navigationTitle(step == "copy" ? "Copy to collection" : "Move to collection").inlineTitle()
                     }
                     else if step == "create" {
-                        NewCollectionView(items: items, saveAfterCreating: true) { item in
+                        NewCollectionView(api: session.api, message: { session.message(for: $0) }, saveAfterCreating: true) { item in
                             nav.newCollections[item.uri] = item
                             items.append(item)
                             suggestion = item.uri

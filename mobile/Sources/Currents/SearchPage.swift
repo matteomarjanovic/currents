@@ -84,6 +84,9 @@ struct SearchPage: View {
         .task(id: session.viewer?.did ?? "") {
             if library != nil { await loadStatus() }
         }
+        .onChange(of: session.billingRevision) { _, _ in
+            if !filters.isEmpty { Task { await loadStatus() } }
+        }
         .task(id: nav.mode) {
             if nav.mode == .search && library == nil {
                 await historyWrite?.value
@@ -432,6 +435,11 @@ struct SearchPage: View {
             if !filters.isEmpty && color.isEmpty && status?.allowsSupporterFeatures == false {
                 VStack(spacing: 10) {
                     Label("Supporter feature", systemImage: "lock").font(.headline)
+                    #if os(iOS) && !SKIP
+                    if status?.storeKit == true {
+                        NavigationLink("View plans") { SubscriptionSettings() }.buttonStyle(.bordered)
+                    }
+                    #endif
                     Text("Searching your library by text is available to Currents supporters.")
                         .foregroundStyle(.secondary)
                 }

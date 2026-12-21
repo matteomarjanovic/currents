@@ -1,17 +1,26 @@
 import Foundation
 #if os(iOS) && !SKIP
 import ImageIO
+import UniformTypeIdentifiers
 import UIKit
 #endif
 
 struct CurrentsAPI {
     let token: String?
 
-    #if os(iOS) && DEBUG && targetEnvironment(simulator)
+    #if os(iOS) && DEBUG
+    // Extensions run in a separate process and don't inherit the app's launch arguments.
+    static let shareEnvironmentKey = "is.currents.app.debug-share-environment"
+    #if SHARE_EXTENSION
+    static let staging = ShareViewController.keychainString(shareEnvironmentKey) == "staging"
+    #else
     static let staging = ProcessInfo.processInfo.arguments.contains("--staging")
+    #endif
     #else
     static let staging = false
     #endif
+
+    static let sessionKey = staging ? "is.currents.app.staging-session" : "is.currents.app.native-session"
 
     static func address(_ path: String, _ query: [URLQueryItem] = []) -> URL {
         var parts = URLComponents(string: staging ? "https://dev.currents.is" : "https://currents.is")!
@@ -36,7 +45,7 @@ struct CurrentsAPI {
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        #if os(iOS) && DEBUG && targetEnvironment(simulator)
+        #if os(iOS) && DEBUG && targetEnvironment(simulator) && !SHARE_EXTENSION
         if LibraryTestFixture.enabled { config.protocolClasses = [LibraryTestFixture.self] }
         #endif
         config.httpShouldSetCookies = false
@@ -59,6 +68,15 @@ struct CurrentsAPI {
         let (data, response) = try await Self.session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
+            if status == 409, path == "/api/apple/account" {
+                throw AppProblem(message: "You already have a Supporter subscription.")
+            }
+            if status == 409, path == "/api/apple/transactions" {
+                throw AppProblem(message: "This Apple purchase is linked to a different Currents account.")
+            }
+            if path == "/api/apple/transactions" && status != 401 {
+                throw AppProblem(message: "Currents couldn’t verify the purchase yet. Try Restore purchases before subscribing again.")
+            }
             if status == 401 { throw APIError.unauthorized }
             if status == 409, path == "/api/account/deactivate" {
                 throw AppProblem(message: "Wait for pending imports or deletions to finish before deactivating your account.")
@@ -102,11 +120,19 @@ struct CurrentsAPI {
         return data
     }
 
+    #if !SHARE_EXTENSION
+    func supporterStatus() async throws -> SupporterStatus {
+        let data = try await request("/api/supporter/status", reload: true)
+        return try JSONDecoder().decode(SupporterStatus.self, from: data)
+    }
+    #endif
+
     func me() async throws -> Actor {
         let data = try await request("/api/me")
         return try JSONDecoder().decode(Actor.self, from: data)
     }
 
+    #if !SHARE_EXTENSION
     func profile(_ did: String) async throws -> Actor {
         let data = try await request("/xrpc/is.currents.actor.getProfile",
                                      query: [URLQueryItem(name: "actor", value: did)], reload: true)
@@ -150,6 +176,7 @@ struct CurrentsAPI {
         guard bytes.count <= 1_000_000 else { throw AppProblem(message: "Choose a smaller profile photo.") }
         return bytes
     }
+    #endif
 
     func moderation() async throws -> Moderation {
         let data = try await request("/api/moderation/prefs", reload: true)
@@ -160,6 +187,7 @@ struct CurrentsAPI {
         try await collectionPages("/xrpc/is.currents.feed.getActorCollections", actor: did, parent: parent, reload: reload)
     }
 
+    #if !SHARE_EXTENSION
     func favouriteCollections(_ did: String) async throws -> [CollectionItem] {
         try await collectionPages("/xrpc/is.currents.graph.getFavouriteCollections", actor: did)
     }
@@ -207,6 +235,7 @@ struct CurrentsAPI {
         for character in key where !allowed.contains(character) { return nil }
         return key
     }
+    #endif
 
     private func collectionPages(_ endpoint: String, actor: String, parent: String? = nil, reload: Bool = false) async throws -> [CollectionItem] {
         var result: [CollectionItem] = []
@@ -223,6 +252,7 @@ struct CurrentsAPI {
         return result
     }
 
+    #if !SHARE_EXTENSION
     func page(_ endpoint: String, query: [URLQueryItem], cursor: String?, limit: Int = 50, reload: Bool = false) async throws -> SavesPage {
         var items = query
         items.append(URLQueryItem(name: "limit", value: String(limit)))
@@ -300,6 +330,7 @@ struct CurrentsAPI {
         _ = try await request("/api/save/attribution", method: "PUT", body: Data(encoded.utf8),
                               type: "application/x-www-form-urlencoded")
     }
+    #endif
 
     func createCollection(_ name: String, parent: String, description: String = "") async throws -> CollectionItem {
         var form = URLComponents()
@@ -319,6 +350,7 @@ struct CurrentsAPI {
         let pinned: Bool
     }
 
+    #if !SHARE_EXTENSION
     func setCollectionPinned(_ uri: String, pinned: Bool) async throws {
         let body = try JSONEncoder().encode(CollectionPin(collectionUri: uri, pinned: pinned))
         _ = try await request("/api/collections/pinned", method: "PUT", body: body, type: "application/json")
@@ -353,11 +385,12 @@ struct CurrentsAPI {
         }
         return key
     }
+    #endif
 
-    func upload(file: URL?, remote: String, alt: String, note: String, destination: String, origin: String = "") async throws {
+    func upload(file: URL?, remote: String, alt: String, note: String, destination: String, origin: String = "", labels: [String] = []) async throws {
         let boundary = UUID().uuidString
         var body = Data()
-        let fields = ["collection": destination, "alt": alt, "title": note, "imageUrl": remote, "url": origin]
+        let fields = ["collection": destination, "alt": alt, "title": note, "imageUrl": remote, "url": origin, "labels": labels.joined(separator: ",")]
         for (key, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n".utf8))
         }
@@ -374,7 +407,13 @@ struct CurrentsAPI {
             let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
             #endif
             guard bytes.count <= 20_000_000 else { throw AppProblem(message: "Choose an image smaller than 20 MB.") }
-            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"photo\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+            #if os(iOS) && !SKIP
+            let type = CGImageSourceCreateWithData(bytes as CFData, nil).flatMap { CGImageSourceGetType($0) }
+            let mime = type.flatMap { UTType($0 as String)?.preferredMIMEType } ?? "application/octet-stream"
+            #else
+            let mime = "application/octet-stream"
+            #endif
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"photo\"\r\nContent-Type: \(mime)\r\n\r\n".utf8))
             body.append(bytes)
             body.append(Data("\r\n".utf8))
         }

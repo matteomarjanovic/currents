@@ -53,7 +53,9 @@
 		if (!stats) return null;
 		const monthly = stats.byProduct[POLAR_PRODUCT_MONTHLY] ?? 0;
 		const yearly = stats.byProduct[POLAR_PRODUCT_YEARLY] ?? 0;
-		return Math.round(monthly * 7 + (yearly * 70) / 12);
+		const iosMonthly = stats.byProduct['is.currents.app.pro.monthly'] ?? 0;
+		const iosYearly = stats.byProduct['is.currents.app.pro.yearly'] ?? 0;
+		return Math.round(monthly * 7 + iosMonthly * 6.99 + (yearly * 70 + iosYearly * 69.99) / 12);
 	});
 
 	// App Store rules forbid selling digital goods in-app through an external
@@ -133,15 +135,29 @@
 								Thank you for keeping Currents running.
 							</span>
 						</div>
-						<Button variant="outline" size="sm" disabled={portalLoading} onclick={openPortal}>
-							Manage
-							<ExternalLink class="size-3.5" />
-						</Button>
+						{#if supporter.polar}<Button
+								variant="outline"
+								size="sm"
+								disabled={portalLoading}
+								onclick={openPortal}
+							>
+								Manage
+								<ExternalLink class="size-3.5" />
+							</Button>{/if}
 					</div>
-					<p class="text-xs text-muted-foreground">
-						Invoices, payment method, plan changes, and cancellation are handled in the Polar
-						billing portal.
-					</p>
+					{#if supporter.apple}
+						<p class="text-xs text-muted-foreground">
+							Billed through Apple.
+							<a
+								href="https://apps.apple.com/account/subscriptions"
+								class="underline underline-offset-4">Manage Apple subscription</a
+							>
+						</p>
+					{/if}
+					{#if supporter.polar}<p class="text-xs text-muted-foreground">
+							Invoices, payment method, plan changes, and cancellation are handled in the Polar
+							billing portal.
+						</p>{/if}
 				{:else if native}
 					<p class="text-sm text-muted-foreground">
 						Supporter subscriptions aren't available in the app.
@@ -355,10 +371,12 @@
 				<Accordion.Item value="cancel">
 					<Accordion.Trigger>Can I cancel anytime?</Accordion.Trigger>
 					<Accordion.Content>
-						Yes. Open Settings → Subscription → Manage and cancel in a couple of clicks. You keep
-						supporter features until the end of the period you've paid for. And if you change your
-						mind right after subscribing, your first payment is fully refundable within 14 days (see
-						the <a class="underline underline-offset-4" href={resolve('refunds')}>Refund Policy</a
+						For App Store purchases, manage your subscription and request refunds through Apple. For
+						web purchases, open Settings → Subscription → Manage. You keep supporter features until
+						the end of the period you've paid for. And if you change your mind right after
+						subscribing, your first payment is fully refundable within 14 days (see the <a
+							class="underline underline-offset-4"
+							href={resolve('refunds')}>Refund Policy</a
 						>).
 					</Accordion.Content>
 				</Accordion.Item>

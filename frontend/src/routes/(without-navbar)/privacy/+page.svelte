@@ -144,15 +144,22 @@
 							when you confirm. The source URL may be part of the public save.
 						</li>
 						<li>
-							Subscription and billing data if you become a Supporter. Checkout and billing are
-							handled by Polar, our merchant of record. Depending on the checkout and tax
-							requirements, Polar collects billing contact details, such as your name, email,
+							Subscription and billing data if you become a Supporter on the web. Web checkout and
+							billing are handled by Polar, our merchant of record. Depending on the checkout and
+							tax requirements, Polar collects billing contact details, such as your name, email,
 							address and country, and payment information. It may use cookies and process request
 							metadata in the checkout window. We send Polar your DID to associate the subscription
 							with your Currents account. Our subscription database stores your status, plan,
 							relevant dates, and Polar customer and subscription identifiers, not your full payment
 							card details. Billing information may also be available to us through Polar's
 							dashboard or API.
+						</li>
+						<li>
+							For App Store subscriptions, we send Apple a random account token instead of your AT
+							Protocol identifier. We link the token to your Currents account and verify signed
+							purchase and renewal data to provide access across devices. We store the plan,
+							original and latest transaction IDs, purchase, expiry and signing dates, environment
+							and revocation status. Apple handles payment details.
 						</li>
 						<li>
 							Usage analytics collected with Umami on the web and in mobile versions that use the
@@ -313,9 +320,9 @@
 					</p>
 					<p>
 						Currents keeps its subscription records while your account exists and removes them on
-						account deletion. Polar keeps its own billing and transaction records under its
-						retention policy, including any accounting, tax, fraud-prevention, or dispute
-						requirements.
+						account deletion. Apple retains App Store transaction records according to its own
+						policy. Polar keeps its own billing and transaction records under its retention policy,
+						including any accounting, tax, fraud-prevention, or dispute requirements.
 					</p>
 					<p>
 						When you delete your account, we remove your account identifier and comments from
@@ -367,9 +374,10 @@
 						users or independent services.
 					</p>
 					<p>
-						Deleting your account ends any current Supporter subscription immediately. You lose
-						remaining paid time and future renewals stop. Deletion does not automatically issue a
-						refund. Deactivating your account leaves your subscription active.
+						Deleting your account ends a web subscription immediately. App Store subscriptions
+						continue billing until you cancel through Apple. Cancel before deleting your account to
+						avoid future charges. Deletion removes the purchase link to your Currents account and
+						does not automatically issue a refund. Deactivation leaves subscriptions active.
 					</p>
 					<ul class="list-disc space-y-2 pl-5 marker:text-muted-foreground">
 						<li>

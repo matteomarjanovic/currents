@@ -1,0 +1,63 @@
+{
+  "identifier": "D86788A5-294C-47C4-82DD-ECFF66375207",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_failTransactionsEnabled": false
+  },
+  "subscriptionGroups": [
+    {
+      "id": "927401",
+      "localizations": [],
+      "name": "Currents Subscriptions",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "6.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "927402",
+          "localizations": [
+            {
+              "description": "Unlimited color and library search.",
+              "displayName": "Supporter Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "is.currents.app.pro.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Pro Monthly",
+          "subscriptionGroupID": "927401",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "69.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "927403",
+          "localizations": [
+            {
+              "description": "Unlimited color and library search.",
+              "displayName": "Supporter Yearly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "is.currents.app.pro.yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Pro Yearly",
+          "subscriptionGroupID": "927401",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

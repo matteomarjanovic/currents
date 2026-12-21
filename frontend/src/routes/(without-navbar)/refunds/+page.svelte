@@ -11,7 +11,7 @@
 	<title>Refund Policy · Currents</title>
 	<meta
 		name="description"
-		content="Refund Policy for the Currents Supporter subscription, sold through Polar as merchant of record."
+		content="Refunds for Currents Supporter subscriptions on the web and the App Store."
 	/>
 </svelte:head>
 
@@ -36,13 +36,19 @@
 			<Card.Header class="gap-3">
 				<Card.Title class="text-3xl leading-tight">Refund Policy</Card.Title>
 				<Card.Description>
-					Last updated July 2, 2026. This policy covers payments for the Currents Supporter
+					Last updated December 18, 2026. This policy covers payments for the Currents Supporter
 					subscription.
 				</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-8 text-sm leading-6 text-foreground/90 md:text-[15px]">
 				<section class="space-y-3">
 					<h2 class="text-lg font-semibold text-foreground">1. What this policy covers</h2>
+					<p>
+						For App Store purchases, <a
+							class="underline underline-offset-4"
+							href="https://reportaproblem.apple.com/">request a refund from Apple</a
+						>. The terms below apply to web purchases through Polar.
+					</p>
 					<p>
 						Currents offers an optional paid tier called <strong>Supporter</strong> ($7 per month or
 						$70 per year) that unlocks additional features such as semantic text search and visual

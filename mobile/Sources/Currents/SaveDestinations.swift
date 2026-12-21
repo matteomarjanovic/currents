@@ -129,3 +129,19 @@ struct CollectionThumbnail: View {
             .accessibilityHidden(true)
     }
 }
+
+struct ActorAvatar: View {
+    let actor: Actor
+    let size: CGFloat
+    var body: some View {
+        ZStack {
+            CurrentsStyle.muted
+            if let raw = actor.avatar, let url = URL(string: raw), url.scheme == "https" {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+                }
+            } else { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+        }.frame(width: size, height: size).clipShape(Circle()).accessibilityHidden(true)
+    }
+}

@@ -94,6 +94,9 @@ Use sandbox credentials and product IDs in its local .env, then rebuild the fron
 
 ## Account deletion
 
+For Apple billing see [StoreKit](STOREKIT.md). Only Polar subscriptions follow
+the automatic cancellation procedure below.
+
 Deactivation leaves billing unchanged. For deletion, the client displays the loss
 of any remaining paid time before sending `cancelSupporter: true`. Without that
 confirmation a live subscription returns 409. Clients must show the warning

@@ -530,15 +530,29 @@
 											Thank you for keeping Currents running.
 										</span>
 									</div>
-									<Button variant="outline" size="sm" disabled={portalLoading} onclick={openPortal}>
-										Manage
-										<ExternalLink class="size-3.5" />
-									</Button>
+									{#if supporter.polar}<Button
+											variant="outline"
+											size="sm"
+											disabled={portalLoading}
+											onclick={openPortal}
+										>
+											Manage
+											<ExternalLink class="size-3.5" />
+										</Button>{/if}
 								</div>
-								<p class="text-xs text-muted-foreground">
-									Invoices, payment method, plan changes, and cancellation are handled in the Polar
-									billing portal.
-								</p>
+								{#if supporter.apple}
+									<p class="text-xs text-muted-foreground">
+										Billed through Apple.
+										<a
+											href="https://apps.apple.com/account/subscriptions"
+											class="underline underline-offset-4">Manage Apple subscription</a
+										>
+									</p>
+								{/if}
+								{#if supporter.polar}<p class="text-xs text-muted-foreground">
+										Invoices, payment method, plan changes, and cancellation are handled in the
+										Polar billing portal.
+									</p>{/if}
 							{:else}
 								<p class="text-sm">What you unlock as a supporter:</p>
 								<SupporterPerks class="text-sm" />
@@ -634,7 +648,7 @@
 										your data. What happens to the records in your AT Protocol repo is up to you.
 									</span>
 								</div>
-								{#if supporter.subscribed}
+								{#if supporter.polar}
 									<p class="text-xs text-muted-foreground">
 										Deleting your account also ends your Supporter subscription immediately.
 									</p>
@@ -646,13 +660,13 @@
 										disabled={!supporter.loaded}
 										onclick={() => {
 											deletePds = false;
-											cancelSupporter = supporter.subscribed;
+											cancelSupporter = supporter.polar;
 											deleteOpen = true;
 										}}
 									>
 										Delete account
 									</Button>
-									{#if supporter.subscribed}
+									{#if supporter.polar}
 										<Button
 											variant="outline"
 											size="sm"
@@ -684,6 +698,12 @@
 					We’ll also remove your Currents records from your AT Protocol repository.
 				{:else}
 					Your records stay in your AT Protocol repo — sign in again anytime to restore them.
+				{/if}
+				{#if supporter.apple}
+					<strong>Deleting your account won’t cancel Apple billing.</strong>
+					<a href="https://apps.apple.com/account/subscriptions" class="underline"
+						>Cancel through Apple</a
+					> to avoid future charges.
 				{/if}
 				{#if cancelSupporter}
 					<strong>Your Supporter subscription will end immediately.</strong>

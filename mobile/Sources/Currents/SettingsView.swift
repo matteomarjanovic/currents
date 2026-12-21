@@ -67,6 +67,10 @@ struct SupporterStatus: Decodable {
     let subscribed: Bool
     let active: Bool?
     let colorTrialsLeft: Int?
+    let apple: Bool?
+    let polar: Bool?
+    let storeKit: Bool?
+    var hasPolar: Bool { polar ?? (subscribed && apple != true) }
 
     var allowsSupporterFeatures: Bool { active ?? subscribed }
 }
@@ -265,7 +269,10 @@ private struct ExcludedCollectionSettings: View {
     }
 }
 
-private struct SubscriptionSettings: View {
+#if os(iOS) && !SKIP
+typealias SubscriptionSettings = AppleSubscriptionView
+#else
+struct SubscriptionSettings: View {
     @Environment(Session.self) private var session
     @State private var subscribed: Bool?
     @State private var problem: String?
@@ -296,6 +303,8 @@ private struct SubscriptionSettings: View {
     }
 }
 
+#endif
+
 private struct DeleteAccountSettings: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -303,6 +312,7 @@ private struct DeleteAccountSettings: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var subscribed: Bool?
+    @State private var apple = false
 
     var body: some View {
         ScrollView {
@@ -317,6 +327,10 @@ private struct DeleteAccountSettings: View {
                     #endif
                 }
                 Text("Deleting your account **permanently removes** your Currents profile, saves, collections, follows, favourites, blocks and preferences.")
+                if apple {
+                    Text("**Apple billing continues after account deletion.** Cancel your subscription through Apple before deleting your account to avoid future charges.")
+                    Link("Manage Apple subscription", destination: URL(string: "https://apps.apple.com/account/subscriptions")!)
+                }
                 if subscribed == true {
                     Text("**Your Supporter subscription will end immediately.** You’ll lose any remaining paid time and won’t be charged for renewal.")
                 }
@@ -363,8 +377,9 @@ private struct DeleteAccountSettings: View {
     private func loadSubscription() async {
         problem = nil
         do {
-            let data = try await session.api.request("/api/supporter/status", reload: true)
-            subscribed = try JSONDecoder().decode(SupporterStatus.self, from: data).subscribed
+            let status = try await session.api.supporterStatus()
+            subscribed = status.hasPolar
+            apple = status.apple == true
         } catch { problem = session.message(for: error) }
     }
 

@@ -16,7 +16,7 @@ var errConfirmCancellation = errors.New("confirm loss of remaining Supporter acc
 // Caller holds the repository lock. Re-read Polar on retry: a timed-out
 // revocation may already have succeeded. Never delete a whole Polar customer.
 func (s *Server) endSupporterForDeletion(ctx context.Context, did string, confirmed bool) error {
-	known, err := s.Store.HasSupporterSubscription(ctx, did)
+	known, _, err := s.Store.supporterProviders(ctx, did)
 	if err != nil {
 		return err
 	}

@@ -127,7 +127,7 @@ func (s *Server) requireSupporter(w http.ResponseWriter, r *http.Request, did st
 }
 
 // APISupporterStatus reports the viewer's entitlement. `subscribed` is the real
-// Polar subscription state (drives the settings UI); `active` is what the gate
+// combined subscription state (drives the settings UI); `active` is what the gate
 // enforces (everyone, while the gate is disabled). `colorTrialsLeft` is what's
 // left of the color-search trial allowance — only meaningful, and only
 // computed, when the gate would otherwise turn the viewer away.
@@ -137,7 +137,8 @@ func (s *Server) APISupporterStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not authenticated", http.StatusUnauthorized)
 		return
 	}
-	subscribed, err := s.Store.HasSupporterSubscription(r.Context(), did.String())
+	polar, apple, err := s.Store.supporterProviders(r.Context(), did.String())
+	subscribed := polar || apple
 	if err != nil {
 		slog.Error("HasSupporterSubscription", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -154,10 +155,14 @@ func (s *Server) APISupporterStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		colorTrialsLeft = max(0, colorTrialLimit-len(spent))
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"active":          active,
 		"subscribed":      subscribed,
+		"apple":           apple,
+		"polar":           polar,
+		"storeKit":        s.Store.cfg.AppleEnvironment != "",
 		"colorTrialsLeft": colorTrialsLeft,
 	})
 }
@@ -170,6 +175,13 @@ func (s *Server) APISupporterCheckout(w http.ResponseWriter, r *http.Request) {
 	did, _, _ := s.currentSessionDID(r)
 	if did == nil {
 		http.Error(w, "not authenticated", http.StatusUnauthorized)
+		return
+	}
+	if subscribed, err := s.Store.HasSupporterSubscription(r.Context(), did.String()); err != nil {
+		http.Error(w, "could not check subscription", 503)
+		return
+	} else if subscribed {
+		http.Error(w, "already subscribed", 409)
 		return
 	}
 	if s.Polar == nil {

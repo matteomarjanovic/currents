@@ -1,7 +1,7 @@
 # Currents iOS privacy review
 
 This worksheet covers the native iPhone and iPad app and Save to Currents share
-extension before StoreKit purchases. Use it to review the signed release in
+extension including StoreKit subscriptions. Use it to review the signed release in
 App Store Connect. Updating a manifest does not publish App Privacy answers.
 
 ## App Store Connect
@@ -39,10 +39,11 @@ Review this against the service that actually ships. In particular:
   collected in the app. A source URL intentionally shared for a save is user
   content. The extension sends the selected URL for image discovery and does
   not read browser history.
-- The native app currently neither collects card numbers nor offers a checkout.
-  Review the billing disclosures when StoreKit ships. Document the Apple account
-  token, transaction identifiers, subscription status, retention and cancellation
-  behavior before enabling purchases. Keep sandbox and live transactions separate.
+- StoreKit handles payment details. Currents links a random UUID to the account
+  and records transaction identifiers, product, dates, environment and revocation
+  status. Include purchase history and account identifiers. Deleting the account
+  removes this mapping and does not stop Apple billing. Verify disclosures against
+  [the StoreKit implementation](STOREKIT.md) before publishing.
 - Never mark an identifier as unlinked solely because it is a DID or a hash.
   Revisit tracking if a partner starts combining app data with other companies'
   data for advertising, ad measurement or sale to a data broker.

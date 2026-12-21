@@ -15,13 +15,18 @@ func destructiveMenuSymbol(_ name: String) -> Image {
 }
 
 enum CurrentsStyle {
-    static let paper = Color("Paper", bundle: .module)
-    static let wash = Color("Wash", bundle: .module)
-    static let ink = Color("Ink", bundle: .module)
-    static let fill = Color("ButtonFill", bundle: .module)
-    static let surface = Color("Surface", bundle: .module)
-    static let muted = Color("Muted", bundle: .module)
-    static let subtle = Color("Subtle", bundle: .module)
+    #if SHARE_EXTENSION
+    private static let assets = Bundle.main
+    #else
+    private static let assets = Bundle.module
+    #endif
+    static let paper = Color("Paper", bundle: assets)
+    static let wash = Color("Wash", bundle: assets)
+    static let ink = Color("Ink", bundle: assets)
+    static let fill = Color("ButtonFill", bundle: assets)
+    static let surface = Color("Surface", bundle: assets)
+    static let muted = Color("Muted", bundle: assets)
+    static let subtle = Color("Subtle", bundle: assets)
 
     static func font(_ size: CGFloat, relativeTo: Font.TextStyle = .body) -> Font {
         Font.custom("InstrumentSans-Regular", size: size, relativeTo: relativeTo)

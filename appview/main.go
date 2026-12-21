@@ -563,7 +563,18 @@ func runServer(cctx *cli.Context) error {
 		slog.Info("configuring confidential OAuth client")
 	}
 
+	appleEnv := os.Getenv("APPLE_IAP_ENVIRONMENT")
+	if appleEnv != "" && appleEnv != "Production" && appleEnv != "Sandbox" {
+		return fmt.Errorf("invalid APPLE_IAP_ENVIRONMENT")
+	}
+	if appleEnv == "Sandbox" && strings.TrimRight(cctx.String("frontend-url"), "/") == "https://currents.is" {
+		return fmt.Errorf("sandbox transactions cannot grant production access")
+	}
+	if appleEnv == "Production" && os.Getenv("APPLE_APP_ID") == "" {
+		return fmt.Errorf("APPLE_APP_ID is required in production")
+	}
 	store, err := NewPgStore(ctx, &PgStoreConfig{
+		AppleEnvironment:          appleEnv,
 		DSN:                       cctx.String("database-url"),
 		SessionExpiryDuration:     time.Hour * 24 * 90,
 		SessionInactivityDuration: time.Hour * 24 * 14,
@@ -872,6 +883,11 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("PUT /api/feed/preferences", srv.APIPutFeedPreferences)
 	http.HandleFunc("POST /api/feed/hidden", srv.APIHideFeedImage)
 	http.HandleFunc("GET /api/supporter/status", srv.APISupporterStatus)
+	if appleEnv != "" {
+		http.HandleFunc("POST /api/apple/account", srv.APIAppleAccount)
+		http.HandleFunc("POST /api/apple/transactions", srv.APIAppleTransaction)
+		http.HandleFunc("POST /api/apple/notifications", srv.APIAppleNotification)
+	}
 	http.HandleFunc("GET /api/supporter/stats", srv.APISupporterStats)
 	http.HandleFunc("POST /api/supporter/portal", srv.APISupporterPortal)
 	http.HandleFunc("POST /api/supporter/checkout", srv.APISupporterCheckout)
