@@ -177,6 +177,14 @@ It preserves other fields and uses `swapRecord` to reject concurrent changes.
 The frontend displays this field only in Organize's image details sidebar.
 Owners can add, edit, or remove it; another author's reference is read-only.
 
+The separate Source card edits the clickable web address with authenticated
+`PUT /api/save/{rkey}/origin-url`. Send `{"originUrl":"https://example.com/page"}`
+to add or replace the URL, or `{"originUrl":null}` to clear it. A missing field
+or an invalid HTTP(S) URL returns HTTP 400. The URL is limited to 2,000 bytes.
+This changes only the selected save in the viewer’s repository. It preserves
+the AT Protocol source, attribution and resave lineage, and uses the same
+record-version check as the AT Protocol source editor.
+
 ## Indexing and inheritance
 
 Migration 058 adds nullable URI/CID columns to `save`, without a foreign key to

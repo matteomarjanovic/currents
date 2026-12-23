@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { HTMLAttributes } from 'svelte/elements';
 	import type { CollectionView } from '$lib/types';
 	import * as HoverCard from '$lib/components/ui/hover-card';
 	import { previewVisibility } from '$lib/stores/moderation-prefs.svelte';
@@ -29,7 +30,14 @@
 		showFavourite?: boolean;
 		onFavouriteChange?: (favourited: boolean, favouriteUri?: string) => void;
 		href?: string;
-		child: Snippet<[{ props: Record<string, unknown> }]>;
+		child: Snippet<
+			[
+				{
+					props: Record<string, unknown> &
+						Pick<HTMLAttributes<HTMLElement>, 'onpointerenter' | 'onpointerleave'>;
+				}
+			]
+		>;
 	} = $props();
 	let previews = $derived(
 		(collection.previews ?? [])

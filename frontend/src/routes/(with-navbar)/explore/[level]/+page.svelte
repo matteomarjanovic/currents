@@ -121,9 +121,9 @@
 		if (!navigation.shallow) rememberFeed();
 	});
 
+	const overlayOpen = $derived(!!page.state.save || (page.state.saveStack?.length ?? 0) > 0);
 	let overlayWasOpen = false;
 	$effect.pre(() => {
-		const overlayOpen = !!page.state.save || (page.state.saveStack?.length ?? 0) > 0;
 		if (overlayWasOpen && !overlayOpen) {
 			// Body unlocking restores synchronously, but browser/history restoration
 			// can run later. Reapply the feed anchor after the normal grid settles.
@@ -168,7 +168,7 @@
 		// The locked body's width can differ from the normal page (scrollbar
 		// gutter). Keep the saved offset underneath an image; align its anchor
 		// only after that overlay closes and the normal grid width is restored.
-		if (page.state.save || (page.state.saveStack?.length ?? 0) > 0) {
+		if (overlayOpen) {
 			scrollBodyTo(position.y);
 			return;
 		}
@@ -288,14 +288,13 @@
 		<div>
 			<h2 class="text-lg font-medium text-foreground">Start personalising your feed!</h2>
 			<p class="mt-2 text-sm text-muted-foreground">
-				Your Personal feed is built from the images you save to collections. Save a few to start
-				seeing picks tailored to your taste.
+				Save a few images to your collections to get recommendations in For you.
 			</p>
 		</div>
 		<div class="flex flex-col items-center justify-center gap-2">
 			<Button href="/explore/general">
 				<Compass class="size-4" />
-				Explore the general feed
+				Browse Discover
 			</Button>
 			<Button href="/upload" variant="outline">
 				<Upload class="size-4" />
@@ -308,7 +307,7 @@
 		</div>
 	</div>
 {:else}
-	<div bind:this={gridRoot}>
+	<div bind:this={gridRoot} inert={overlayOpen} aria-hidden={overlayOpen ? 'true' : undefined}>
 		<MasonryGrid
 			items={feed.items}
 			loading={feed.loading}

@@ -121,9 +121,9 @@ func TestSaveEditsPreserveOriginAtprotoRef(t *testing.T) {
 			case "labels":
 				_, _, _, err = applyLabelsToOwnedSave(context.Background(), client, &did, "one", []string{"sexual"})
 			case "replace origin":
-				err = putOriginAtprotoRefForRkey(context.Background(), client, &did, "one", &strongRef{URI: originTestURI + "other", CID: originTestCID})
+				err = putSaveOriginForRkey(context.Background(), client, &did, "one", "originAtprotoRef", &strongRef{URI: originTestURI + "other", CID: originTestCID})
 			case "clear origin":
-				err = putOriginAtprotoRefForRkey(context.Background(), client, &did, "one", nil)
+				err = putSaveOriginForRkey(context.Background(), client, &did, "one", "originAtprotoRef", nil)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -259,6 +259,41 @@ func TestSaveOriginAtprotoRefAPI(t *testing.T) {
 	s.CreateResave(res, req)
 	if res.Code != 200 || !reflect.DeepEqual(written["originAtprotoRef"], ref) || written["resaveOf"] == nil {
 		t.Fatalf("resave = %d %s, record = %#v", res.Code, res.Body, written)
+	}
+	// The web URL and AT record reference are independent on a resave.
+	written["futureField"] = "untouched"
+	for _, tt := range []struct {
+		body       string
+		wantStatus int
+		wantURL    string
+	}{
+		{`{}`, 400, ""},
+		{`{"originUrl":false}`, 400, ""},
+		{`{"originUrl":"javascript:alert(1)"}`, 400, ""},
+		{`{"originUrl":"https://"}`, 400, ""},
+		{`{"originUrl":"https://example.com/` + strings.Repeat("x", 2000) + `"}`, 400, ""},
+		{`{"originUrl":" https://example.com/page?q=1#item ","originAtprotoRef":null}`, 200, "https://example.com/page?q=1#item"},
+		{`{"originUrl":"http://example.org/other"}`, 200, "http://example.org/other"},
+		{`{"originUrl":null}`, 200, ""},
+	} {
+		req = httptest.NewRequest(http.MethodPut, "/api/save/source/origin-url", strings.NewReader(tt.body))
+		req.SetPathValue("id", "source")
+		req.Header.Set("Authorization", "Bearer "+token)
+		res = httptest.NewRecorder()
+		s.UpdateSaveOriginURL(res, req)
+		if res.Code != tt.wantStatus {
+			t.Fatalf("URL edit = %d %s", res.Code, res.Body)
+		}
+		got, exists := written["originUrl"]
+		if exists != (tt.wantURL != "") || (exists && got != tt.wantURL) || !reflect.DeepEqual(written["originAtprotoRef"], ref) || written["futureField"] != "untouched" || written["resaveOf"] == nil {
+			t.Fatalf("unexpected edited record: %#v", written)
+		}
+	}
+	req = httptest.NewRequest(http.MethodPut, "/api/save/source/origin-url", strings.NewReader(`{"originUrl":null}`))
+	res = httptest.NewRecorder()
+	s.UpdateSaveOriginURL(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated URL edit: %d", res.Code)
 	}
 	for _, tt := range []struct {
 		body       string

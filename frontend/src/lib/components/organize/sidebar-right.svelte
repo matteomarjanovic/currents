@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { organizeCollectionPath } from '$lib/organize-path';
 	import { linear, cubicInOut } from 'svelte/easing';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { Badge, badgeVariants } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { cn } from '$lib/utils.js';
 	import LabeledMedia from '$lib/components/labeled-media.svelte';
@@ -68,6 +70,7 @@
 		onClose,
 		onSelectSave,
 		onSavesChange,
+		onOriginUrlChange,
 		onOriginAtprotoRefChange,
 		onOpenFullScreen,
 		onContinueFullScreenPinch,
@@ -81,6 +84,7 @@
 		onClose: () => void;
 		onSelectSave: (save: SaveView) => void;
 		onSavesChange?: (saves: { collectionUri: string; saveUri: string }[]) => void;
+		onOriginUrlChange: (url: string | null) => void;
 		onOriginAtprotoRefChange: (ref: SaveView['originAtprotoRef'] | null) => void;
 		onOpenFullScreen: (save: SaveView) => void;
 		onContinueFullScreenPinch: (
@@ -150,7 +154,9 @@
 		resizeTo(next);
 	}
 
-	let mainSequence = $derived(initialSequence.filter((item) => !shouldHide(item.labels, item.viewer?.suspectedCategories)));
+	let mainSequence = $derived(
+		initialSequence.filter((item) => !shouldHide(item.labels, item.viewer?.suspectedCategories))
+	);
 	let mainPrevious = $derived(neighbourOf(mainSequence, save.uri, -1));
 	let mainNext = $derived(neighbourOf(mainSequence, save.uri, 1));
 	function navigateMainImage(direction: -1 | 1): boolean {
@@ -254,6 +260,52 @@
 		}
 		reportDialogOpen = true;
 	}
+	let sourceInput = $state<HTMLInputElement | null>(null);
+	let sourceDraft = $state<string | null>(null);
+	let sourceError = $state('');
+	let savingSource = $state(false);
+
+	async function editSource() {
+		sourceDraft = save.originUrl ?? '';
+		sourceError = '';
+		await tick();
+		sourceInput?.focus();
+	}
+
+	async function submitSource(event: SubmitEvent) {
+		event.preventDefault();
+		const uri = save.uri;
+		const url = sourceDraft?.trim() || null;
+		if (url && !/^https?:\/\//i.test(url)) {
+			sourceError = 'Enter a URL starting with http:// or https://.';
+			return;
+		}
+		savingSource = true;
+		sourceError = '';
+		try {
+			const res = await apiFetch(`/api/save/${uri.split('/').pop()}/origin-url`, {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ originUrl: url })
+			});
+			if (!res.ok) {
+				const message = res.status === 400 ? await res.text() : '';
+				throw new Error(message.trim() || 'Could not update the source URL. Please try again.');
+			}
+			const result = await res.json();
+			if (save.uri === uri) {
+				onOriginUrlChange(result.originUrl);
+				sourceDraft = null;
+			}
+			toast.success(url ? 'Source URL updated' : 'Source URL removed');
+		} catch (error) {
+			if (save.uri === uri)
+				sourceError = error instanceof Error ? error.message : 'Could not update the source URL.';
+		} finally {
+			savingSource = false;
+		}
+	}
+
 	let originRefDialogOpen = $state(false);
 
 	let altOverride = $state<string | null>(null);
@@ -267,6 +319,7 @@
 		altOverride = null;
 		attributionOverride = null;
 		addedLabels = [];
+		sourceDraft = null;
 		originRefDialogOpen = false;
 		reportDialogOpen = false;
 	});
@@ -461,7 +514,11 @@
 						onNavigate={navigateMainImage}
 						onContinuePinch={(pointers) => onContinueFullScreenPinch(save, pointers)}
 					>
-						<LabeledMedia labels={save.labels} categories={save.viewer?.suspectedCategories} class="flex w-full shrink-0 justify-center">
+						<LabeledMedia
+							labels={save.labels}
+							categories={save.viewer?.suspectedCategories}
+							class="flex w-full shrink-0 justify-center"
+						>
 							<button
 								type="button"
 								class="flex w-full max-w-full cursor-zoom-in flex-col items-center {native
@@ -578,7 +635,7 @@
 							<Badge variant="secondary" class="h-7 max-w-full gap-0 p-0 text-[13px] font-normal">
 								<CollectionHoverCard
 									collection={c.collection ?? { uri: c.uri, name: c.name }}
-									href={c.uri ? `/organize?c=${encodeURIComponent(c.uri)}` : '/organize?unsorted=1'}
+									href={c.uri ? organizeCollectionPath(c.uri) : '/organize/unsorted'}
 									disabled={sidebar.isMobile || !c.collection}
 									side="top"
 									align="center"
@@ -588,9 +645,7 @@
 									{#snippet child({ props })}
 										<a
 											{...props}
-											href={c.uri
-												? `/organize?c=${encodeURIComponent(c.uri)}`
-												: '/organize?unsorted=1'}
+											href={c.uri ? organizeCollectionPath(c.uri) : '/organize/unsorted'}
 											class="flex h-full min-w-0 items-center px-2.5 transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
 										>
 											<span class="truncate">{c.name}</span>
@@ -699,23 +754,84 @@
 					</section>
 				{/if}
 
-				{#if sourceLink}
+				{#if sourceLink || isOwnSave}
 					<section
 						class="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5 text-card-foreground"
 					>
-						<h3 class="flex items-center gap-2 text-sm font-medium">
-							<LinkIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-							Source
-						</h3>
-						<a
-							href={sourceLink.href}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-						>
-							<span class="truncate">{sourceLink.hostname}</span>
-							<ExternalLink class="size-3.5 shrink-0" />
-						</a>
+						<div class="flex items-center justify-between gap-2">
+							<h3 class="flex items-center gap-2 text-sm font-medium">
+								<LinkIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+								Source
+							</h3>
+							{#if isOwnSave && sourceDraft === null}
+								<Button
+									variant="ghost"
+									size="sm"
+									class="-mr-2 h-7 text-xs"
+									aria-label={sourceLink ? 'Edit source URL' : 'Add source URL'}
+									onclick={editSource}
+								>
+									{sourceLink ? 'Edit' : 'Add'}
+								</Button>
+							{/if}
+						</div>
+						{#if isOwnSave && sourceDraft !== null}
+							<form aria-label="Edit source URL" class="space-y-2" onsubmit={submitSource}>
+								<Input
+									type="url"
+									aria-label="Source URL"
+									placeholder="https://example.com"
+									maxlength={2000}
+									bind:ref={sourceInput}
+									bind:value={sourceDraft}
+									disabled={savingSource}
+									onkeydown={(e) => {
+										if (e.key === 'Escape') {
+											e.stopPropagation();
+											sourceDraft = null;
+										}
+									}}
+								/>
+								{#if sourceError}
+									<p role="alert" class="text-xs text-destructive">{sourceError}</p>
+								{:else}
+									<p class="text-xs text-muted-foreground">
+										Applies only to this save.{sourceLink ? ' Leave blank to remove the link.' : ''}
+									</p>
+								{/if}
+								<div class="flex justify-end gap-2">
+									<Button
+										variant="ghost"
+										size="sm"
+										disabled={savingSource}
+										onclick={() => (sourceDraft = null)}>Cancel</Button
+									>
+									<Button
+										type="submit"
+										size="sm"
+										disabled={savingSource || sourceDraft.trim() === (save.originUrl ?? '')}
+									>
+										{savingSource
+											? 'Saving…'
+											: sourceLink && !sourceDraft.trim()
+												? 'Remove'
+												: 'Save'}
+									</Button>
+								</div>
+							</form>
+						{:else if sourceLink}
+							<a
+								href={sourceLink.href}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+							>
+								<span class="truncate">{sourceLink.hostname}</span>
+								<ExternalLink class="size-3.5 shrink-0" />
+							</a>
+						{:else}
+							<p class="text-sm text-muted-foreground">No source URL recorded.</p>
+						{/if}
 					</section>
 				{/if}
 

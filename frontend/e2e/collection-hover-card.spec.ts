@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const APPVIEW = 'https://api-dev.currents.is';
 const me = { did: 'did:plc:test', handle: 'test.bsky.social' };
-const uri = (key: string) => `at://${me.did}/is.currents.collection/${key}`;
+const uri = (key: string) => `at://${me.did}/is.currents.feed.collection/${key}`;
 const collection = {
 	uri: uri('interiors'),
 	name: 'Interiors',
@@ -72,7 +72,7 @@ test.describe('desktop collection previews', () => {
 		await expect(card).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await link.click();
-		await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(collection.uri)}`);
+		await expect(page).toHaveURL('/organize/collection/interiors');
 	});
 
 	test('the section bar previews images below both expanded and compact links', async ({
@@ -103,7 +103,7 @@ test.describe('desktop collection previews', () => {
 		await expect(card).toBeVisible();
 		await page.screenshot({ path: testInfo.outputPath('section-preview.png') });
 		await link.click();
-		await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(rooms.uri)}`);
+		await expect(page).toHaveURL('/organize/collection/kitchens');
 		await expect(card).toHaveCount(0);
 	});
 
@@ -154,7 +154,7 @@ test('mobile collection links navigate without opening a hover card', async ({ p
 	await link.hover();
 	await expect(page.locator('[data-collection-hover-card]')).toHaveCount(0);
 	await link.tap();
-	await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(collection.uri)}`);
+	await expect(page).toHaveURL('/organize/collection/interiors');
 	await expect(page.locator('[data-collection-hover-card]')).toHaveCount(0);
 });
 

@@ -3,9 +3,13 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { MediaQuery } from 'svelte/reactivity';
+	import * as Popover from '$lib/components/ui/popover';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { MotionDiv } from '@humanspeak/svelte-motion';
 	import * as Tabs from '$lib/components/ui/animated-tabs';
+	import Compass from '@lucide/svelte/icons/compass';
+	import Folders from '@lucide/svelte/icons/folders';
 	import LogoIcon from '$lib/assets/logo-icon.svelte';
 	import { modeTabsState } from '$lib/mode-tabs.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -25,7 +29,16 @@
 		trail
 	}: { detail?: boolean; viewTransitionName?: string; trail?: Snippet } = $props();
 
+	const compact = new MediaQuery('(48rem <= width < 64rem)');
+	let hint = $state<HTMLButtonElement | null>(null);
+	const modes = [
+		{ value: 'explore', label: 'Explore', icon: Compass },
+		{ value: 'organize', label: 'Organize', icon: Folders }
+	] as const;
+	const tabClass =
+		'h-full w-full gap-1 rounded-full px-0 text-[0.8125rem] transition-colors lg:justify-start lg:pl-[5px] data-[state=active]:border-transparent! data-[state=active]:bg-transparent! data-[state=active]:shadow-none!';
 	let value = $state<AppMode>('explore');
+	const widths = $state({ explore: 0, organize: 0 });
 
 	let routeMode = $derived<AppMode>(
 		page.url.pathname.startsWith('/organize') ? 'organize' : 'explore'
@@ -90,39 +103,66 @@
 		<Tabs.Root {value} onValueChange={switchMode} animated={false} class="gap-0">
 			<Tabs.List
 				aria-label="Currents mode"
-				class="relative h-[35px]! w-[170px] rounded-full border border-border bg-primary-foreground/80 bg-clip-padding shadow-md shadow-black/15 backdrop-blur-sm"
+				class="relative h-[35px]! w-22 rounded-full border border-border bg-primary-foreground/80 bg-clip-padding shadow-md shadow-black/10 backdrop-blur-sm lg:w-[180px]"
 			>
-				<MotionDiv
-					data-mode-indicator
-					aria-hidden="true"
-					initial={false}
-					animate={{ x: value === 'organize' ? '100%' : '0%' }}
-					transition={prefersReducedMotion.current
-						? { duration: 0 }
-						: { type: 'spring', stiffness: 500, damping: 30 }}
-					class="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/2)] rounded-full border border-border bg-background dark:border-input dark:bg-input/30"
-				/>
-				<Tabs.Trigger
-					value="explore"
-					class="h-full rounded-full data-[state=active]:border-transparent! data-[state=active]:bg-transparent! data-[state=active]:shadow-none!"
-					onclick={openExplore}>Explore</Tabs.Trigger
-				>
-				<Tabs.Trigger
-					value="organize"
-					class="h-full rounded-full data-[state=active]:border-transparent! data-[state=active]:bg-transparent! data-[state=active]:shadow-none!"
-				>
-					<span class="relative">
-						Organize
-						{#if showOrganizeNew && routeMode === 'explore'}
-							<span
-								class="absolute -top-1.5 -right-2 size-2 rounded-full bg-red-500"
-								aria-label="New feature available"
-							></span>
-						{/if}
-					</span>
-				</Tabs.Trigger>
+				{#if widths[value]}
+					<MotionDiv
+						data-mode-indicator
+						aria-hidden="true"
+						initial={false}
+						animate={{ x: value === 'organize' ? widths.explore : 0, width: widths[value] }}
+						transition={prefersReducedMotion.current
+							? { duration: 0 }
+							: { type: 'spring', stiffness: 500, damping: 30 }}
+						class="pointer-events-none absolute inset-y-[3px] left-[3px] rounded-full border border-border bg-background shadow-[0_1px_3px_rgb(0_0_0/0.16)] dark:border-input dark:bg-input/30 dark:shadow-black/40"
+					/>
+				{/if}
+				{#each modes as mode (mode.value)}
+					<div class="h-full flex-auto" bind:offsetWidth={widths[mode.value]}>
+						<Tabs.Trigger
+							value={mode.value}
+							class={tabClass}
+							aria-label={mode.label}
+							onpointerenter={(event) => {
+								if (compact.current && event.pointerType !== 'touch') hint = event.currentTarget;
+							}}
+							onpointerleave={() => (hint = null)}
+							onpointerdown={() => (hint = null)}
+							onfocus={(event) => {
+								if (compact.current && event.currentTarget.matches(':focus-visible'))
+									hint = event.currentTarget;
+							}}
+							onblur={() => (hint = null)}
+							onclick={mode.value === 'explore' ? openExplore : undefined}
+						>
+							<mode.icon class="size-4 lg:size-[15px]" aria-hidden="true" />
+							<span class="hidden lg:inline">{mode.label}</span>
+							{#if mode.value === 'organize' && showOrganizeNew && routeMode === 'explore'}
+								<span
+									class="absolute -top-1 right-0 size-2 rounded-full bg-red-500 ring-2 ring-background"
+									aria-label="New feature available"
+								></span>
+							{/if}
+						</Tabs.Trigger>
+					</div>
+				{/each}
 			</Tabs.List>
 		</Tabs.Root>
+		{#if hint && compact.current && visible}
+			<Popover.Root open onOpenChange={() => (hint = null)}>
+				<Popover.Content
+					role="tooltip"
+					customAnchor={hint}
+					trapFocus={false}
+					onOpenAutoFocus={(event) => event.preventDefault()}
+					onCloseAutoFocus={(event) => event.preventDefault()}
+					sideOffset={10}
+					class="pointer-events-none! z-60 w-auto rounded-full bg-popover/90 px-3 py-1.5 text-xs font-medium backdrop-blur-xl"
+				>
+					{hint.ariaLabel}
+				</Popover.Content>
+			</Popover.Root>
+		{/if}
 	{/if}
 	{#if detail && routeMode === 'explore'}
 		{@render trail?.()}

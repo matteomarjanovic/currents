@@ -6,6 +6,34 @@
 @custom-variant dark (&:is(.dark *, :where(:root):has([data-web-landing]) *));
 @plugin '@tailwindcss/typography';
 
+/* Shared by collection search results and the Organize sidebar. */
+.collection-branch {
+	position: relative;
+}
+.collection-branch::before,
+.collection-branch:not(:last-child)::after {
+	content: '';
+	position: absolute;
+	left: -1rem;
+	border-color: color-mix(in srgb, var(--foreground) 25%, transparent);
+	border-left-width: 1px;
+}
+.collection-branch::before {
+	top: 0;
+	bottom: 50%;
+	width: 1rem;
+	border-bottom-width: 1px;
+	border-bottom-left-radius: 12px;
+}
+.collection-branch:not(:last-child)::before {
+	/* Leave the first pixel to the continuous stem so the translucent strokes never stack. */
+	clip-path: inset(0 0 0 1px);
+}
+.collection-branch:not(:last-child)::after {
+	top: 0;
+	bottom: 0;
+}
+
 /* Preserve the outgoing page while a cached feed restores its masonry/scroll.
    No crossfade: reveal the live feed only after its anchor is ready. */
 /* Keep scrollbar geometry while hiding captured/live scrollbar chrome during the handoff. */

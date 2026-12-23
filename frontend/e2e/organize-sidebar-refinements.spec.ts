@@ -121,7 +121,7 @@ test('right sidebar collection segment opens the collection in Organize', async 
 	});
 	await chip.getByRole('link', { name: 'Interiors', exact: true }).click();
 
-	await expect(page).toHaveURL(`/organize?c=${encodeURIComponent(INTERIORS)}`);
+	await expect(page).toHaveURL('/organize/collection/interiors');
 	expect(calls.deleted).toEqual([]);
 	expect(calls.resave).toEqual([]);
 });
@@ -144,7 +144,7 @@ test('right sidebar Unsorted segment opens Unsorted in Organize', async ({ page 
 	await page.locator('[data-uri]').first().click();
 	await page.getByRole('link', { name: 'Unsorted', exact: true }).click();
 
-	await expect(page).toHaveURL('/organize?unsorted=1');
+	await expect(page).toHaveURL('/organize/unsorted');
 	await expect(page.locator(`[data-uri="${saveUri('unsorted')}"]`)).toBeVisible();
 	expect(calls.deleted).toEqual([]);
 });
@@ -393,7 +393,7 @@ test('Profile (Unsorted) is the first library source and loads only unsorted sav
 	expect((await profile.boundingBox())!.y).toBeLessThan((await interiors.boundingBox())!.y);
 	await profile.click();
 
-	await expect(page).toHaveURL(/unsorted=1/);
+	await expect(page).toHaveURL('/organize/unsorted');
 	await expect(page.getByText('Unsorted', { exact: true }).first()).toBeVisible();
 	await expect(page.locator(`[data-uri="${saveUri('unsorted')}"]`)).toBeVisible();
 	await expect.poll(() => calls.unsortedUrls.length).toBe(1);

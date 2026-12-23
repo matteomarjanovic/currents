@@ -64,6 +64,8 @@ it('only sends Stardust paths that need no redaction', () => {
 		'/admin',
 		'/moderation/queue',
 		'/search/saves/red',
+		'/organize/collection/3abc',
+		'/organize/collection/did:plc:other/3abc',
 		'/profile/alice',
 		'/save/123',
 		'/collection/abc'

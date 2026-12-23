@@ -15,6 +15,9 @@
 // rest), so the grid clamps early; making the detail view scroll takes away a
 // whole-image glance, so it waits until contain has genuinely failed.
 
+/** Space between tiles in Explore and the landing page hero, in pixels. */
+export const MASONRY_GAP = 16;
+
 /** Grid tiles never render taller than this many times their width. */
 export const GRID_MAX_ASPECT = 2;
 

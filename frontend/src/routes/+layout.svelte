@@ -82,7 +82,7 @@
 			// Site pages carry a wordmark in the outgoing snapshot. Hold the incoming
 			// mode tabs with the rest of Explore until that snapshot is released.
 			document.documentElement.dataset.exploreFeedReturn =
-				from?.startsWith('/(with-navbar)/') || from === '/organize' ? '' : 'site';
+				from?.startsWith('/(with-navbar)/') || from?.startsWith('/organize/') ? '' : 'site';
 			const transition = document.startViewTransition(async () => {
 				continueNavigation();
 				await navigationReady;
@@ -162,7 +162,8 @@
 		if (!auth.user) return;
 		untrack(() => {
 			trackPendingAuthSuccess();
-			if (!modPrefsLoaded.value || modPrefsLoaded.did !== auth.user?.did) void loadModerationPrefs();
+			if (!modPrefsLoaded.value || modPrefsLoaded.did !== auth.user?.did)
+				void loadModerationPrefs();
 			if (!preferencesLoaded.value) void loadPreferences();
 		});
 	});

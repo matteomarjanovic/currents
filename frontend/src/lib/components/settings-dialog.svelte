@@ -41,7 +41,7 @@
 		loadFeedPreferences,
 		setDefaultFeed
 	} from '$lib/stores/feed-preferences.svelte';
-	import type { FeedLevelSlug } from '$lib/feed-levels';
+	import { FEED_LEVELS } from '$lib/feed-levels';
 	import FeedCollectionCombobox from '$lib/components/feed-collection-combobox.svelte';
 	import { Switch } from '$lib/components/ui/switch';
 	import SupporterPlans from '$lib/components/supporter-plans.svelte';
@@ -117,11 +117,6 @@
 	const AI_OPTIONS: { val: AiVisibility; label: string }[] = [
 		{ val: 'show', label: 'Show images' },
 		{ val: 'hide', label: 'Hide images' }
-	];
-
-	const DEFAULT_FEED_OPTIONS: { value: FeedLevelSlug; label: string }[] = [
-		{ value: 'general', label: 'General' },
-		{ value: 'personal', label: 'Personal' }
 	];
 
 	const SAVE_SUGGESTION_OPTIONS: {
@@ -406,17 +401,17 @@
 								<div
 									role="radiogroup"
 									aria-label="Default feed"
-									class="grid grid-cols-3 rounded-md border border-border p-0.5"
+									class="grid grid-cols-2 rounded-md border border-border p-0.5"
 								>
-									{#each DEFAULT_FEED_OPTIONS as option (option.value)}
+									{#each FEED_LEVELS as option (option.slug)}
 										<button
 											type="button"
 											role="radio"
-											aria-checked={feedPreferences.defaultFeed === option.value}
+											aria-checked={feedPreferences.defaultFeed === option.slug}
 											disabled={!feedPreferencesLoaded.value}
-											onclick={() => setDefaultFeed(option.value)}
+											onclick={() => setDefaultFeed(option.slug)}
 											class="min-w-0 truncate rounded px-2 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 {feedPreferences.defaultFeed ===
-											option.value
+											option.slug
 												? 'bg-foreground text-background'
 												: 'text-muted-foreground hover:bg-muted'}"
 										>

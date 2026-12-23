@@ -240,6 +240,12 @@ The `searchSaves` endpoint performs **text-to-image retrieval**:
 
 There is no minimum popularity threshold — every image with an embedding is searchable. Pagination is offset-based.
 
+### Collection autocomplete
+
+After 150 ms without another keystroke, the web search panel requests `searchCollections?autocomplete=true`. It returns up to three literal case-insensitive matches, prioritizing exact names, then prefixes, then other substrings. Within a group, higher save counts win, followed by newer collections and then URI. The appview refreshes an in-memory count per collection (including its sections) on startup and every five minutes. Until the first refresh, counts default to zero. A failed refresh leaves the previous counts in use.
+
+Names, blocks and thumbnail eligibility are checked live. Each suggestion takes at most one eligible image from the collection or its sections. The full **See all** search retains its existing save-count ordering, four previews and pagination.
+
 ## Discovery feed
 
 The `getFeed` endpoint returns the discovery feed. Its behavior depends on the signed **personalization slider** (`personalized` parameter, `-1.0` to `1.0`):
@@ -248,7 +254,7 @@ The `getFeed` endpoint returns the discovery feed. Its behavior depends on the s
 - Positive values = personalized feed based on the viewer's own collection medoids.
 - Negative values = serendipity feed based on nearby cluster medoids that the viewer has not touched.
 
-The account's **default feed** preference only controls which of these modes opens when the user enters Explore. It defaults to Personal and does not alter ranking within a mode.
+The account's **default feed** preference only controls which of these modes opens when the user enters Explore. It defaults to **For you**. The labels **For you** and **Discover** use the existing `personal` and `general` slugs, respectively. Changing the default leaves ranking within each mode unchanged.
 
 The feed is implemented as a small set of candidate pools, mixed together with weights derived from `abs(personalized)`. Search does not currently use this signed feed behavior.
 
@@ -258,7 +264,7 @@ The `collection` parameter tunes the feed to a collection or section owned or fa
 
 For a whole collection, direct saves and each section with a canonical embedding are separate sources. A seeded draw picks up to three sources without replacement, each with the same chance regardless of size. Their medoids contribute equal-weight pools. This works even if the parent has no direct saves. Choosing a section limits the candidates to that section. When only one source is available, its medoid has weight 3 and up to two other distinct images sampled from it have weight 1 each.
 
-As in Personal, each pool starts at a seeded offset, bounded to retain enough candidates on the first page. The cursor holds the requested URI, selected source URIs, sample identities, seed, and per-pool offsets. Pagination rechecks ownership, favourites and section membership without drawing replacements. Retrieval uses the same cosine-distance index, viewer exclusions, and moderation as Personal. The feed is empty if no eligible source has a canonical embedding. Explore shows Personal, General, and Collection based. Negative personalization remains available through the API.
+As in **For you**, each pool starts at a seeded offset, bounded to retain enough candidates on the first page. The cursor holds the requested URI, selected source URIs, sample identities, seed, and per-pool offsets. Pagination rechecks ownership, favourites and section membership without drawing replacements. Retrieval uses the same cosine-distance index, viewer exclusions, and moderation as Personal. The feed is empty if no eligible source has a canonical embedding. Explore shows **For you**, **Discover**, and **Collection based**. Negative personalization remains available through the API.
 
 ### Global pool (`personalized = 0`)
 
@@ -366,7 +372,7 @@ For each pool, the server prefetches a deeper ANN page than the outward-facing p
 fetchLimit = max(limit × 3, limit + 25)
 ```
 
-This gives the mixer enough headroom to skip duplicates and still fill the page. Personal's up-to-three ANN queries run concurrently, retaining their original pool positions before mixing; completion order never determines ranking or cursor offsets. New worlds retains sequential cluster selection because each choice excludes earlier successful choices.
+This gives the mixer enough headroom to skip duplicates and still fill the page. The up-to-three ANN queries for **For you** run concurrently, retaining their original pool positions before mixing; completion order never determines ranking or cursor offsets. New worlds retains sequential cluster selection because each choice excludes earlier successful choices.
 
 Collection importance is aggregated over the viewer's saves before joining collection embeddings. A covering `(author_did, pds_blob_cid)` index also supplies collection URIs, timestamps and save URIs, serving both this aggregation and per-candidate viewer lookups without scanning the save heap.
 

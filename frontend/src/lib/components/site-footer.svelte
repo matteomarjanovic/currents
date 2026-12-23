@@ -238,7 +238,7 @@
 	}
 	.footer-wordmark {
 		margin-top: clamp(2rem, 5vw, 5rem);
-		margin-inline: calc(var(--footer-gutter) / 2);
+		margin-inline: var(--footer-gutter);
 		color: color-mix(in srgb, var(--foreground) 34%, var(--background));
 		mask-image: linear-gradient(
 			to bottom,

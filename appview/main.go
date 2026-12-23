@@ -852,6 +852,7 @@ func runServer(cctx *cli.Context) error {
 	registerLegacyAndAPI(http.DefaultServeMux, "GET /save/{id}", srv.GetSave)
 	registerLegacyAndAPI(http.DefaultServeMux, "PUT /save/{id}", srv.UpdateSave)
 	registerLegacyAndAPI(http.DefaultServeMux, "PUT /save/{id}/alt", srv.UpdateSaveAlt)
+	registerLegacyAndAPI(http.DefaultServeMux, "PUT /save/{id}/origin-url", srv.UpdateSaveOriginURL)
 	registerLegacyAndAPI(http.DefaultServeMux, "PUT /save/{id}/origin-atproto-ref", srv.UpdateSaveOriginAtprotoRef)
 	registerLegacyAndAPI(http.DefaultServeMux, "PUT /save/{id}/labels", srv.UpdateSaveLabels)
 	registerLegacyAndAPI(http.DefaultServeMux, "PUT /save/labels/bulk", srv.UpdateSaveLabelsBulk)
@@ -919,6 +920,7 @@ func runServer(cctx *cli.Context) error {
 	go tapHandler.runScheduledRepairs(ctx)
 	slog.Info("repository maintenance started")
 	go store.RunGlobalFeedRefresh(ctx)
+	go store.RunCollectionCounts(ctx)
 	go runBlueskyLabelStream(ctx, dir, store)
 
 	var handler http.Handler = http.DefaultServeMux

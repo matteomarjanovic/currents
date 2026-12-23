@@ -64,11 +64,11 @@ proposing new work; delete an entry when it ships.
   after the rollback window.
 
 - **Collapse the per-field save-edit endpoints into one.** Editing a save's
-  metadata is currently spread over five handlers — `PUT /save/{id}/alt`,
+  metadata is currently spread over six handlers — `PUT /save/{id}/alt`,
   `PUT /save/{id}/labels`, `PUT /save/attribution`, `PUT /save/labels/bulk`,
-  `PUT /save/{id}/origin-atproto-ref` —
-  each re-implementing "read the record, change one field, write the whole thing
-  back" (`RepoPutRecord` replaces the record, so every untouched field has to be
+  `PUT /save/{id}/origin-atproto-ref`, and `PUT /save/{id}/origin-url` —
+  with both origin routes sharing `updateSaveOrigin`. Edits read the record,
+  change one field and write the whole thing back (`RepoPutRecord` replaces the record, so every untouched field has to be
   copied across or it's lost). A single PATCH-style endpoint taking optional
   fields would be the better design; `/alt` followed the existing per-field
   pattern rather than breaking it mid-feature. Two notes for whoever does it:

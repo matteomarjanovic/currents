@@ -79,11 +79,11 @@ test('Feed settings load, search, and persist excluded collections', async ({ pa
 
 	await expect(page.getByRole('heading', { name: 'Feed preferences' })).toBeVisible();
 	const defaultFeed = page.getByRole('radiogroup', { name: 'Default feed' });
-	await expect(defaultFeed.getByRole('radio', { name: 'Personal' })).toHaveAttribute(
+	await expect(defaultFeed.getByRole('radio', { name: 'For you' })).toHaveAttribute(
 		'aria-checked',
 		'true'
 	);
-	await defaultFeed.getByRole('radio', { name: 'General' }).click();
+	await defaultFeed.getByRole('radio', { name: 'Discover' }).click();
 	await expect.poll(() => writes.at(-1)?.defaultFeed).toBe('general');
 	const quickSave = page.getByRole('radiogroup', { name: 'Quick Save destination' });
 	await expect(

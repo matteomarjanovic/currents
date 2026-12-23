@@ -7,7 +7,7 @@
 	import { requireSupporter } from '$lib/stores/supporter.svelte';
 	import { useInfiniteScroll } from '$lib/hooks/use-infinite-scroll.svelte';
 	import MasonryGrid from '$lib/components/masonry-grid.svelte';
-	import CollectionCard from '$lib/components/collection-card.svelte';
+	import CollectionCard, { collectionSkeleton } from '$lib/components/collection-card.svelte';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import SupporterBadge from '$lib/components/supporter-badge.svelte';
 	import UserIcon from '@lucide/svelte/icons/user';
@@ -58,11 +58,9 @@
 				// Deep-linked non-supporter (or logged-out) hitting the gated color
 				// endpoint: raise the paywall, show nothing.
 				if (res.status === 403) void requireSupporter('color_search');
-				loadedType = fetchedType;
 				return { items: [], cursor: undefined };
 			}
 			const data = await res.json();
-			loadedType = fetchedType;
 			return { items: data[cfg.key] ?? [], cursor: data.cursor };
 		},
 		(i) => ('did' in i ? i.did : i.uri)
@@ -90,13 +88,11 @@
 		void page.params.query;
 		void searchType;
 		void hybridText;
-		const timeout = setTimeout(() => {
-			untrack(() => {
-				search.reset();
-				search.loadMore();
-			});
-		}, 300);
-		return () => clearTimeout(timeout);
+		untrack(() => {
+			search.reset();
+			loadedType = searchType;
+			void search.loadMore();
+		});
 	});
 
 	$effect(() => {
@@ -118,7 +114,13 @@
 
 {#if searchType === 'color'}
 	<!-- What's being searched (hex, text, colored lens) lives in the top bar. -->
-	<MasonryGrid pdq items={saves} loading={search.loading} loadMore={search.loadMore} longPressSave />
+	<MasonryGrid
+		pdq
+		items={saves}
+		loading={search.loading}
+		loadMore={search.loadMore}
+		longPressSave
+	/>
 	{#if !search.loading && loadedType === 'color' && saves.length === 0}
 		<p class="mt-10 text-center text-sm text-muted-foreground">
 			{#if hybridText}
@@ -129,12 +131,26 @@
 		</p>
 	{/if}
 {:else if searchType === 'saves'}
-	<MasonryGrid pdq items={saves} loading={search.loading} loadMore={search.loadMore} longPressSave />
+	<MasonryGrid
+		pdq
+		items={saves}
+		loading={search.loading}
+		loadMore={search.loadMore}
+		longPressSave
+	/>
 {:else if searchType === 'collections'}
-	<div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+	<div
+		aria-busy={search.loading}
+		class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+	>
 		{#each collections as collection (collection.uri)}
 			<CollectionCard {collection} />
 		{/each}
+		{#if search.loading}
+			{#each Array(collections.length ? 5 : 10).keys() as i (i)}
+				{@render collectionSkeleton()}
+			{/each}
+		{/if}
 	</div>
 	{#if !search.loading && loadedType === 'collections' && collections.length === 0}
 		<p class="mt-10 text-center text-sm text-muted-foreground">No collections found.</p>
@@ -170,10 +186,10 @@
 		{/each}
 	</div>
 	{#if !search.loading && loadedType === 'users' && actors.length === 0}
-		<p class="mt-10 text-center text-sm text-muted-foreground">No users found.</p>
+		<p class="mt-10 text-center text-sm text-muted-foreground">No profiles found.</p>
 	{/if}
 {/if}
 
-{#if search.hasMore}
+{#if search.hasMore && !search.loading}
 	<div bind:this={sentinel} class="h-1"></div>
 {/if}

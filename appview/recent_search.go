@@ -9,6 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type recentSearch struct {
+	Q     string `json:"q"`
+	Color string `json:"color,omitempty"`
+}
+
 // Clients record submitted queries explicitly so previews and pagination never change history.
 func (s *Server) APIRecentSearches(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -25,21 +30,39 @@ func (s *Server) APIRecentSearches(w http.ResponseWriter, r *http.Request) {
 		err = s.Store.pool.QueryRow(ctx, `SELECT queries FROM recent_search WHERE viewer_did = $1`, viewer).Scan(&queries)
 		if err == nil || errors.Is(err, pgx.ErrNoRows) {
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string][]string{"queries": queries})
+			entries := make([]recentSearch, 0, len(queries))
+			text := []string{} // Older clients can only replay plain text.
+			for _, key := range queries {
+				entry := recentSearch{Q: key}
+				if rest, ok := strings.CutPrefix(key, " "); ok {
+					entry.Color, entry.Q, _ = strings.Cut(rest, " ")
+				} else {
+					text = append(text, key)
+				}
+				entries = append(entries, entry)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"queries": text, "entries": entries})
 			return
 		}
 	case http.MethodPost:
-		var body struct {
-			Q string `json:"q"`
-		}
+		var body recentSearch
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body) != nil {
 			http.Error(w, "invalid request", 400)
 			return
 		}
 		q := strings.TrimSpace(body.Q)
-		if q == "" || len(q) > 1024 || strings.ContainsRune(q, 0) {
+		if (q == "" && body.Color == "") || len(q) > 1024 || strings.ContainsRune(q, 0) {
 			http.Error(w, "invalid query", 400)
 			return
+		}
+		if body.Color != "" {
+			if _, err := hexToLab(body.Color); err != nil {
+				http.Error(w, "invalid color", 400)
+				return
+			}
+			// Plain queries are always trimmed. A leading space reserves a
+			// disjoint key for color + optional text in the same 20-item array.
+			q = " " + normalizeHex(body.Color) + " " + q
 		}
 		if r.URL.Path == "/api/recent-searches/remove" {
 			_, err = s.Store.pool.Exec(ctx, `UPDATE recent_search SET queries = array_remove(queries, $2::text) WHERE viewer_did = $1`, viewer, q)

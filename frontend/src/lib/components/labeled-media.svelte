@@ -21,6 +21,7 @@
 		 * overlay when content is flagged.
 		 */
 		overlay?: Snippet;
+		badgeLeft?: boolean;
 		/**
 		 * Tailwind classes applied to BOTH the outer wrapper and the inner
 		 * blur-target div. Use this to propagate sizing constraints so a child
@@ -37,7 +38,7 @@
 		class?: string;
 	}
 
-	let { labels, categories, children, overlay, class: className = '' }: Props = $props();
+	let { labels, categories, children, overlay, badgeLeft = false, class: className = '' }: Props = $props();
 
 	// Labels whose presence may trigger a click-to-reveal blur overlay. Used
 	// purely for picking the human-readable warning text in `summarize()`.
@@ -132,7 +133,7 @@
 
 			{#if aiBadge}
 				<div
-					class="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white backdrop-blur-sm"
+					class="pointer-events-none absolute top-2 {badgeLeft ? 'left-2' : 'right-2'} z-10 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white backdrop-blur-sm"
 					title="AI-generated"
 				>
 					<Sparkles class="size-3" aria-hidden="true" />

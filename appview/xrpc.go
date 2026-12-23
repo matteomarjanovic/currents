@@ -1130,7 +1130,13 @@ func (s *Server) XRPCSearchCollections(w http.ResponseWriter, r *http.Request) {
 		viewerStr = viewerDID.String()
 	}
 
-	rows, err := s.Store.SearchCollections(r.Context(), q, viewerStr, limit, offset)
+	autocomplete := r.URL.Query().Get("autocomplete") == "true"
+	var rows []CollectionRow
+	if autocomplete {
+		rows, err = s.Store.SuggestCollections(r.Context(), q, viewerStr, limit)
+	} else {
+		rows, err = s.Store.SearchCollections(r.Context(), q, viewerStr, limit, offset)
+	}
 	if err != nil {
 		slog.Error("SearchCollections", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -1201,7 +1207,7 @@ func (s *Server) XRPCSearchCollections(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var nextCursor string
-	if len(rows) == limit {
+	if !autocomplete && len(rows) == limit {
 		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(offset + len(rows))))
 	}
 

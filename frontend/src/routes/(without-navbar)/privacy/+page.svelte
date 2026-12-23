@@ -36,7 +36,7 @@
 			<Card.Header class="gap-3">
 				<Card.Title class="text-3xl leading-tight">Privacy Policy</Card.Title>
 				<Card.Description>
-					Last updated December 18, 2026. This policy explains how the hosted Currents service
+					Last updated December 21, 2026. This policy explains how the hosted Currents service
 					collects, uses, and shares information.
 				</Card.Description>
 			</Card.Header>
@@ -92,8 +92,9 @@
 							Search and interaction data you submit to the service, such as text queries for
 							semantic search, query colors, and collection filters. Free color-search trials store
 							the colors used, your account identifier, and when each trial was used. We store up to
-							20 recent text searches per account so you can reuse them across devices. In the
-							native iOS app, searches within your library are excluded from this history.
+							20 recent searches per account, including text and selected colors, so you can reuse
+							them across devices. In the native iOS app, searches within your library are excluded
+							from this history.
 						</li>
 						<li>
 							Account preferences and interaction state stored on our servers, including pinned

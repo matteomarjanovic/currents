@@ -149,6 +149,19 @@ test('desktop: right-clicking a tile opens the same image actions', async ({ pag
 		await expect(page.getByRole('menuitem', { name: action, exact: true })).toBeVisible();
 	}
 	await expect(page.getByText('Quick actions', { exact: true })).not.toBeVisible();
+	const actions = await page.getByRole('menuitem').allTextContents();
+	await page.keyboard.press('Escape');
+	const tile = page.locator('[data-save-uri]').first();
+	await tile.hover();
+	const more = tile.getByRole('button', { name: 'Image actions' });
+	await expect(more).toBeVisible();
+	const box = (await tile.boundingBox())!;
+	const button = (await more.boundingBox())!;
+	expect(Math.round(button.y - box.y)).toBe(8);
+	expect(Math.round(box.x + box.width - button.x - button.width)).toBe(8);
+	await more.click();
+	await expect(page.getByRole('menuitem')).toHaveText(actions);
+	await expect(page).toHaveURL(/\/explore\/general$/);
 });
 
 test('hiding an image removes it from the active feed', async ({ page }) => {
@@ -209,7 +222,7 @@ test('an outside tap dismisses a menu without opening the image behind it', asyn
 	const image = page.locator('a.block').first();
 	await expect(image).toBeVisible();
 
-	await page.getByRole('button', { name: 'Menu', exact: true }).tap();
+	await page.getByRole('button', { name: 'Add', exact: true }).tap();
 	await expect(page.locator('[data-slot="dropdown-menu-content"][data-state="open"]')).toHaveCount(
 		1
 	);

@@ -2,7 +2,7 @@
 	import { BalancedMasonryGrid, Frame } from '@masonry-grid/svelte';
 	import { getImageContent, type SaveView } from '$lib/types';
 	import { usePDQ } from '$lib/hooks/use-pdq.svelte';
-	import { tileRatio } from '$lib/image-ratio';
+	import { MASONRY_GAP as gap, tileRatio } from '$lib/image-ratio';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ImageCard from '$lib/components/image-card.svelte';
 	import { setSaveSequence, syncSaveSequence } from '$lib/save-sequence.svelte';
@@ -137,7 +137,6 @@
 	let containerWidth = $state<number | undefined>();
 	let viewportWidth = $state<number | undefined>();
 	let viewportHeight = $state<number | undefined>();
-	const gap = 16;
 	const minFrameWidth = 200;
 	const fullHDWidth = 1920;
 	let maxColumns = $derived(viewportWidth !== undefined && viewportWidth > fullHDWidth ? 8 : 7);
@@ -234,6 +233,7 @@
 							{linkToDetail}
 							{mobileSave}
 							{longPressSave}
+							{discoveryFeed}
 							{onViewFullScreen}
 							onSelectSave={onSelectSave
 								? (save) => onSelectSave(save, visibleItems.slice())

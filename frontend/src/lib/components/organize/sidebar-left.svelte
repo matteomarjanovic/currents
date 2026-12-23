@@ -1,14 +1,10 @@
 <script lang="ts">
+	import { organizeCollectionPath } from '$lib/organize-path';
+	import { collectionMatch, highlighted } from '$lib/components/collection-match.svelte';
 	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { apiFetch, logoutUrl } from '$lib/api';
-	import { isNative } from '$lib/platform';
-	import { clearAuthToken } from '$lib/auth-storage';
 	import { onBackButton } from '$lib/back-button';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { openSettings } from '$lib/stores/settings.svelte';
-	import { collections, addCollection } from '$lib/stores/collections.svelte';
+	import { collections } from '$lib/stores/collections.svelte';
 	import { favouriteCollections } from '$lib/stores/favourites.svelte';
 	import { preferences, setOrganizeCollectionSort } from '$lib/stores/preferences.svelte';
 	import { orderCollections, type OrganizeCollectionSort } from '$lib/organize-collections';
@@ -16,25 +12,19 @@
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import * as Collapsible from '$lib/components/ui/collapsible';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import * as Avatar from '$lib/components/ui/avatar';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { trackOrganizeSidebar } from '$lib/mode-tabs.svelte';
 	import CollectionActions from '$lib/components/collection-actions.svelte';
 	import CollectionHoverCard from '$lib/components/collection-hover-card.svelte';
-	import CollectionCreateDialog from '$lib/components/collection-create-dialog.svelte';
 	import CollectionPinToggle from './collection-pin-toggle.svelte';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
 	import ArrowDownUp from '@lucide/svelte/icons/arrow-down-up';
-	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import Folder from '@lucide/svelte/icons/folder';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Star from '@lucide/svelte/icons/star';
-	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
 	import UserIcon from '@lucide/svelte/icons/user';
-	import Settings from '@lucide/svelte/icons/settings';
-	import LogOut from '@lucide/svelte/icons/log-out';
 
 	let { selectedUri = '', unsorted = false }: { selectedUri?: string; unsorted?: boolean } =
 		$props();
@@ -57,26 +47,17 @@
 	});
 
 	let query = $state('');
-	let q = $derived(query.trim().toLowerCase());
-	let createCollectionOpen = $state(false);
+	let match = $derived(collectionMatch(query));
 	let previewUri = $state('');
 	function setPreview(uri: string, open: boolean) {
 		if (open) previewUri = uri;
 		else if (previewUri === uri) previewUri = '';
 	}
 
-	function handleCollectionCreated(collection: CollectionView) {
-		addCollection(collection);
-		toast.success(`Collection "${collection.name}" created`);
-	}
-
 	// Section headings collapse their whole group. Local UI preference.
-	let libraryOpen = $state(true);
-	let favouritesOpen = $state(false);
-
-	function hrefFor(uri: string) {
-		return uri ? `/organize?c=${encodeURIComponent(uri)}` : '/organize';
-	}
+	const groups = $state({ library: true, favourites: false });
+	let results = $state({ library: true, favourites: true });
+	let expanded = $derived(match ? results : groups);
 
 	// A delete cascades to the collection's sections, so rather than comparing
 	// URIs, check whether whatever is selected still exists once the store has
@@ -85,77 +66,43 @@
 		if (selectedUri && !collections.items.some((c) => c.uri === selectedUri)) goto('/organize');
 	}
 
-	let roots = $derived(collections.items.filter((c) => !c.parentUri));
-	let sectionsByParent = $derived.by(() => {
-		const m = new Map<string, CollectionView[]>();
-		for (const c of collections.items) {
-			if (!c.parentUri) continue;
-			const arr = m.get(c.parentUri) ?? [];
-			arr.push(c);
-			m.set(c.parentUri, arr);
-		}
-		for (const [parent, arr] of m) {
-			m.set(parent, orderCollections(arr, preferences.organizeCollectionSort));
-		}
-		return m;
-	});
+	// Sort once so filtering preserves the order of both roots and siblings.
+	let library = $derived(orderCollections(collections.items, preferences.organizeCollectionSort));
+	let favouriteItems = $derived(
+		orderCollections(
+			match ? favouriteCollections.tree : favouriteCollections.items,
+			preferences.organizeCollectionSort
+		)
+	);
 
-	// Which roots are manually expanded (when not searching). Searching forces the
-	// matching roots open and is handled in `tree` below.
-	let openRoots = new SvelteSet<string>();
+	function collectionTree(items: CollectionView[]) {
+		const children = new Map<string, CollectionView[]>();
+		for (const item of items) {
+			if (!item.parentUri || (match && !match.test(item.name))) continue;
+			const sections = children.get(item.parentUri) ?? [];
+			sections.push(item);
+			children.set(item.parentUri, sections);
+		}
+		return items
+			.filter(
+				(item) => !item.parentUri && (!match || match.test(item.name) || children.has(item.uri))
+			)
+			.map((root) => ({ root, sections: children.get(root.uri) ?? [] }));
+	}
+
+	let tree = $derived(collectionTree(library));
+	let favourites = $derived(
+		match ? collectionTree(favouriteItems) : favouriteItems.map((root) => ({ root, sections: [] }))
+	);
+
+	const openRoots = new SvelteSet<string>();
+	const collapsedMatches = new SvelteSet<string>();
 
 	// Auto-expand the root that holds the currently selected section (e.g. on a
 	// deep link), so the active item is always visible in the tree.
 	let selectedParentUri = $derived(
 		collections.items.find((c) => c.uri === selectedUri)?.parentUri ?? null
 	);
-
-	type TreeNode = { root: CollectionView; sections: CollectionView[]; open: boolean };
-	let tree = $derived.by<TreeNode[]>(() => {
-		const sorted = orderCollections(roots, preferences.organizeCollectionSort);
-		if (!q) {
-			return sorted.map((root) => ({
-				root,
-				sections: sectionsByParent.get(root.uri) ?? [],
-				open: openRoots.has(root.uri) || root.uri === selectedParentUri
-			}));
-		}
-		const out: TreeNode[] = [];
-		for (const root of sorted) {
-			const sections = sectionsByParent.get(root.uri) ?? [];
-			const nameMatch = root.name.toLowerCase().includes(q);
-			const matching = sections.filter((s) => s.name.toLowerCase().includes(q));
-			if (nameMatch) out.push({ root, sections, open: true });
-			else if (matching.length) out.push({ root, sections: matching, open: true });
-		}
-		return out;
-	});
-
-	let favourites = $derived.by(() => {
-		const list = q
-			? favouriteCollections.items.filter((c) => c.name.toLowerCase().includes(q))
-			: favouriteCollections.items;
-		return orderCollections(list, preferences.organizeCollectionSort);
-	});
-
-	async function handleLogout() {
-		if (isNative()) {
-			try {
-				await apiFetch('/oauth/logout');
-			} catch {
-				// best effort
-			}
-			await clearAuthToken();
-			// Full reload of the local bundle wipes every store (and the layout's own `user`
-			// state), mirroring the web full-reload logout — a plain goto leaves stale state
-			// that keeps the app looking logged in.
-			window.location.href = '/';
-		} else {
-			window.location.href = logoutUrl();
-		}
-	}
-
-	let displayName = $derived(auth.user?.displayName || auth.user?.handle || '');
 </script>
 
 <Sidebar.Root collapsible="offcanvas" variant="inset" side="left">
@@ -165,10 +112,6 @@
 			class="hidden h-[46px] w-56 shrink-0 md:block"
 			aria-hidden="true"
 		></div>
-		<Button class="w-full" onclick={() => (createCollectionOpen = true)}>
-			<FolderPlus />
-			<span>Create collection</span>
-		</Button>
 		<div class="flex items-center gap-2">
 			<div class="relative flex-1">
 				<ListFilter
@@ -176,6 +119,10 @@
 				/>
 				<Input
 					bind:value={query}
+					oninput={() => {
+						collapsedMatches.clear();
+						results = { library: true, favourites: true };
+					}}
 					placeholder="Filter collections…"
 					class="h-9 border-border bg-background pl-8"
 					autocorrect="off"
@@ -212,7 +159,7 @@
 	</Sidebar.Header>
 
 	<Sidebar.Content>
-		<Collapsible.Root bind:open={libraryOpen} class="group/section">
+		<Collapsible.Root bind:open={expanded.library} class="group/section">
 			<Sidebar.Group class="pt-0">
 				<Sidebar.GroupLabel
 					class="sticky top-0 z-10 cursor-pointer rounded-none bg-sidebar hover:text-foreground"
@@ -229,80 +176,92 @@
 				<Collapsible.Content>
 					<Sidebar.GroupContent>
 						<Sidebar.Menu>
-							<Sidebar.MenuItem>
-								<Sidebar.MenuButton isActive={unsorted} class="h-8">
-									{#snippet child({ props })}
-										<a href="/organize?unsorted=1" {...props} onclick={closeSidebar}>
-											<UserIcon />
-											<span>Profile (Unsorted)</span>
-										</a>
-									{/snippet}
-								</Sidebar.MenuButton>
-							</Sidebar.MenuItem>
+							{#if !match}
+								<Sidebar.MenuItem>
+									<Sidebar.MenuButton isActive={unsorted} class="h-8">
+										{#snippet child({ props })}
+											<a href="/organize/unsorted" {...props} onclick={closeSidebar}>
+												<UserIcon />
+												<span>Profile (Unsorted)</span>
+											</a>
+										{/snippet}
+									</Sidebar.MenuButton>
+								</Sidebar.MenuItem>
+							{/if}
 							{#each tree as node, i (node.root.uri)}
-								{#if i === 0 || (tree[i - 1].root.viewer?.pinned && !node.root.viewer?.pinned)}
+								{@const hasSections = node.sections.length > 0}
+								{#if i === 0 ? !match : tree[i - 1].root.viewer?.pinned && !node.root.viewer?.pinned}
 									<li aria-hidden="true" class="py-1">
 										<Sidebar.Separator class="data-[orientation=horizontal]:w-auto" />
 									</li>
 								{/if}
 								<Collapsible.Root
 									class="group/collapsible"
-									open={node.open}
+									open={match
+										? !collapsedMatches.has(node.root.uri)
+										: openRoots.has(node.root.uri) || node.root.uri === selectedParentUri}
 									onOpenChange={(o) => {
-										if (o) openRoots.add(node.root.uri);
-										else openRoots.delete(node.root.uri);
+										const overrides = match ? collapsedMatches : openRoots;
+										if (match ? !o : o) overrides.add(node.root.uri);
+										else overrides.delete(node.root.uri);
 									}}
 								>
 									<Sidebar.MenuItem>
-										<!-- Right-click/long-press actions on the row; the opened collection's
+										<CollectionHoverCard
+											collection={node.root}
+											disabled={sidebar.isMobile}
+											open={previewUri === node.root.uri}
+											onOpenChange={(open) => setPreview(node.root.uri, open)}
+										>
+											{#snippet child({ props: { onpointerenter, onpointerleave, ...hoverProps } })}
+												<div class="group/pin-row relative" {...{ onpointerenter, onpointerleave }}>
+													<!-- Right-click/long-press actions on the row; the opened collection's
 										     header breadcrumb also exposes them through its "…" button. -->
-										<CollectionActions collection={node.root} variant="context" {onDeleted}>
-											<CollectionHoverCard
-												collection={node.root}
-												disabled={sidebar.isMobile}
-												open={previewUri === node.root.uri}
-												onOpenChange={(open) => setPreview(node.root.uri, open)}
-											>
-												{#snippet child({ props: hoverProps })}
-													<Sidebar.MenuButton
-														{...hoverProps}
-														isActive={selectedUri === node.root.uri}
-														class="h-8"
+													<CollectionActions collection={node.root} variant="context" {onDeleted}>
+														<Sidebar.MenuButton
+															{...hoverProps}
+															isActive={selectedUri === node.root.uri}
+															class={[
+																'h-8 group-hover/pin-row:bg-sidebar-accent group-hover/pin-row:text-sidebar-accent-foreground',
+																hasSections && 'pr-15!'
+															]}
+														>
+															{#snippet child({ props })}
+																<a
+																	aria-label={node.root.name}
+																	href={organizeCollectionPath(node.root.uri)}
+																	{...props}
+																	draggable="false"
+																	onclick={closeSidebar}
+																>
+																	<Folder />
+																	<span class="min-w-0 flex-1 truncate"
+																		>{@render highlighted(node.root.name, match)}</span
+																	>
+																</a>
+															{/snippet}
+														</Sidebar.MenuButton></CollectionActions
 													>
-														{#snippet child({ props })}
-															<a
-																href={hrefFor(node.root.uri)}
-																{...props}
-																draggable="false"
-																onclick={closeSidebar}
-															>
-																<Folder
-																	class={node.root.viewer?.pinned
-																		? 'opacity-0'
-																		: 'group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0'}
-																/>
-																<span class="min-w-0 flex-1 truncate">{node.root.name}</span>
-															</a>
-														{/snippet}
-													</Sidebar.MenuButton>
-												{/snippet}
-											</CollectionHoverCard>
-										</CollectionActions>
-										<CollectionPinToggle collection={node.root} placement="icon" />
-										{#if node.sections.length > 0}
-											<Collapsible.Trigger
-												data-sidebar="menu-action"
-												class="absolute top-0 right-1 flex h-8 w-7 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-											>
-												<ChevronRight
-													class="size-4 transition-transform group-data-[state=open]/collapsible:rotate-90"
-												/>
-												<span class="sr-only">Toggle sections</span>
-											</Collapsible.Trigger>
+													<CollectionPinToggle collection={node.root} {hasSections} />
+													{#if hasSections}
+														<Collapsible.Trigger
+															data-sidebar="menu-action"
+															class="absolute top-0 right-1 flex h-8 w-7 items-center justify-center text-sidebar-foreground/60 transition-colors hover:text-sidebar-accent-foreground focus-visible:text-sidebar-accent-foreground"
+														>
+															<ChevronRight
+																class="size-4 transition-transform group-data-[state=open]/collapsible:rotate-90"
+															/>
+															<span class="sr-only">Toggle sections</span>
+														</Collapsible.Trigger>
+													{/if}
+												</div>
+											{/snippet}
+										</CollectionHoverCard>
+										{#if hasSections}
 											<Collapsible.Content>
-												<Sidebar.MenuSub>
+												<Sidebar.MenuSub class="mx-0 translate-x-0 gap-0 border-0 p-0 pl-9">
 													{#each node.sections as section (section.uri)}
-														<Sidebar.MenuSubItem>
+														<Sidebar.MenuSubItem class="collection-branch group/pin-row">
 															<CollectionActions collection={section} variant="context" {onDeleted}>
 																<CollectionHoverCard
 																	collection={section}
@@ -313,13 +272,14 @@
 																	{#snippet child({ props })}
 																		<Sidebar.MenuSubButton
 																			{...props}
-																			href={hrefFor(section.uri)}
+																			aria-label={section.name}
+																			href={organizeCollectionPath(section.uri)}
 																			draggable="false"
 																			isActive={selectedUri === section.uri}
 																			onclick={closeSidebar}
-																			class="pr-8"
+																			class="h-8 translate-x-0 pr-8"
 																		>
-																			<span>{section.name}</span>
+																			<span>{@render highlighted(section.name, match)}</span>
 																		</Sidebar.MenuSubButton>
 																	{/snippet}
 																</CollectionHoverCard>
@@ -341,7 +301,7 @@
 									</div>
 								{:else}
 									<p class="px-2 py-1.5 text-xs text-muted-foreground">
-										{q ? 'No collections match.' : 'No collections yet.'}
+										{match ? 'No collections match.' : 'No collections yet.'}
 									</p>
 								{/if}
 							{/if}
@@ -353,8 +313,8 @@
 
 		{#if !favouriteCollections.loaded || favourites.length > 0}
 			<Collapsible.Root
-				bind:open={favouritesOpen}
-				class="group/section sticky bottom-0 z-10 mt-auto border-t bg-sidebar"
+				bind:open={expanded.favourites}
+				class={['group/section mt-auto border-t bg-sidebar', !match && 'sticky bottom-0 z-10']}
 			>
 				<Sidebar.Group>
 					<Sidebar.GroupLabel class="cursor-pointer rounded-none hover:text-foreground">
@@ -370,7 +330,7 @@
 					<Collapsible.Content>
 						<Sidebar.GroupContent>
 							<Sidebar.Menu>
-								{#each favourites as fav (fav.uri)}
+								{#each favourites as { root: fav, sections } (fav.uri)}
 									<Sidebar.MenuItem>
 										<CollectionHoverCard
 											collection={fav}
@@ -385,14 +345,36 @@
 													class="h-8"
 												>
 													{#snippet child({ props })}
-														<a href={hrefFor(fav.uri)} {...props} onclick={closeSidebar}>
+														<a
+															aria-label={fav.name}
+															href={organizeCollectionPath(fav.uri)}
+															{...props}
+															onclick={closeSidebar}
+														>
 															<Star />
-															<span>{fav.name}</span>
+															<span>{@render highlighted(fav.name, match)}</span>
 														</a>
 													{/snippet}
 												</Sidebar.MenuButton>
 											{/snippet}
 										</CollectionHoverCard>
+										{#if sections.length}
+											<Sidebar.MenuSub class="mx-0 translate-x-0 gap-0 border-0 p-0 pl-9">
+												{#each sections as section (section.uri)}
+													<Sidebar.MenuSubItem class="collection-branch">
+														<Sidebar.MenuSubButton
+															aria-label={section.name}
+															href={organizeCollectionPath(section.uri)}
+															onclick={closeSidebar}
+															isActive={selectedUri === section.uri}
+															class="h-8 translate-x-0"
+														>
+															<span>{@render highlighted(section.name, match)}</span>
+														</Sidebar.MenuSubButton>
+													</Sidebar.MenuSubItem>
+												{/each}
+											</Sidebar.MenuSub>
+										{/if}
 									</Sidebar.MenuItem>
 								{/each}
 								{#if favourites.length === 0 && !favouriteCollections.loaded}
@@ -408,62 +390,4 @@
 			</Collapsible.Root>
 		{/if}
 	</Sidebar.Content>
-
-	<Sidebar.Footer>
-		<Sidebar.Menu>
-			<Sidebar.MenuItem>
-				<DropdownMenu.Root>
-					<DropdownMenu.Trigger>
-						{#snippet child({ props })}
-							<Sidebar.MenuButton
-								{...props}
-								size="lg"
-								class="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-							>
-								<Avatar.Root class="size-8 rounded-lg">
-									{#if auth.user?.avatar}
-										<Avatar.Image src={auth.user.avatar} alt={displayName} />
-									{/if}
-									<Avatar.Fallback class="rounded-lg">
-										<UserIcon class="size-4" />
-									</Avatar.Fallback>
-								</Avatar.Root>
-								<div class="grid flex-1 text-left text-sm leading-tight">
-									<span class="truncate font-medium">{displayName}</span>
-									{#if auth.user}
-										<span class="truncate text-xs text-muted-foreground">@{auth.user.handle}</span>
-									{/if}
-								</div>
-								<ChevronsUpDown class="ml-auto size-4" />
-							</Sidebar.MenuButton>
-						{/snippet}
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content side="top" align="start" class="w-56">
-						{#if auth.user}
-							<DropdownMenu.Item onclick={() => goto(`/profile/${auth.user!.handle}`)}>
-								<UserIcon class="size-4" />
-								Profile
-							</DropdownMenu.Item>
-						{/if}
-						<DropdownMenu.Item
-							onclick={() => {
-								closeSidebar();
-								openSettings();
-							}}
-						>
-							<Settings class="size-4" />
-							Settings
-						</DropdownMenu.Item>
-						<DropdownMenu.Separator />
-						<DropdownMenu.Item onclick={handleLogout}>
-							<LogOut class="size-4" />
-							Log out
-						</DropdownMenu.Item>
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
-			</Sidebar.MenuItem>
-		</Sidebar.Menu>
-	</Sidebar.Footer>
 </Sidebar.Root>
-
-<CollectionCreateDialog bind:open={createCollectionOpen} onCreated={handleCollectionCreated} />

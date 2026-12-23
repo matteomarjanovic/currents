@@ -32,11 +32,13 @@
 		{...restProps}
 	>
 		{#snippet child({ props, wrapperProps, open })}
-			<MenuDismissSurface
-				{open}
-				onDismiss={() =>
-					ref?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))}
-			/>
+			{#if restProps.role !== 'tooltip'}
+				<MenuDismissSurface
+					{open}
+					onDismiss={() =>
+						ref?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))}
+				/>
+			{/if}
 			{#if customChild}
 				{@render customChild({ props, wrapperProps, open })}
 			{:else}

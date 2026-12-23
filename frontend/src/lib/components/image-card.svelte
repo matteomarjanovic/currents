@@ -28,6 +28,7 @@
 		// Opt into touch actions: holding the tile opens Quick actions, whose save
 		// controls include Quick Save and the full collection picker.
 		longPressSave?: boolean;
+		discoveryFeed?: boolean;
 		mobile?: boolean;
 		onBusyChange?: (busy: boolean) => void;
 		// Called just before the detail view opens, so the grid can record the run of
@@ -43,6 +44,7 @@
 		linkToDetail = true,
 		mobileSave = false,
 		longPressSave = false,
+		discoveryFeed = false,
 		mobile = false,
 		onOpen,
 		onBusyChange,
@@ -50,13 +52,16 @@
 		onSelectSave
 	}: Props = $props();
 
-	let dropdownOpen = $state(false);
+	let selectorOpen = $state(false);
+	let actionsOpen = $state(false);
+	let dropdownOpen = $derived(selectorOpen || actionsOpen);
 	// Pointer clicks leave focus behind; only keyboard focus should keep the overlay visible.
 	let desktopControlsMounted = $state(false);
 	let contextBusy = $state(false);
+	let actionsBusy = $state(false);
 	let selectorBusy = $state(false);
 	let quickActionsBusy = $state(false);
-	$effect(() => onBusyChange?.(contextBusy || selectorBusy || quickActionsBusy));
+	$effect(() => onBusyChange?.(contextBusy || actionsBusy || selectorBusy || quickActionsBusy));
 	let quickActionsOpen = $state(false);
 	let quickActionsMounted = $state(false);
 	let suppressNextClick = false;
@@ -191,7 +196,11 @@
 		contextDisabled={mobileActions}
 		{onViewFullScreen}
 	>
-		<LabeledMedia labels={item.labels} categories={item.viewer?.suspectedCategories}>
+		<LabeledMedia
+			badgeLeft={discoveryFeed && !mobileActions}
+			labels={item.labels}
+			categories={item.viewer?.suspectedCategories}
+		>
 			{#if linkToDetail || onSelectSave}
 				<a {href} class="block" draggable={false} onclick={handleClick}>
 					{@render media()}
@@ -209,35 +218,45 @@
 				<div class="block">{@render media()}</div>
 			{/if}
 			{#snippet overlay()}
-				{#if auth.user && collections.loaded && desktopControlsMounted}
+				{#if desktopControlsMounted && !mobileActions}
 					<div
 						class="desktop-save-overlay pointer-events-none absolute inset-0 hidden flex-col justify-end bg-black/20 p-2 transition-opacity duration-300 motion-reduce:transition-none md:flex {dropdownOpen
 							? 'opacity-100'
 							: 'opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100'}"
 					>
 						<div
-							class="desktop-save-actions transition-transform duration-300 motion-reduce:transition-none {dropdownOpen
+							class="desktop-save-actions flex justify-end transition-transform duration-300 motion-reduce:transition-none {dropdownOpen
 								? 'pointer-events-auto translate-y-0'
 								: 'pointer-events-none translate-y-2 group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0'}"
 						>
-							<CollectionSelector
-								onBusyChange={(busy) => (selectorBusy = busy)}
-								{item}
-								variant="popover"
-								onOpenChange={(o) => (dropdownOpen = o)}
-								onSavesChange={handleSavesChange}
-							/>
+							{#if auth.user && collections.loaded}
+								<div class="min-w-0 flex-1">
+									<CollectionSelector
+										onBusyChange={(busy) => (selectorBusy = busy)}
+										{item}
+										variant="popover"
+										onOpenChange={(o) => (selectorOpen = o)}
+										onSavesChange={handleSavesChange}
+									/>
+								</div>
+							{:else if auth.checked && !auth.user}
+								<Button size="sm" variant="default" onclick={promptLogin}>Save</Button>
+							{/if}
 						</div>
-					</div>
-				{:else if auth.checked && !auth.user && desktopControlsMounted}
-					<div
-						class="desktop-save-overlay pointer-events-none absolute inset-0 flex flex-col justify-end bg-black/20 p-2 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
-					>
-						<div
-							class="desktop-save-actions pointer-events-none flex translate-y-2 items-center justify-end gap-1.5 transition-transform duration-300 group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0 motion-reduce:transition-none"
-						>
-							<Button size="sm" variant="default" onclick={promptLogin}>Save</Button>
-						</div>
+						{#if discoveryFeed}
+							<div
+								class="absolute top-2 right-2 group-hover:pointer-events-auto group-has-[:focus-visible]:pointer-events-auto"
+							>
+								<ImageActionMenu
+									{item}
+									variant="dropdown"
+									buttonVariant="glass"
+									{onViewFullScreen}
+									onOpenChange={(o) => (actionsOpen = o)}
+									onBusyChange={(busy) => (actionsBusy = busy)}
+								/>
+							</div>
+						{/if}
 					</div>
 				{/if}
 			{/snippet}
