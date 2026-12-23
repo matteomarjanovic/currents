@@ -184,8 +184,8 @@ private struct PreferenceSettings: View {
     @ViewBuilder private var feedFields: some View {
         Section {
             Picker("Default feed", selection: $defaultFeed) {
-                Text("General").tag("general")
-                Text("Personal").tag("personal")
+                Text(FeedLevel.personal.rawValue).tag("personal")
+                Text(FeedLevel.general.rawValue).tag("general")
             }
             Picker("Quick Save destination", selection: $suggestion) {
                 Text("Match, then follow my choice").tag("recommended-then-last-used")
@@ -257,11 +257,13 @@ private struct ExcludedCollectionSettings: View {
     var body: some View {
         List {
             ForEach(collections.filter { search.isEmpty || $0.name.lowercased().contains(search.lowercased()) }) { item in
-                Toggle(destinationName(item, among: collections), isOn: Binding(get: {
+                Toggle(isOn: Binding(get: {
                     excluded.contains(item.uri)
                 }, set: { selected in
                     if selected { excluded.insert(item.uri) } else { excluded.remove(item.uri) }
-                }))
+                })) {
+                    collectionMatch(destinationName(item, among: collections), search)
+                }
             }
         }
         .searchable(text: $search, prompt: "Search collections")

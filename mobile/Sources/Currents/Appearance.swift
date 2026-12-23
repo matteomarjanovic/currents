@@ -34,7 +34,7 @@ enum CurrentsStyle {
 }
 
 enum FeedLevel: String, CaseIterable {
-    case personal = "Personal", general = "General", collection = "Collection"
+    case personal = "For you", general = "Discover", collection = "Collection"
 }
 
 struct CenteredProgress: View {

@@ -469,11 +469,8 @@ struct ImageUploadFlow: View {
     private func destinations(_ parent: String?) -> some View {
         let options = collections
         let last = UserDefaults.standard.string(forKey: "lastCollection." + viewer.did)
-        let ordered = orderedDestinations(options, parent: parent, last: last, suggestion: nil)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = term.isEmpty ? ordered : options.filter {
-            (parent == nil || $0.parentUri == parent) && $0.name.localizedCaseInsensitiveContains(term)
-        }
+        let results = orderedDestinations(options, parent: parent, last: last, suggestion: nil, matching: term)
         let counts = Dictionary(grouping: options, by: { $0.parentUri ?? "" }).mapValues(\.count)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -528,7 +525,7 @@ struct ImageUploadFlow: View {
     private func row(_ item: CollectionItem, title: String, count: Int) -> some View {
         let subtitle = count == 0 ? "Public" : count == 1 ? "Public · 1 section" : "Public · \(count) sections"
         return SaveDestinationRow(title: title, subtitle: subtitle, item: item, avatar: nil,
-            saved: destination == item.uri, opensSections: count > 0, prefs: prefs,
+            saved: destination == item.uri, opensSections: count > 0, prefs: prefs, query: query,
             actionHint: "Choose this destination") {
                 if count > 0 {
                     query = ""

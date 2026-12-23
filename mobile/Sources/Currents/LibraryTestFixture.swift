@@ -8,7 +8,10 @@ final class LibraryTestFixture: URLProtocol {
     static let actor = Actor(did: "did:example:library", handle: "library.example", avatar: "https://preview.example.invalid/0", displayName: "Library")
 
     private static var uploadAttempts: [String] = []
-    private static var recentSearches = ["ocean waves", "woodland"]
+    private static var recentSearches = [
+        ["q": "ocean waves"], ["q": "woodland"], ["q": "ocean", "color": "#0284c7"],
+        ["q": "", "color": "#df7653"]
+    ]
     private static var blocked = false
     private static var applePurchased = ProcessInfo.processInfo.arguments.contains("--test-subscribed")
     private static let root = "at://did:example:library/is.currents.feed.collection/"
@@ -123,13 +126,18 @@ final class LibraryTestFixture: URLProtocol {
                 if request.httpMethod == "DELETE" {
                     Self.recentSearches = []
                 } else if request.httpMethod == "POST", let data = requestBody(),
-                          let query = try? JSONDecoder().decode([String: String].self, from: data)["q"] {
+                          let query = try? JSONDecoder().decode([String: String].self, from: data) {
                     Self.recentSearches.removeAll { $0 == query }
                     if url.lastPathComponent == "recent-searches" { Self.recentSearches.insert(query, at: 0) }
                 }
-                payload = ["queries": Self.recentSearches]
+                payload = ["entries": Self.recentSearches,
+                           "queries": Self.recentSearches.filter { $0["color"] == nil }.compactMap { $0["q"] }]
             case "is.currents.feed.searchCollections":
-                payload = ["collections": [["uri": Self.root + "ocean", "name": "Ocean photography",
+                let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                if params.contains(URLQueryItem(name: "limit", value: "3")) &&
+                    !params.contains(URLQueryItem(name: "autocomplete", value: "true")) { statusOverride = 400 }
+                let name = params.contains(URLQueryItem(name: "q", value: "cas")) ? "Cassette covers" : "Ocean photography"
+                payload = ["collections": [["uri": Self.root + "ocean", "name": name,
                     "previews": [["url": "https://preview.example.invalid/3"]]]]]
             case "com.atproto.moderation.createReport":
                 let report = requestBody().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -263,7 +271,11 @@ final class LibraryTestFixture: URLProtocol {
                     let color = args.first { $0.name == "color" }?.value
                     let library = args.contains { $0.name == "library" && $0.value == "true" }
                     let name = library && query.isEmpty ? "Blue library result" : !library && query == "ocean" ? "Blue ocean result" : ""
-                    payload = ["saves": color == "#0284c7" && !name.isEmpty ? Self.saves(name, count: 1) : []]
+                    if !library && color == "#df7653" && query.isEmpty {
+                        payload = ["saves": Self.saves("Coral result", count: 1)]
+                    } else {
+                        payload = ["saves": color == "#0284c7" && !name.isEmpty ? Self.saves(name, count: 1) : []]
+                    }
                 } else if url.lastPathComponent == "is.currents.feed.searchLibrarySaves" {
                     let valid = query == "poster" && Set(collections) == Set([Self.root + "section", Self.root + "1"])
                     payload = ["saves": valid ? Self.saves("Filtered poster result", count: 1) : []]
@@ -362,6 +374,11 @@ final class LibraryTestFixture: URLProtocol {
                 ]]
             case "follow": payload = ["uri": "at://did:example:library/is.currents.graph.follow/fixture-follow"]
             case "attribution": payload = ["updated": 1]
+            case "origin-url" where testingInspector:
+                let body = requestBody().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                let valid = body?["originUrl"] is NSNull || body?["originUrl"] as? String == "https://design.example/poster"
+                statusOverride = url.path == "/api/save/1/origin-url" && request.httpMethod == "PUT" && valid ? 204 : 400
+                payload = [:]
             case "alt" where testingInspector:
                 let form = requestBody().flatMap { String(data: $0, encoding: .utf8) }
                 var fields = URLComponents()

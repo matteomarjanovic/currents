@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum OrganizeImageEdit: String, Identifiable {
-    case alt = "Alt text", attribution = "Attribution", source = "AT Protocol source", labels = "Content labels"
+    case alt = "Alt text", attribution = "Attribution", webSource = "Source URL", source = "AT Protocol source", labels = "Content labels"
     var id: String { rawValue }
 }
 
@@ -30,7 +30,7 @@ struct OrganizeImageEditor: View {
         _alt = State(initialValue: save.content.alt ?? "")
         _credit = State(initialValue: attribution?.credit ?? "")
         _license = State(initialValue: attribution?.license ?? "")
-        _url = State(initialValue: attribution?.url ?? "")
+        _url = State(initialValue: (field == .webSource ? save.originUrl : attribution?.url) ?? "")
         _recordURI = State(initialValue: save.originAtprotoRef?.uri ?? "")
         _recordCID = State(initialValue: save.originAtprotoRef?.cid ?? "")
     }
@@ -54,6 +54,13 @@ struct OrganizeImageEditor: View {
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                 } footer: {
                     Text("Attribution applies to your copies of this image.")
+                }
+            case .webSource:
+                Section {
+                    TextField("https://example.com", text: $url)
+                        .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                } footer: {
+                    Text("This link applies only to this save. Clear the field to remove it.")
                 }
             case .source:
                 Section {
@@ -114,6 +121,18 @@ struct OrganizeImageEditor: View {
                 try await session.api.updateAttribution(blobCID: cid, credit: name, license: terms, url: link)
                 updated.viewer = Save.Viewer(saves: save.viewer?.saves,
                     attribution: ImageContent.Attribution(credit: name, license: terms, url: link))
+            case .webSource:
+                let link = url.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !link.isEmpty {
+                    guard link.utf8.count <= 2000, !link.contains(" "), let parsed = URL(string: link),
+                          ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""),
+                          !(parsed.host ?? "").isEmpty else {
+                        problem = "Enter a valid HTTP or HTTPS URL up to 2,000 bytes long."
+                        return
+                    }
+                }
+                updated.originUrl = link.isEmpty ? nil : link
+                try await session.api.updateSaveURL(updated.originUrl, uri: save.uri, viewerDID: viewer.did)
             case .source:
                 let uri = recordURI.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cid = recordCID.trimmingCharacters(in: .whitespacesAndNewlines)

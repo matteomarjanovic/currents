@@ -48,10 +48,13 @@ struct SearchPage: View {
     @State private var scope = "images"
     @State private var color = ""
     @State private var searchPresented = false
+    #if !SKIP
+    @FocusState private var searchFocused: Bool
+    #endif
     @State private var showingColors = false
     @State private var showingCollections = false
     @State private var initialized = false
-    @State private var recent: [String] = []
+    @State private var recent: [RecentSearch] = []
     @State private var historyError: String?
     @State private var historyVersion = 0
     @State private var historyWrite: Task<Void, Never>?
@@ -128,28 +131,37 @@ struct SearchPage: View {
             NavigationStack {
                 SearchColorSheet(initial: color, status: status, reloadStatus: loadStatus, apply: { selected in
                     color = selected
-                    result = draft
+                    if selected.isEmpty { result = draft } else { submit(text) }
                     showingColors = false
                 })
             }
         }
     }
 
-    private struct History: Decodable { let queries: [String] }
+    private struct RecentSearch: Codable, Hashable {
+        let q: String
+        let color: String?
+    }
+
+    private struct History: Decodable {
+        let queries: [String]
+        let entries: [RecentSearch]?
+    }
 
     private func loadHistory() async {
         let version = historyVersion
         do {
             let data = try await session.api.request("/api/recent-searches", reload: true)
             guard !Task.isCancelled, version == historyVersion else { return }
-            recent = try JSONDecoder().decode(History.self, from: data).queries
+            let history = try JSONDecoder().decode(History.self, from: data)
+            recent = history.entries ?? history.queries.map { RecentSearch(q: $0, color: nil) }
             historyError = nil
         } catch {
             if !Task.isCancelled && version == historyVersion { historyError = session.message(for: error) }
         }
     }
 
-    private func updateHistory(_ query: String?, removing: Bool = false) {
+    private func updateHistory(_ query: RecentSearch?, removing: Bool = false) {
         historyVersion += 1
         let version = historyVersion
         let api = session.api
@@ -158,7 +170,7 @@ struct SearchPage: View {
             await previous?.value
             do {
                 if let query {
-                    let body = try JSONEncoder().encode(["q": query])
+                    let body = try JSONEncoder().encode(query)
                     let path = removing ? "/api/recent-searches/remove" : "/api/recent-searches"
                     _ = try await api.request(path, method: "POST", body: body, type: "application/json")
                 } else {
@@ -176,30 +188,64 @@ struct SearchPage: View {
         let query = draft
         result = query
         searchPresented = true
-        if library == nil && !query.text.isEmpty { updateHistory(query.text) }
+        #if !SKIP
+        searchFocused = false
+        #endif
+        if library == nil && (!query.text.isEmpty || !query.color.isEmpty) {
+            updateHistory(RecentSearch(q: query.text, color: query.color.isEmpty ? nil : query.color))
+        }
     }
 
     private func suggest(_ query: String) async {
-        let args = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "3")]
-        let api = session.api
-        async let people = api.request("/xrpc/is.currents.actor.searchActors", query: args)
-        async let folders = api.request("/xrpc/is.currents.feed.searchCollections", query: args)
-        let actors = try? JSONDecoder().decode(ActorsPage.self, from: await people)
-        let matches = try? JSONDecoder().decode(CollectionsPage.self, from: await folders)
-        guard !Task.isCancelled, draft.text == query else { return }
-        users = Array((actors?.actors ?? []).prefix(3))
-        collections = Array((matches?.collections ?? []).prefix(3))
         suggestionsFor = query
+        users = []
+        collections = []
+        let args = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "3")]
+        async let people: Void = suggestUsers(query, args)
+        async let folders: Void = suggestCollections(query, args)
+        _ = await (people, folders)
+    }
+
+    private func suggestUsers(_ query: String, _ args: [URLQueryItem]) async {
+        guard let data = try? await session.api.request("/xrpc/is.currents.actor.searchActors", query: args),
+              !Task.isCancelled, draft.text == query else { return }
+        users = (try? JSONDecoder().decode(ActorsPage.self, from: data).actors) ?? []
+    }
+
+    private func suggestCollections(_ query: String, _ args: [URLQueryItem]) async {
+        let params = args + [URLQueryItem(name: "autocomplete", value: "true")]
+        guard let data = try? await session.api.request("/xrpc/is.currents.feed.searchCollections", query: params),
+              !Task.isCancelled, draft.text == query else { return }
+        collections = (try? JSONDecoder().decode(CollectionsPage.self, from: data).collections) ?? []
     }
 
     private var suggestions: some View {
         let query = draft.text
-        let history = query.isEmpty ? recent : Array(recent.filter { $0.lowercased().contains(query.lowercased()) }.prefix(5))
+        let term = query.lowercased()
+        let history = query.isEmpty ? recent : Array(recent.filter {
+            $0.q.lowercased().contains(term) || ($0.color ?? "").lowercased().contains(term)
+        }.prefix(5))
         return List {
             if !history.isEmpty {
                 Section {
                     ForEach(history, id: \.self) { value in
-                        Button { submit(value) } label: { Label(value, systemImage: "clock") }
+                        Button {
+                            scope = "images"
+                            color = value.color ?? ""
+                            submit(value.q)
+                        } label: {
+                            if let hex = value.color {
+                                Label {
+                                    Text(value.q.isEmpty ? hex : value.q)
+                                } icon: {
+                                    Circle().fill(colorFromHex(hex)).frame(width: 19, height: 19)
+                                        .overlay(Circle().stroke(.primary.opacity(0.18), lineWidth: 1))
+                                }
+                                .accessibilityLabel(value.q.isEmpty ? hex : value.q + ", " + hex)
+                            } else {
+                                Label(value.q, systemImage: "clock")
+                            }
+                        }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     updateHistory(value, removing: true)
@@ -229,7 +275,7 @@ struct SearchPage: View {
                             Button { nav.openProfile(actor) } label: { ActorDirectoryRow(actor: actor) }
                         }
                     } header: {
-                        suggestionHeading("Users")
+                        resultsHeading("Users", category: "users")
                     }
                     .compactSuggestionSection()
                 }
@@ -239,7 +285,7 @@ struct SearchPage: View {
                             Button { nav.openCollection(item) } label: { SearchCollectionRow(item: item) }
                         }
                     } header: {
-                        suggestionHeading("Collections")
+                        resultsHeading("Collections", category: "collections")
                     }
                     .compactSuggestionSection()
                 }
@@ -250,6 +296,20 @@ struct SearchPage: View {
         .listSectionSpacing(4)
         .environment(\.defaultMinListHeaderHeight, 28)
         #endif
+    }
+
+    private func resultsHeading(_ title: LocalizedStringKey, category: String) -> some View {
+        HStack {
+            suggestionHeading(title)
+            Spacer()
+            Button("See all") {
+                scope = category
+                color = ""
+                submit(text)
+            }
+            .font(.subheadline)
+            .accessibilityLabel("See all " + category)
+        }
     }
 
     private func suggestionHeading(_ title: LocalizedStringKey) -> some View {
@@ -316,13 +376,16 @@ struct SearchPage: View {
             }
             .onSubmit(of: .search) { submit(text) }
         if library == nil {
-            field.searchScopes($scope, activation: .onSearchPresentation) { searchCategories }
+            let scoped = field.searchScopes($scope, activation: .onSearchPresentation) { searchCategories }
                 .toolbar {
                     if scope == "images" {
                         ToolbarItem(placement: .topBarTrailing) { colorButton }
                     }
                 }
                 .searchPresentationToolbarBehavior(.avoidHidingContent)
+            if #available(iOS 18, macOS 15, *) {
+                scoped.searchFocused($searchFocused)
+            } else { scoped }
         } else {
             field
         }
@@ -521,6 +584,7 @@ private struct LibrarySearchFilters: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [CollectionItem] = []
     @State private var filter = ""
+    @State private var sectionFilter = ""
     @State private var path: [String] = []
     @State private var loadedSections: [CollectionItem] = []
     @State private var fetchedParents: Set<String> = []
@@ -541,7 +605,11 @@ private struct LibrarySearchFilters: View {
     }
 
     private var rootList: some View {
-        VStack(spacing: 0) {
+        let term = collectionQuery
+        let matches = items.filter {
+            term.isEmpty ? ($0.parentUri ?? "").isEmpty : $0.name.localizedCaseInsensitiveContains(term)
+        }
+        return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal.decrease")
                     .foregroundStyle(.secondary)
@@ -558,19 +626,17 @@ private struct LibrarySearchFilters: View {
                 if !selection.isEmpty {
                     Button("Clear filters") { selection = [] }
                 }
-                row(.library)
-                row(LibrarySearchScope(uri: "", name: "Unsorted"))
-                ForEach(items.filter { ($0.parentUri ?? "").isEmpty }) { item in
+                if collectionQuery.isEmpty {
+                    row(.library)
+                    row(LibrarySearchScope(uri: "", name: "Unsorted"))
+                }
+                if !term.isEmpty && matches.isEmpty && !loading {
+                    Text("No matching collections.").foregroundStyle(.secondary)
+                }
+                ForEach(matches) { item in
                     let scope = collectionScope(item)
                     let sections = children(of: item)
-                    if collectionQuery.isEmpty || item.name.lowercased().contains(collectionQuery) ||
-                        sections.contains(where: { $0.name.lowercased().contains(collectionQuery) }) {
-                        if max(item.sectionCount ?? 0, sections.count) > 0 {
-                            row(scope, item: item, opensSections: true)
-                        } else {
-                            row(scope, item: item)
-                        }
-                    }
+                    row(scope, item: item, opensSections: max(item.sectionCount ?? 0, sections.count) > 0)
                 }
                 if loading { ProgressView("Loading collections") }
                 if let error {
@@ -591,11 +657,17 @@ private struct LibrarySearchFilters: View {
 
     private func sectionList(_ parent: CollectionItem) -> some View {
         let sections = children(of: parent)
+        let term = sectionFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = sections.filter { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) }
         let whole = LibrarySearchScope(uri: parent.uri, name: parent.name, sectionURIs: sections.map { $0.uri })
         return List {
-            row(whole, item: parent, title: "Whole collection")
-                .disabled(loadingSections || sectionProblem != nil || (!fetchedParents.contains(parent.uri) && sections.count < (parent.sectionCount ?? 0)))
-            ForEach(sections) { section in
+            if term.isEmpty {
+                row(whole, item: parent, title: "Whole collection")
+                    .disabled(loadingSections || sectionProblem != nil || (!fetchedParents.contains(parent.uri) && sections.count < (parent.sectionCount ?? 0)))
+            } else if matches.isEmpty && !loadingSections {
+                Text("No matching sections.").foregroundStyle(.secondary)
+            }
+            ForEach(matches) { section in
                 row(collectionScope(section), item: section, title: section.name)
             }
             if loadingSections { ProgressView("Loading sections") }
@@ -604,6 +676,8 @@ private struct LibrarySearchFilters: View {
                 Button("Try again") { Task { await loadSections(parent) } }
             }
         }
+        .searchable(text: $sectionFilter, prompt: "Filter sections")
+        .onDisappear { sectionFilter = "" }
         .navigationTitle(parent.name).inlineTitle()
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -685,7 +759,7 @@ private struct LibrarySearchFilters: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title ?? scope.name)
+                    collectionMatch(title ?? scope.name, title == nil ? collectionQuery : sectionFilter)
                     if !summary.isEmpty {
                         Text(summary).font(.caption).foregroundStyle(.secondary)
                     }

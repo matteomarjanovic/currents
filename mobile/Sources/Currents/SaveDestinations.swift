@@ -2,7 +2,12 @@ import SwiftUI
 
 // Mirrors the selector on the web: last-used destination and parent, pinned, then recent.
 // The per-image suggestion is promoted only in the root of the mobile save sheet.
-func orderedDestinations(_ items: [CollectionItem], parent: String?, last: String?, suggestion: String?) -> [CollectionItem] {
+func orderedDestinations(_ items: [CollectionItem], parent: String?, last: String?, suggestion: String?,
+                         matching query: String = "") -> [CollectionItem] {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !term.isEmpty {
+        return items.filter { (parent == nil || $0.parentUri == parent) && $0.name.localizedCaseInsensitiveContains(term) }
+    }
     let group = items.filter { ($0.parentUri ?? "") == (parent ?? "") }.sorted { a, b in
         if (a.viewer?.pinned == true) != (b.viewer?.pinned == true) { return a.viewer?.pinned == true }
         let left = max(a.lastSavedAt ?? "", a.createdAt ?? "")
@@ -55,6 +60,22 @@ private struct SaveSheetTapStyle: PrimitiveButtonStyle {
 }
 #endif
 
+func collectionMatch(_ title: String, _ query: String) -> Text {
+    #if SKIP
+    return Text(title)
+    #else
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty else { return Text(title) }
+    var text = AttributedString(title)
+    var start = text.startIndex
+    while let match = text[start...].range(of: term, options: .caseInsensitive) {
+        text[match].backgroundColor = Color.yellow.opacity(0.35)
+        start = match.upperBound
+    }
+    return Text(text)
+    #endif
+}
+
 struct SaveDestinationRow: View {
     let title: String
     let subtitle: String
@@ -63,6 +84,7 @@ struct SaveDestinationRow: View {
     let saved: Bool
     let opensSections: Bool
     let prefs: Moderation
+    var query = ""
     var saving = false
     var actionHint: String? = nil
     #if !SKIP
@@ -76,7 +98,7 @@ struct SaveDestinationRow: View {
                 if let avatar { ActorAvatar(actor: avatar, size: 44) }
                 else { CollectionThumbnail(item: item, prefs: prefs) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body).fontWeight(.medium)
+                    collectionMatch(title, query).font(.body).fontWeight(.medium)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()

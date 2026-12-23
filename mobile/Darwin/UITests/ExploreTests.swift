@@ -84,6 +84,25 @@ final class ExploreTests: XCTestCase {
         }
     }
 
+    @MainActor func testSaveFiltersSections() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let tile = app.buttons.matching(identifier: "saveTile").firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        tile.press(forDuration: 0.7)
+        XCTAssertTrue(app.buttons["Typography"].waitForExistence(timeout: 6))
+        app.swipeUp()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Room")
+        XCTAssertTrue(app.buttons["Architecture / Room 1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Typography"].exists)
+        snapshot("Save section matches")
+    }
+
     @MainActor func testLongPressOpensQuickActionsAboveTheGrid() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--test-library", "--test-profile-preview"]
@@ -174,9 +193,10 @@ final class ExploreTests: XCTestCase {
         let selector = app.segmentedControls["feedTabs"]
         XCTAssertEqual(selector.frame.midX, app.frame.midX, accuracy: 4)
         XCTAssertFalse(app.buttons["Go to home"].exists)
-        for name in ["Personal", "General", "Collection"] { XCTAssertTrue(selector.buttons[name].exists) }
-        selector.buttons["General"].tap()
-        XCTAssertTrue(selector.buttons["General"].isSelected)
+        snapshot("Explore feeds")
+        for name in ["For you", "Discover", "Collection"] { XCTAssertTrue(selector.buttons[name].exists) }
+        selector.buttons["Discover"].tap()
+        XCTAssertTrue(selector.buttons["Discover"].isSelected)
 
         XCTAssertLessThan(explore.frame.midX, organize.frame.midX)
         XCTAssertLessThan(organize.frame.midX, profile.frame.midX)
@@ -283,6 +303,60 @@ final class ExploreTests: XCTestCase {
         snapshot("Search actions with keyboard dismissed")
     }
 
+    @MainActor func testRecentColorAndDirectoryLinks() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let search = tab("Search", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(app.buttons["#df7653"].waitForExistence(timeout: 8))
+        snapshot("Color history")
+        field.tap()
+        field.typeText("cas")
+        let all = app.buttons["See all collections"]
+        XCTAssertTrue(all.waitForExistence(timeout: 8))
+        snapshot("Directory suggestions")
+        all.tap()
+        XCTAssertTrue(app.buttons["Cassette covers"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.segmentedControls.buttons["Collections"].isSelected)
+        field.tap()
+        field.buttons.firstMatch.tap()
+        field.typeText("cas")
+        let people = app.buttons["See all users"]
+        XCTAssertTrue(people.waitForExistence(timeout: 8))
+        people.tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Users"].isSelected)
+        field.tap()
+        field.buttons.firstMatch.tap()
+        let hybrid = app.buttons["ocean, #0284c7"]
+        XCTAssertTrue(hybrid.waitForExistence(timeout: 8))
+        hybrid.tap()
+        XCTAssertTrue(app.buttons["Blue ocean result"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        snapshot("Restored color")
+    }
+
+    @MainActor func testColorOnlyHistory() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["--test-library", "--test-profile-preview"]
+        app.launch()
+        let search = tab("Search", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        let hybrid = app.buttons["ocean, #0284c7"]
+        XCTAssertTrue(hybrid.waitForExistence(timeout: 8))
+        hybrid.swipeLeft(velocity: .slow)
+        let delete = app.buttons["Delete"].firstMatch
+        if delete.exists { delete.tap() }
+        XCTAssertTrue(hybrid.waitForNonExistence(timeout: 8))
+        app.buttons["#df7653"].tap()
+        XCTAssertTrue(app.buttons["Coral result"].waitForExistence(timeout: 8))
+    }
+
     @MainActor func testRecentSearchSubmissionAndClear() {
         let app = XCUIApplication()
         app.launchArguments.append("--test-library")
@@ -353,6 +427,10 @@ final class ExploreTests: XCTestCase {
         let collectionFilter = app.textFields["Filter collections"]
         XCTAssertTrue(collectionFilter.waitForExistence(timeout: 8))
         collectionFilter.tap()
+        collectionFilter.typeText("inter")
+        XCTAssertTrue(app.buttons["Architecture › Interiors"].waitForExistence(timeout: 5))
+        snapshot("Library section matches")
+        collectionFilter.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
         collectionFilter.typeText("Typography")
         let typography = app.buttons["Typography"]
         XCTAssertTrue(typography.waitForExistence(timeout: 8))
@@ -396,7 +474,7 @@ final class ExploreTests: XCTestCase {
         app.launch()
         let selector = app.segmentedControls["feedTabs"]
         guard selector.waitForExistence(timeout: 20) else { throw XCTSkip("Explore requires a signed-in session.") }
-        selector.buttons["General"].tap()
+        selector.buttons["Discover"].tap()
         guard app.buttons["saveTile"].firstMatch.waitForExistence(timeout: 25) else { throw XCTSkip("Public feed unavailable") }
         app.swipeUp()
         XCTAssertTrue(selector.isHittable)
@@ -1201,11 +1279,11 @@ final class ExploreTests: XCTestCase {
 
         let feedTabs = app.segmentedControls["feedTabs"]
         XCTAssertTrue(feedTabs.waitForExistence(timeout: 20))
-        feedTabs.buttons["General"].tap()
+        feedTabs.buttons["Discover"].tap()
         XCTAssertTrue(app.buttons["Sample poster"].waitForExistence(timeout: 8))
         pullToRefresh(app)
         XCTAssertTrue(app.buttons["General refreshed"].waitForExistence(timeout: 8))
-        feedTabs.buttons["Personal"].tap()
+        feedTabs.buttons["For you"].tap()
         XCTAssertTrue(app.buttons["Sample poster"].waitForExistence(timeout: 8))
         pullToRefresh(app)
         XCTAssertTrue(app.buttons["Personal refreshed"].waitForExistence(timeout: 8))
@@ -1341,7 +1419,7 @@ final class ExploreTests: XCTestCase {
         app.launch()
         let picker = app.segmentedControls["feedTabs"]
         XCTAssertTrue(picker.waitForExistence(timeout: 20))
-        picker.buttons["General"].tap()
+        picker.buttons["Discover"].tap()
         XCTAssertTrue(app.buttons["Sample poster"].waitForExistence(timeout: 8))
         pullToRefresh(app)
         let indicator = app.descendants(matching: .any)["pullToRefreshIndicator"].firstMatch
@@ -1374,6 +1452,28 @@ final class ExploreTests: XCTestCase {
         XCTAssertTrue(app.buttons["Find similar in library"].exists)
         XCTAssertTrue(app.staticTexts["Palette"].exists)
         snapshot("Organize image details")
+        let source = app.buttons["Edit Source URL"]
+        for _ in 0..<4 where !source.isHittable { app.swipeUp() }
+        XCTAssertTrue(source.isHittable)
+        source.tap()
+        let link = app.textFields["https://example.com"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        snapshot("Source URL editor")
+        link.tap()
+        link.press(forDuration: 1)
+        app.menuItems["Select All"].tap()
+        link.typeText("https://design.example/poster")
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["design.example"].firstMatch.waitForExistence(timeout: 5))
+        snapshot("Updated source")
+        source.tap()
+        link.tap()
+        link.press(forDuration: 1)
+        app.menuItems["Select All"].tap()
+        link.typeText(XCUIKeyboardKey.delete.rawValue)
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Add Source URL"].waitForExistence(timeout: 5))
+        for _ in 0..<4 where !app.buttons["Find similar in library"].isHittable { app.swipeDown() }
         segments.buttons["Related"].tap()
         let related = app.buttons["Related poster"]
         XCTAssertTrue(related.waitForExistence(timeout: 8))

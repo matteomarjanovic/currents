@@ -38,9 +38,9 @@ struct ExploreCollectionPicker: View {
                             HStack(spacing: 12) {
                                 CollectionThumbnail(item: item, prefs: session.prefs)
                                 VStack(alignment: .leading) {
-                                    Text(item.name)
+                                    collectionMatch(item.name, query)
                                     if let detail = detail(for: item) {
-                                        Text(detail).font(.footnote).foregroundStyle(.secondary)
+                                        collectionMatch(detail, query).font(.footnote).foregroundStyle(.secondary)
                                     }
                                 }
                                 Spacer()
@@ -63,8 +63,8 @@ struct ExploreCollectionPicker: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let available = source == "Favourites" ? nav.mergeFavourites(with: items) : items
         return available.filter { item in
-            !nav.isCollectionDeleted(item) && (term.isEmpty || item.name.lowercased().contains(term) ||
-                (detail(for: item) ?? "").lowercased().contains(term))
+            !nav.isCollectionDeleted(item) && (term.isEmpty || item.name.localizedCaseInsensitiveContains(term) ||
+                (source == "Favourites" && (detail(for: item) ?? "").localizedCaseInsensitiveContains(term)))
         }
     }
 

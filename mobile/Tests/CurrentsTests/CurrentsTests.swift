@@ -77,6 +77,8 @@ final class CurrentsTests: XCTestCase {
         XCTAssertEqual(orderedDestinations(items, parent: nil, last: "last", suggestion: "rec").map(\.uri), ["rec", "last", "a", "pin", "b"])
         XCTAssertEqual(orderedDestinations(items, parent: nil, last: "last", suggestion: "last").map(\.uri), ["last", "a", "pin", "b"])
         XCTAssertEqual(orderedDestinations(items, parent: "a", last: "last", suggestion: "rec").map(\.uri), ["last"])
+        XCTAssertEqual(orderedDestinations(items, parent: nil, last: "last", suggestion: "rec", matching: " AS ").map(\.uri), ["last"])
+        XCTAssertTrue(orderedDestinations(items, parent: "b", last: "last", suggestion: nil, matching: "last").isEmpty)
     }
 
     @MainActor func testSheetReopensWithSuccessfulSavesDuringIndexing() throws {

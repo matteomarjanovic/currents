@@ -22,6 +22,7 @@ struct ImageActions: View {
     @Environment(Session.self) private var session
     @Environment(MobileNavigation.self) private var nav
     @Environment(\.dismiss) private var dismiss
+    @State private var destinationQuery = ""
     @State private var steps: [String] = []
     @State private var items: [CollectionItem] = []
     @State private var last: String?
@@ -204,9 +205,11 @@ struct ImageActions: View {
 
     private func list(parent: CollectionItem?) -> some View {
         let children = sectionCounts
+        let term = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = orderedDestinations(items, parent: parent?.uri, last: last, suggestion: suggestion, matching: term)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
-                if organize == nil && parent == nil && mode != .destinations {
+                if term.isEmpty && organize == nil && parent == nil && mode != .destinations {
                     actionPages
                 }
                 if let error { Text(error).font(.callout).padding(.horizontal, 4) }
@@ -215,7 +218,7 @@ struct ImageActions: View {
                         if loading { ProgressView("Loading collections").padding() }
                         else if loadFailed { Button("Reload collections") { Task { await load() } } }
                         else {
-                            if organize == nil && parent == nil && mode == .grid && nav.mode == .explore {
+                            if term.isEmpty && organize == nil && parent == nil && mode == .grid && nav.mode == .explore {
                                 Text("Save in…")
                                     .font(.headline.weight(.bold))
                                     .foregroundStyle(CurrentsStyle.ink.opacity(0.55))
@@ -223,7 +226,9 @@ struct ImageActions: View {
                                     .padding(.bottom, 5)
                                     .accessibilityAddTraits(.isHeader)
                             }
-                            if let parent {
+                            if !term.isEmpty {
+                                if results.isEmpty { Text("No matching collections.").foregroundStyle(.secondary) }
+                            } else if let parent {
                                 destinationRow(parent, title: "Whole collection", children: 0)
                             } else if canChooseDestination("") {
                                 SaveDestinationRow(title: "Profile", subtitle: "Public · Unsorted", item: nil,
@@ -231,7 +236,7 @@ struct ImageActions: View {
                                     opensSections: false, prefs: session.prefs, saving: savingDestination == "", actionHint: destinationActionHint,
                                     action: { select(nil) })
                             }
-                            ForEach(orderedDestinations(items, parent: parent?.uri, last: last, suggestion: suggestion)) { item in
+                            ForEach(results) { item in
                                 let count = max(item.sectionCount ?? 0, children[item.uri] ?? 0)
                                 if count > 0 || canChooseDestination(item.uri) {
                                     destinationRow(item, title: parent == nil ? destinationName(item, among: items) : item.name,
@@ -244,6 +249,8 @@ struct ImageActions: View {
                 if busy && savingDestination == nil { ProgressView("Please wait").padding(4) }
             }.padding(.horizontal, 16).padding(.bottom, 16).disabled(busy)
         }
+        .modifier(DestinationSearch(enabled: mode != .actions, query: $destinationQuery, sections: parent != nil))
+        .onChange(of: steps) { _, _ in destinationQuery = "" }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { finish() }.disabled(busy) }
         }
@@ -254,7 +261,7 @@ struct ImageActions: View {
         let saved = nav.destinations(for: save).contains(item.uri)
         return SaveDestinationRow(title: title, subtitle: children > 0 ? "Public · " + count : "Public",
             item: item, avatar: nil, saved: saved,
-            opensSections: children > 0, prefs: session.prefs, saving: savingDestination == item.uri, actionHint: destinationActionHint) {
+            opensSections: children > 0, prefs: session.prefs, query: destinationQuery, saving: savingDestination == item.uri, actionHint: destinationActionHint) {
                 if children > 0 { steps.append(item.uri) } else { select(item) }
             }.disabled(children == 0 && !canChooseDestination(item.uri))
     }
@@ -567,5 +574,17 @@ struct ImageActionCommands {
         #elseif SKIP
         try exportPublicImage(data, mime, copy)
         #endif
+    }
+}
+
+private struct DestinationSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+    let sections: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, prompt: sections ? "Filter sections" : "Filter collections")
+        } else { content }
     }
 }

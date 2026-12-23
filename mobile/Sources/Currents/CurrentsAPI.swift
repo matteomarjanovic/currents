@@ -287,6 +287,13 @@ struct CurrentsAPI {
                               type: "application/x-www-form-urlencoded")
     }
 
+    func updateSaveURL(_ url: String?, uri: String, viewerDID: String) async throws {
+        let key = try saveRecordKey(uri, viewerDID: viewerDID)
+        let data = try JSONEncoder().encode(["originUrl": url])
+        _ = try await request("/api/save/" + key + "/origin-url", method: "PUT",
+                              body: data, type: "application/json")
+    }
+
     func updateSaveSource(_ ref: Save.RecordRef?, uri: String, viewerDID: String) async throws {
         let key = try saveRecordKey(uri, viewerDID: viewerDID)
         let data: Data

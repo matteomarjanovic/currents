@@ -16,6 +16,7 @@ struct OrganizeSelectionBar: View {
     @State private var message: String?
     @State private var askRemoval = false
     @State private var destinations: [CollectionItem] = []
+    @State private var destinationQuery = ""
     @State private var destinationPath: [String] = []
     @State private var destinationProblem: String?
     @State private var loadingDestinations = true
@@ -151,14 +152,16 @@ struct OrganizeSelectionBar: View {
 
     private func destinationList(parent: CollectionItem?) -> some View {
         let last = session.viewer.flatMap { UserDefaults.standard.string(forKey: "lastCollection." + $0.did) }
-        let items = orderedDestinations(destinations, parent: parent?.uri, last: last, suggestion: nil)
+        let items = orderedDestinations(destinations, parent: parent?.uri, last: last, suggestion: nil, matching: destinationQuery)
         return List {
             if loadingDestinations { ProgressView("Loading collections") }
             else if let destinationProblem {
                 Text(destinationProblem)
                 Button("Try again") { Task { await loadDestinations() } }
             } else {
-                if let parent {
+                if !destinationQuery.isEmpty {
+                    if items.isEmpty { Text("No matching collections.").foregroundStyle(.secondary) }
+                } else if let parent {
                     if parent.uri != source { Button("Whole collection") { transfer(to: parent.uri) } }
                 } else if source != "" {
                     Button { transfer(to: "") } label: { Label("Profile (Unsorted)", systemImage: "tray") }
@@ -175,12 +178,14 @@ struct OrganizeSelectionBar: View {
                 }
             }
         }.disabled(busy)
+        .searchable(text: $destinationQuery, prompt: parent == nil ? "Filter collections" : "Filter sections")
+        .onChange(of: destinationPath) { _, _ in destinationQuery = "" }
     }
 
     private func destinationLabel(_ item: CollectionItem) -> some View {
         HStack(spacing: 12) {
             CollectionThumbnail(item: item, prefs: session.prefs, size: 36)
-            Text(destinationName(item, among: destinations))
+            collectionMatch(destinationName(item, among: destinations), destinationQuery)
         }.frame(minHeight: 44)
     }
 
@@ -193,6 +198,7 @@ struct OrganizeSelectionBar: View {
     private func closePanel() {
         panel = ""
         destinationPath = []
+        destinationQuery = ""
         labels.removeAll()
         credit = ""
         license = ""

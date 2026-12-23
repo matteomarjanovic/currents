@@ -66,7 +66,7 @@ struct Save: Decodable, Identifiable {
     let author: Actor
     var content: ImageContent
     let text: String?
-    let originUrl: String?
+    var originUrl: String?
     var labels: [MediaLabel]?
     var viewer: Viewer?
     var createdAt: String? = nil

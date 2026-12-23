@@ -38,9 +38,14 @@ struct OrganizeImageDetails: View {
             if let note = save.text, !note.isEmpty {
                 card("Notes", symbol: "note.text") { Text(note) }
             }
-            if let source = webURL(save.originUrl), let host = source.host {
-                card("Source", symbol: "link") {
-                    Link(destination: source) { Label(host, systemImage: "arrow.up.right") }
+            if ownsSave || webURL(save.originUrl) != nil {
+                card("Source URL", symbol: "link", editor: ownsSave ? .webSource : nil,
+                     hasValue: !(save.originUrl ?? "").isEmpty) {
+                    if let source = webURL(save.originUrl), let host = source.host {
+                        Link(destination: source) { Label(host, systemImage: "arrow.up.right") }
+                    } else {
+                        Text("No source URL recorded.").foregroundStyle(.secondary)
+                    }
                 }
             }
             if save.originAtprotoRef != nil || ownsSave {
@@ -267,7 +272,7 @@ struct OrganizeImageDetails: View {
     }
 
     private func webURL(_ raw: String?) -> URL? {
-        guard let raw, let url = URL(string: raw), ["http", "https"].contains(url.scheme ?? ""), url.host != nil else { return nil }
+        guard let raw, let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
         return url
     }
 }
