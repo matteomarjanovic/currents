@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { attributePage, measureRecommendations } from '$lib/experiment';
 	import { apiFetch } from '$lib/api';
 	import { useInfiniteScroll } from '$lib/hooks/use-infinite-scroll.svelte';
 	import MasonryGrid from '$lib/components/masonry-grid.svelte';
@@ -109,9 +110,13 @@
 		else params.set('personalized', String(level?.value ?? 0));
 		if (cursor) params.set('cursor', cursor);
 
-		const res = await apiFetch(`/xrpc/is.currents.feed.getFeed?${params}`);
+		const measure = feedKey === 'personal' && measureRecommendations();
+		const res = await apiFetch(`/xrpc/is.currents.feed.getFeed?${params}`, {
+			headers: measure ? { 'X-Currents-Measure': '1' } : undefined
+		});
 		const data = await res.json();
 		if (!res.ok) throw new Error(data.error === 'ExpiredCursor' ? 'ExpiredCursor' : 'FeedError');
+		if (measure) attributePage(res, data.feed);
 		return { items: data.feed, cursor: data.cursor };
 	});
 

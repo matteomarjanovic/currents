@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { recordInteraction } from '$lib/experiment';
 	import CollectionOptions from './collection-options.svelte';
 	import { preview } from './collection-preview.svelte';
 	import { untrack, type Snippet } from 'svelte';
@@ -243,6 +244,7 @@
 
 	async function save(collectionUri: string) {
 		if (!item) return;
+		const rank = item.recommendation;
 		localSaves = [...localSaves, { collectionUri, saveUri: OPTIMISTIC_URI }];
 		onSavesChange?.(localSaves);
 		if (collectionUri !== UNSORTED_URI) setLastUsedCollection(collectionUri);
@@ -264,6 +266,7 @@
 					: s
 			);
 			onSavesChange?.(localSaves);
+			recordInteraction(rank, 'save');
 			recordExploreSaveDestination(collectionUri);
 			const collectionName =
 				collectionUri === UNSORTED_URI

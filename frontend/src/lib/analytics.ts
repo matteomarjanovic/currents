@@ -1,12 +1,6 @@
 import { browser } from '$app/env';
-import { PUBLIC_UMAMI_SCRIPT_URL, PUBLIC_UMAMI_WEBSITE_ID } from '$app/env/public';
-import { isNative, platform } from '$lib/platform';
-import {
-	sanitizeAnalyticsReferrer,
-	sanitizeAnalyticsUrl,
-	shouldTrackAnalyticsPath,
-	shouldTrackStardustPath
-} from './analytics-path';
+import { isNative } from '$lib/platform';
+import { stardustPath, trackingAllowed } from './analytics-path';
 
 export type AuthIntent = 'login' | 'signup';
 export type AuthProvider = 'bluesky' | 'eurosky' | 'blacksky' | 'custom';
@@ -31,118 +25,55 @@ type EventData = {
 	};
 };
 
-type Umami = {
-	track: (name: string, data?: Record<string, unknown>) => void;
-	identify?: (data: Record<string, unknown>) => void;
-};
-type PendingEvent = { name: keyof EventData; data: EventData[keyof EventData] };
-
-declare global {
-	interface Window {
-		umami?: Umami;
-		stardust?: { trackPageview: () => void };
-		currentsAnalyticsBeforeSend?: (
-			type: string,
-			payload: Record<string, unknown>
-		) => Record<string, unknown> | false;
-	}
-}
-
 const AUTH_ATTEMPT_KEY = 'currents-analytics-auth-attempt';
 const AUTH_ATTEMPT_MAX_AGE = 60 * 60 * 1000;
-const pending: PendingEvent[] = [];
-let initialized = false;
-let stardustStarted = false;
 
-function enabledHere(): boolean {
-	if (!browser || !PUBLIC_UMAMI_SCRIPT_URL || !PUBLIC_UMAMI_WEBSITE_ID) return false;
-	return isNative() || window.location.hostname === 'currents.is';
+function enabledHere() {
+	return (
+		browser &&
+		!isNative() &&
+		location.hostname === 'currents.is' &&
+		trackingAllowed() &&
+		!navigator.webdriver &&
+		!/googlebot|bingbot|duckduckbot/i.test(navigator.userAgent)
+	);
 }
 
-// The tracker counts the first page itself. SvelteKit handles subsequent visits.
-export function trackStardustPageview() {
-	if (
-		isNative() ||
-		location.hostname !== 'currents.is' ||
-		navigator.doNotTrack === '1' ||
-		!shouldTrackStardustPath(location.pathname)
-	)
-		return;
-
-	if (stardustStarted) {
-		window.stardust?.trackPageview();
-		return;
-	}
-	stardustStarted = true;
-	const script = document.createElement('script');
-	script.defer = true;
-	script.src = 'https://analytics.matteomarjanovic.com/tracker.js';
-	script.dataset.site = 'ITLFSXDWBIDDHSOHCAUGDSHAYP';
-	script.referrerPolicy = 'no-referrer';
-	document.head.append(script);
-}
-
-function flush(): void {
-	if (!window.umami) return;
-	// Session data only: no Distinct ID is supplied, so this enables anonymous
-	// web/iOS/Android segmentation without joining activity to an account.
+// Use Stardust's wire format directly. Its auto-pageview tracker reads the live
+// pathname, which can include a search term or change during script loading.
+function collect(name?: keyof EventData, properties?: EventData[keyof EventData]) {
+	if (!enabledHere()) return;
+	const path = stardustPath(location.pathname);
+	if (!path) return;
+	let referrer_domain = '';
 	try {
-		window.umami.identify?.({ platform: platform() });
+		if (document.referrer) referrer_domain = new URL(document.referrer).hostname;
 	} catch {
-		// Analytics must never affect the product flow.
+		// Treat malformed referrers as direct visits.
 	}
-	for (const event of pending.splice(0)) {
-		try {
-			window.umami.track(event.name, event.data);
-		} catch {
-			// Best-effort by design.
-		}
-	}
+	void fetch('https://analytics.matteomarjanovic.com/api/collect', {
+		method: 'POST',
+		headers: { 'Content-Type': 'text/plain' },
+		credentials: 'omit',
+		referrerPolicy: 'no-referrer',
+		keepalive: true,
+		body: JSON.stringify({
+			site: 'ITLFSXDWBIDDHSOHCAUGDSHAYP',
+			type: name ? 'event' : 'pageview',
+			path,
+			referrer_domain,
+			name,
+			properties
+		})
+	}).catch(() => {});
 }
 
-export function initAnalytics(): void {
-	if (initialized || !enabledHere()) return;
-	initialized = true;
-
-	window.currentsAnalyticsBeforeSend = (_type, payload) => {
-		const rawUrl = typeof payload.url === 'string' ? payload.url : window.location.href;
-		if (!shouldTrackAnalyticsPath(rawUrl, window.location.href)) return false;
-		return {
-			...payload,
-			// Several route titles contain a search query, profile name, or handle.
-			// The normalized URL is enough for analytics; never send document titles.
-			title: '',
-			url: sanitizeAnalyticsUrl(rawUrl, window.location.href),
-			referrer: sanitizeAnalyticsReferrer(
-				typeof payload.referrer === 'string' ? payload.referrer : '',
-				window.location.href
-			)
-		};
-	};
-
-	const script = document.createElement('script');
-	script.defer = true;
-	script.src = PUBLIC_UMAMI_SCRIPT_URL;
-	script.dataset.websiteId = PUBLIC_UMAMI_WEBSITE_ID;
-	script.dataset.beforeSend = 'currentsAnalyticsBeforeSend';
-	script.dataset.excludeHash = 'true';
-	script.dataset.doNotTrack = 'true';
-	if (!isNative()) script.dataset.domains = 'currents.is';
-	script.addEventListener('load', flush, { once: true });
-	document.head.append(script);
+export function trackStardustPageview() {
+	collect();
 }
 
 export function trackEvent<K extends keyof EventData>(name: K, data: EventData[K]): void {
-	if (!enabledHere()) return;
-	if (!window.umami) {
-		pending.push({ name, data });
-		return;
-	}
-	try {
-		window.umami.track(name, data);
-	} catch {
-		// Best-effort by design.
-	}
+	collect(name, data);
 }
 
 export function authProvider(username: string): AuthProvider {
@@ -157,7 +88,7 @@ export function trackAuthStarted(
 	provider: AuthProvider,
 	surface: AnalyticsSurface
 ): void {
-	if (browser) {
+	if (enabledHere()) {
 		try {
 			sessionStorage.setItem(
 				AUTH_ATTEMPT_KEY,
@@ -179,15 +110,15 @@ export function trackPendingAuthSuccess(): void {
 		if (!raw) return;
 		sessionStorage.removeItem(AUTH_ATTEMPT_KEY);
 		const attempt = JSON.parse(raw) as {
-			intent?: AuthIntent;
-			provider?: AuthProvider;
-			surface?: AnalyticsSurface;
+			intent: AuthIntent;
+			provider: AuthProvider;
+			surface: AnalyticsSurface;
 			startedAt?: number;
 		};
 		if (
-			!attempt.intent ||
-			!attempt.provider ||
-			!attempt.surface ||
+			!['login', 'signup'].includes(attempt.intent) ||
+			!['bluesky', 'eurosky', 'blacksky', 'custom'].includes(attempt.provider) ||
+			!['web', 'extension'].includes(attempt.surface) ||
 			!attempt.startedAt ||
 			Date.now() - attempt.startedAt > AUTH_ATTEMPT_MAX_AGE
 		)

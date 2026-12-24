@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { observeImpression, recordInteraction } from '$lib/experiment';
 	import { pushState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getImageContent, type SaveView } from '$lib/types';
@@ -122,6 +123,7 @@
 		const next = $state.snapshot(item);
 		onOpen?.(stack.length);
 		pushState(href, { save: next, saveStack: [...stack, next] });
+		recordInteraction(next.recommendation, 'open');
 	}
 
 	function handleFocusClick() {
@@ -197,6 +199,9 @@
 		{onViewFullScreen}
 	>
 		<LabeledMedia
+			onVisible={item.recommendation && !page.state.save
+				? (node) => observeImpression(node, item.recommendation!)
+				: undefined}
 			badgeLeft={discoveryFeed && !mobileActions}
 			labels={item.labels}
 			categories={item.viewer?.suspectedCategories}

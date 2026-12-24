@@ -36,7 +36,7 @@
 			<Card.Header class="gap-3">
 				<Card.Title class="text-3xl leading-tight">Privacy Policy</Card.Title>
 				<Card.Description>
-					Last updated December 21, 2026. This policy explains how the hosted Currents service
+					Last updated December 23, 2026. This policy explains how the hosted Currents service
 					collects, uses, and shares information.
 				</Card.Description>
 			</Card.Header>
@@ -156,29 +156,21 @@
 							dashboard or API.
 						</li>
 						<li>
-							Usage analytics collected with Umami on the web and in mobile versions that use the
-							web interface, including page views and events such as sign-in attempts, feature
-							paywalls, and checkout starts or completions. Events can include the platform,
-							account-provider category, and subscription plan. We do not supply your name, email,
-							DID, or handle as an analytics identifier. Page titles are omitted, search terms and
-							content identifiers are removed from analytics URLs, and external referrers are
-							reduced to their website origin. The native iOS app and its share extension do not
-							send Umami events. Web analytics can still apply when you open a Currents webpage from
-							the app.
+							On the website, our self-hosted Stardust service counts page views, referring domains
+							and events such as sign-ins, paywall views and checkouts. We send broad categories
+							such as provider and plan, and replace search terms and content identifiers with fixed
+							route templates. Stardust stores aggregate counts without cookies, visitor IDs or
+							session IDs.
 						</li>
 						<li>
-							On the website, our self-hosted Stardust service also counts page views using the page
-							path and referring domain. We skip paths containing search terms or content
-							identifiers. Stardust does not use cookies, visitor IDs, or session IDs.
+							When we evaluate For You on the website, Currents can link recommendations to images
+							you view, open or save. We use pseudonymous codes for your account, images and source
+							collections, along with positions, timestamps, response times and test group. This
+							lets us measure repetition and usefulness across visits. These records stay in
+							Currents and are separate from Stardust. The native apps and extension do not send
+							these measurements.
 						</li>
 					</ul>
-					<p>
-						Umami uses no analytics cookies, but can group activity using a derived visitor or
-						session identifier based on an IP address, browser information, and a rotating salt.
-						Analytics can include browser, operating system, screen size, language, referral and
-						campaign information, and approximate location derived from the IP address. These
-						records are not necessarily anonymous just because they lack your account identifier.
-					</p>
 				</section>
 
 				<section class="space-y-3">
@@ -242,15 +234,8 @@
 							to serve you content, including network metadata such as your IP address.
 						</li>
 						<li>
-							With the infrastructure hosting our Umami analytics instance, currently served through
-							Netlify, to process the usage analytics described above. This is separate from your
-							Currents account database. See
-							<a
-								class="underline underline-offset-4"
-								href="https://docs.umami.is/docs/metric-definitions"
-								target="_blank"
-								rel="noreferrer">Umami's data documentation</a
-							>.
+							With the infrastructure hosting our Stardust service, which processes website
+							analytics separately from your Currents account.
 						</li>
 						<li>
 							With Polar, our payments provider and merchant of record, when you purchase or manage
@@ -334,9 +319,10 @@
 						identifier to prevent automatic reindexing after deletion.
 					</p>
 					<p>
-						Analytics and infrastructure logs are stored separately and follow their configured
-						retention settings; deleting an account does not automatically erase those records.
-						Contact us about retention or deletion of these data.
+						We remove recommendation measurements during the first daily cleanup after 30 days or
+						when you delete your account. Aggregate Stardust counts and infrastructure logs follow
+						their configured retention settings. Deleting an account does not automatically erase
+						those records. Contact us about retention or deletion of these data.
 					</p>
 					<p>
 						Routine database backups in our Scaleway backup bucket are configured to expire after 30
@@ -387,8 +373,9 @@
 						</li>
 						<li>Clear local browser storage or app data through your device's settings.</li>
 						<li>
-							Web analytics is configured to honor your browser's Do Not Track preference. Contact
-							us with analytics privacy requests or to object to processing.
+							Website analytics and recommendation measurements respect Do Not Track and Global
+							Privacy Control. Contact us with analytics privacy requests or to object to
+							processing.
 						</li>
 						<li>Avoid posting private, sensitive, or confidential material to Currents.</li>
 						<li>

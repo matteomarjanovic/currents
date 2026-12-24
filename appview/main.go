@@ -573,6 +573,7 @@ func runServer(cctx *cli.Context) error {
 		MaxConnLifetime:           cctx.Duration("db-max-conn-lifetime"),
 		MaxConnIdleTime:           cctx.Duration("db-max-conn-idle-time"),
 		HiddenDIDs:                splitCSV(cctx.String("hidden-dids")),
+		ExperimentSecret:          []byte(cctx.String("session-secret")),
 	})
 	if err != nil {
 		return err
@@ -777,6 +778,9 @@ func runServer(cctx *cli.Context) error {
 		http.HandleFunc("PUT /api/admin/dedup/{id}", srv.requireAdmin(srv.dedupReviewVote))
 	}
 	http.HandleFunc("GET /api/admin/overview", srv.requireAdmin(srv.APIAdminOverview))
+	http.HandleFunc("GET /api/admin/experiments", srv.requireAdmin(srv.adminExperiments))
+	http.HandleFunc("GET /api/admin/experiments/{key}", srv.requireAdmin(srv.adminExperimentReport))
+	http.HandleFunc("PUT /api/admin/experiments/{key}", srv.requireAdmin(srv.adminChangeExperiment))
 	http.HandleFunc("GET /api/admin/stats", srv.requireAdmin(srv.APIAdminStats))
 
 	http.HandleFunc("GET /api/me/bluesky-moderation", srv.APIMeBlueskyModeration)
@@ -861,6 +865,7 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("POST /api/recent-searches", srv.APIRecentSearches)
 	http.HandleFunc("POST /api/recent-searches/remove", srv.APIRecentSearches)
 	http.HandleFunc("DELETE /api/recent-searches", srv.APIRecentSearches)
+	http.HandleFunc("POST /api/experiments/events", srv.APIExperimentEvents)
 	http.HandleFunc("GET /api/features/seen", srv.APIGetSeenFeatures)
 	http.HandleFunc("POST /api/features/seen/{key}", srv.APIMarkFeatureSeen)
 	http.HandleFunc("PUT /api/collections/pinned", srv.APISetCollectionPinned)

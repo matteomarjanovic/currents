@@ -14,6 +14,7 @@ import (
 
 type Server struct {
 	images        imageCache
+	forYou        experimentCache
 	CookieStore   *sessions.CookieStore
 	Dir           identity.Directory
 	OAuth         *oauth.ClientApp
@@ -77,7 +78,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		}
 		if r.Method == "OPTIONS" {
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Currents-Measure")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

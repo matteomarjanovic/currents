@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Attachment } from 'svelte/attachments';
 	import type { Snippet } from 'svelte';
 	import type { LabelView } from '$lib/types';
 	import {
@@ -14,6 +15,7 @@
 		labels?: LabelView[];
 		categories?: string[];
 		children: Snippet;
+		onVisible?: Attachment<HTMLElement>;
 		/**
 		 * Optional overlay rendered above the image but below the blur overlay
 		 * and AI badge. Use this for hover UI (e.g. save buttons) so it stays
@@ -38,7 +40,15 @@
 		class?: string;
 	}
 
-	let { labels, categories, children, overlay, badgeLeft = false, class: className = '' }: Props = $props();
+	let {
+		labels,
+		categories,
+		children,
+		onVisible,
+		overlay,
+		badgeLeft = false,
+		class: className = ''
+	}: Props = $props();
 
 	// Labels whose presence may trigger a click-to-reveal blur overlay. Used
 	// purely for picking the human-readable warning text in `summarize()`.
@@ -97,6 +107,7 @@
 		{#if !pending}
 			<div
 				class="transition-[filter] duration-200 {className}"
+				{@attach shouldBlur ? undefined : onVisible}
 				class:blur-2xl={shouldBlur}
 				class:pointer-events-none={shouldBlur}
 				class:select-none={shouldBlur}

@@ -99,7 +99,8 @@ func openTestStore(dsn string) (*PgStore, error) {
 func truncateAll(t *testing.T, s *PgStore) {
 	t.Helper()
 	_, err := s.pool.Exec(context.Background(), `
-		TRUNCATE save, collection, "user", follow, actor_block, favourite_collection, pinned_collection,
+		DELETE FROM ml_control WHERE revision > 0;
+		TRUNCATE ml_request, save, collection, "user", follow, actor_block, favourite_collection, pinned_collection,
 			global_feed_snapshot,
 			visual_identity, visual_identity_color, cluster, color_trial, polar_subscription, seen_feature, recent_search, feed_pref, hidden_feed_image,
 			label, external_label, external_label_cursor, blob_moderation_state, review_item, report, moderation_event,
@@ -1831,5 +1832,24 @@ func TestCollectionAutocomplete(t *testing.T) {
 	}
 	if got, err := s.SuggestCollections(ctx, "art", viewer, 3); err != nil || len(got) != 0 {
 		t.Fatalf("live block: %+v, %v", got, err)
+	}
+}
+
+func TestExperimentAccountRemoval(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	for _, did := range []string{"did:plc:a", "did:plc:b"} {
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO ml_request (id, experiment, variant, participant, run_id, first_page, images, sources, latency_ms)
+			VALUES (gen_random_uuid(),'for-you-aa-v1','a',$1,1,true,'{}','{}',12)`, s.participant(did)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteUserData(ctx, "did:plc:a", ""); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM ml_request WHERE participant=$1`, s.participant("did:plc:b")).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("remaining viewer pages=%d err=%v", count, err)
 	}
 }

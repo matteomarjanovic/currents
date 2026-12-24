@@ -102,3 +102,127 @@ test('moderators get the review queue at /moderation', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Review queue' })).toBeVisible();
 	await expect(page.getByText('Currents · moderation')).toBeVisible();
 });
+
+test('admins can sample, pause, resume and permanently stop the A/A baseline', async ({ page }) => {
+	await mockApi(page, { admin: true, moderatorRole: null });
+	const key = 'for-you-aa-v1';
+	const now = '2026-12-24T11:00:00Z';
+	const control = {
+		state: 'ready',
+		revision: 0,
+		traffic: 100,
+		activeSeconds: 735000,
+		startedAt: null as string | null,
+		changedAt: now
+	};
+	const definition = {
+		key,
+		name: 'For You baseline',
+		surface: 'For You · Web',
+		hypothesis:
+			'Both groups receive the current ranking. Exposure rates and saves per viewer should be similar. A persistent gap could indicate assignment or tracking issues.'
+	};
+	const arm = {
+		users: 330,
+		crossovers: 0,
+		split_abs_z: 0.33,
+		assigned: 162,
+		exposed: 130,
+		starts: 600,
+		pages: 1200,
+		empty_pages: 0,
+		pages_with_action: 1080,
+		delivered: 60000,
+		views: 14403,
+		opens: 1025,
+		saves: 421,
+		actions_without_dwell: 23,
+		repeat_view_pct: 22.3,
+		mean_sources_per_run: 2.47,
+		p95_ms: 126,
+		mature_users: 80,
+		mean_saves_7d: 1.75,
+		sd_saves_7d: 2,
+		saver_pct: 33,
+		return_pct: 41,
+		last_page: now,
+		last_action: now
+	};
+	const actions: unknown[] = [];
+	await page.route(`${APPVIEW}/api/admin/experiments`, (route) =>
+		route.fulfill({ json: { control, definition } })
+	);
+	await page.route(`${APPVIEW}/api/admin/experiments/${key}`, (route) => {
+		if (route.request().method() === 'PUT') {
+			const cmd = route.request().postDataJSON();
+			actions.push(cmd);
+			control.state =
+				cmd.action === 'stop' ? 'stopped' : cmd.action === 'pause' ? 'paused' : 'running';
+			control.revision++;
+			control.traffic = cmd.traffic ?? control.traffic;
+			control.startedAt = '2026-12-16T08:30:00Z';
+			return route.fulfill({ status: 204 });
+		}
+		return route.fulfill({
+			json: {
+				asOf: now,
+				arms: [
+					{ ...arm, variant: 'a' },
+					{
+						...arm,
+						variant: 'b',
+						assigned: 168,
+						exposed: 133,
+						views: 14203,
+						saves: 440,
+						mean_saves_7d: 1.84
+					}
+				],
+				daily: Array.from({ length: 9 }, (_, i) =>
+					['a', 'b'].map((variant, j) => ({
+						day: `2026-12-${16 + i}`,
+						variant,
+						assigned: 40 + i,
+						views: 1200 + i * 50 + ((i * j * 137) % 600),
+						saves: 35 + i + j,
+						opens: 102 + i
+					}))
+				).flat()
+			}
+		});
+	});
+	await page.goto('/admin');
+	await page.getByRole('link', { name: 'Experiments' }).click();
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	await expect(page.getByText('Measurement is off')).toBeVisible();
+	const input = page.getByLabel('Traffic');
+	await input.fill('101');
+	await expect(button('Start')).toBeDisabled();
+	await input.fill('25');
+	await button('Start').click();
+	await expect(page.getByText('Running', { exact: true })).toBeVisible();
+	await expect(page.getByText(/Approximate 95%/)).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Daily views' })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+	await page.setViewportSize({ width: 1280, height: 940 });
+	await button('Saves').click();
+	await expect(button('2026-12-16, A 35, B 36')).toBeVisible();
+	await button('Pause').click();
+	await expect(input).toHaveValue('25');
+	await input.fill('100');
+	await button('Resume').click();
+	await button('Stop').click();
+	await button('Cancel').click();
+	await button('Stop').click();
+	await button('Stop permanently').click();
+	await expect(page.getByText('Stopped', { exact: true })).toBeVisible();
+	await expect(button('Start')).toHaveCount(0);
+	expect(actions).toEqual([
+		{ action: 'start', revision: 0, traffic: 25 },
+		{ action: 'pause', revision: 1 },
+		{ action: 'resume', revision: 2, traffic: 100 },
+		{ action: 'stop', revision: 3 }
+	]);
+});

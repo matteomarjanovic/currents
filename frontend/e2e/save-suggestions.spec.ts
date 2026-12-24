@@ -438,3 +438,35 @@ for (const mode of ['feed', 'save']) {
 		else await expect(page).toHaveURL('/explore/collection/test.bsky.social/section23');
 	});
 }
+
+test('For you attributes a real view, open and completed detail save to the original page rank', async ({
+	page
+}) => {
+	await mockApi(page, []);
+	const request = 'abcabcab-1234-4111-a111-abcdefabcdef';
+	const events: { request: string; position: number; kind: string }[] = [];
+	await page.route(`${APPVIEW}/xrpc/is.currents.feed.getFeed?**`, (route) => {
+		expect(route.request().headers()['x-currents-measure']).toBe('1');
+		return route.fulfill({
+			headers: {
+				'X-Currents-Request': request,
+				'Access-Control-Expose-Headers': 'X-Currents-Request'
+			},
+			json: { feed: saves }
+		});
+	});
+	await page.route(`${APPVIEW}/api/experiments/events`, (route) => {
+		events.push(...route.request().postDataJSON());
+		return route.fulfill({ status: 204 });
+	});
+	await page.goto('/explore/personal');
+	const second = card(page, 2);
+	await expect.poll(() => events).toContainEqual({ request, position: 2, kind: 'view' });
+	await second.locator('a').click({ position: { x: 40, y: 40 } });
+	await page
+		.locator('[data-save-detail-overlay][data-active="true"]')
+		.getByRole('button', { name: 'Save', exact: true })
+		.click();
+	await expect.poll(() => events).toContainEqual({ request, position: 2, kind: 'open' });
+	await expect.poll(() => events).toContainEqual({ request, position: 2, kind: 'save' });
+});

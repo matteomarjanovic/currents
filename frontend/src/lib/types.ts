@@ -81,6 +81,8 @@ export interface LabelView {
 }
 
 export interface SaveView {
+	// Client-only recommendation context, separate from the record's creator attribution.
+	recommendation?: { request: string; position: number };
 	uri: string;
 	author: {
 		did: string;

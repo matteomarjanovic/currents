@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { recordInteraction } from '$lib/experiment';
 	import AccountSafety from './account-safety.svelte';
 	let safetyAction = $state('');
 	import { untrack } from 'svelte';
@@ -171,7 +172,7 @@
 				const data = (await res.json()) as { saves?: SaveView[] };
 				const fetchedSave = data.saves?.[0];
 				if (!cancelled && fetchedSave?.uri === uri) {
-					hydratedSave = fetchedSave;
+					hydratedSave = { ...fetchedSave, recommendation: save.recommendation };
 				}
 			} catch (error) {
 				console.error('hydrate save failed', error);
@@ -207,7 +208,7 @@
 						(fetched.viewer?.saves?.length ?? 0) > 0 &&
 						!fetched.viewer?.saves?.some((s) => s.saveUri === 'optimistic');
 					if (resolved) {
-						if (!cancelled) hydratedSave = fetched;
+						if (!cancelled) hydratedSave = { ...fetched, recommendation: save.recommendation };
 						return;
 					}
 				} catch (error) {
@@ -383,6 +384,7 @@
 			save: next,
 			saveStack: stack.length ? [...stack.slice(0, -1), next] : [next]
 		});
+		recordInteraction(next.recommendation, 'open');
 	}
 
 	function onKeydown(event: KeyboardEvent) {

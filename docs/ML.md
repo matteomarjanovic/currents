@@ -2,6 +2,8 @@
 
 This document explains the ML and retrieval systems behind Currents — how images are embedded, how search works, how the discovery feed is ranked, and how the feed personalization slider changes retrieval behavior.
 
+See the [For You baseline and A/A runbook](../experiments/for-you/README.md) for collection coverage, exposure measurement and validation.
+
 ## Embedding model
 
 All embeddings come from **SigLIP2** (`google/siglip2-base-patch16-naflex`), a multimodal vision–language model that maps images and text into a **shared 768-dimensional vector space**. The inference server (`inference/main.py`) exposes two endpoints:

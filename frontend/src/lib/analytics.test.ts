@@ -1,43 +1,52 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { trackStardustPageview } from './analytics';
+import { trackStardustPageview, trackEvent } from './analytics';
 
 vi.mock('$app/env', () => ({ browser: true }));
-vi.mock('$app/env/public', () => ({}));
 vi.mock('$lib/platform', () => ({ isNative: () => false }));
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('loads Stardust once on the production website and counts subsequent eligible visits', () => {
-	const append = vi.fn();
-	const trackPageview = vi.fn();
-	const location = { hostname: 'dev.currents.is', pathname: '/explore/general' };
-	const navigator = { doNotTrack: '1' };
+it('sends one sanitized Stardust request per page or named event and respects opt-outs', () => {
+	const send = vi.fn().mockResolvedValue({});
+	const location = {
+		hostname: 'dev.currents.is',
+		pathname: '/search/saves/private',
+		search: '?q=secret'
+	};
+	const navigator = { doNotTrack: '1', globalPrivacyControl: false };
 	vi.stubGlobal('location', location);
 	vi.stubGlobal('navigator', navigator);
-	vi.stubGlobal('document', { head: { append }, createElement: () => ({ dataset: {} }) });
-	vi.stubGlobal('window', { stardust: { trackPageview } });
-
+	vi.stubGlobal('document', { referrer: 'https://other.example/private?secret' });
+	vi.stubGlobal('fetch', send);
 	trackStardustPageview();
 	location.hostname = 'currents.is';
 	trackStardustPageview();
 	navigator.doNotTrack = '0';
-	location.pathname = '/search/saves/private';
+	navigator.globalPrivacyControl = true;
+	trackEvent('landing_cta_clicked', { destination: 'explore' });
+	expect(send).not.toHaveBeenCalled();
+	navigator.globalPrivacyControl = false;
 	trackStardustPageview();
-	expect(append).not.toHaveBeenCalled();
-
-	location.pathname = '/organize';
+	trackEvent('paywall_viewed', { feature: 'color_search', placement: 'feature_gate' });
+	location.pathname = '/admin';
 	trackStardustPageview();
-	expect(append).toHaveBeenCalledWith({
-		defer: true,
-		src: 'https://analytics.matteomarjanovic.com/tracker.js',
-		dataset: { site: 'ITLFSXDWBIDDHSOHCAUGDSHAYP' },
-		referrerPolicy: 'no-referrer'
+	expect(send).toHaveBeenCalledTimes(2);
+	expect(send.mock.calls[0][0]).toBe('https://analytics.matteomarjanovic.com/api/collect');
+	expect(send.mock.calls[0][1]).toMatchObject({
+		credentials: 'omit',
+		referrerPolicy: 'no-referrer',
+		keepalive: true
 	});
-	expect(trackPageview).not.toHaveBeenCalled();
-	location.pathname = '/profile/alice';
-	trackStardustPageview();
-	location.pathname = '/explore/personal';
-	trackStardustPageview();
-	expect(trackPageview).toHaveBeenCalledTimes(1);
-	expect(append).toHaveBeenCalledTimes(1);
+	const base = {
+		site: 'ITLFSXDWBIDDHSOHCAUGDSHAYP',
+		path: '/search/:type/:query',
+		referrer_domain: 'other.example'
+	};
+	expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ ...base, type: 'pageview' });
+	expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({
+		...base,
+		type: 'event',
+		name: 'paywall_viewed',
+		properties: { feature: 'color_search', placement: 'feature_gate' }
+	});
 });

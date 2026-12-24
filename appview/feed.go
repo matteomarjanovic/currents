@@ -395,6 +395,7 @@ func (p *feedCandidatePool) consumeNextUnique(seen map[string]bool) (SaveRow, bo
 		if seen[row.URI] {
 			continue
 		}
+		row.feedSource = p.Key
 		return row, true
 	}
 	return SaveRow{}, false

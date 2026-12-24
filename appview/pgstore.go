@@ -27,7 +27,8 @@ import (
 var migrationsFS embed.FS
 
 type PgStoreConfig struct {
-	DSN string
+	ExperimentSecret []byte
+	DSN              string
 
 	SessionExpiryDuration     time.Duration
 	SessionInactivityDuration time.Duration
@@ -1259,6 +1260,9 @@ func (m *PgStore) removeAccount(ctx context.Context, did, keepSessionID, receipt
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx, `DELETE FROM ml_request WHERE participant = $1`, m.participant(did)); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM collection WHERE author_did = $1`,
 		`DELETE FROM collection_delete_job WHERE owner_did = $1`,
@@ -1518,6 +1522,7 @@ func (m *PgStore) GetCollectionByURI(ctx context.Context, collectionURI, viewerD
 }
 
 type SaveRow struct {
+	feedSource         string // Internal only, assigned by the feed mixer.
 	URI                string
 	BlobCID            string
 	AuthorDID          string

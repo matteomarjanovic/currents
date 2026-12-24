@@ -1780,6 +1780,7 @@ func (s *Server) XRPCGetRelatedSaves(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) XRPCGetFeed(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	viewerDID, err := s.optionalAuth(r)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -1846,6 +1847,11 @@ func (s *Server) XRPCGetFeed(w http.ResponseWriter, r *http.Request) {
 	}
 
 	excludeSaved := r.URL.Query().Get("excludeSaved") == "true" && viewerDID != nil
+	// Assign before retrieval. The baseline uses identical ranking in both arms.
+	var assignment *experimentAssignment
+	if alpha == 1 && excludeSaved {
+		assignment = s.assignExperiment(r, viewerStr)
+	}
 	loadGlobalPool := func(limit int) (*feedCandidatePool, error) {
 		pool := &feedCandidatePool{Offset: cursorState.GlobalOffset}
 		// Existing v1 cursors retain their offset-based live ranking. New sessions
@@ -2160,6 +2166,9 @@ func (s *Server) XRPCGetFeed(w http.ResponseWriter, r *http.Request) {
 		slog.Error("hydrateSuspected", "endpoint", "getFeed", "err", err)
 	}
 
+	if assignment != nil {
+		s.measureFeed(w, r, viewerStr, assignment, cursorState.Seed, saveRows, time.Since(started))
+	}
 	type response struct {
 		Cursor string     `json:"cursor,omitempty"`
 		Feed   []saveView `json:"feed"`

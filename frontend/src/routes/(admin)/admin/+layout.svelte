@@ -29,6 +29,7 @@
 	const navLinks = $derived([
 		{ href: '/admin', label: 'Overview', exact: true },
 		{ href: '/admin/stats', label: 'Stats', exact: false },
+		{ href: '/admin/experiments', label: 'Experiments', exact: false },
 		...(page.url.hostname === 'dev.currents.is'
 			? [
 					{ href: '/admin/dedup', label: 'Duplicates', exact: false },
@@ -54,7 +55,7 @@
 			<div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
 				<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
 					<a href="/admin" class="text-sm font-semibold tracking-tight">Currents · admin</a>
-					<nav class="flex items-center gap-1 text-sm">
+					<nav class="flex flex-wrap items-center gap-1 text-sm">
 						{#each navLinks as link (link.href)}
 							{@const active = link.exact
 								? page.url.pathname === link.href
