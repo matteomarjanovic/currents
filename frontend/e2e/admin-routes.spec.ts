@@ -226,3 +226,72 @@ test('admins can sample, pause, resume and permanently stop the A/A baseline', a
 		{ action: 'stop', revision: 3 }
 	]);
 });
+
+test('an admin can exclude their own activity and restore retained results without pausing', async ({
+	page
+}) => {
+	await mockApi(page, { admin: true, moderatorRole: null });
+	const endpoint = `${APPVIEW}/api/admin/experiments`;
+	const definition = {
+		key: 'for-you-aa-v1',
+		name: 'For You baseline',
+		surface: 'Web',
+		hypothesis: 'Same ranking'
+	};
+	const control = {
+		state: 'running',
+		revision: 1,
+		traffic: 100,
+		activeSeconds: 300,
+		startedAt: new Date().toISOString(),
+		excludeSelf: false
+	};
+	await page.route(endpoint, (route) => route.fulfill({ json: { control, definition } }));
+	await page.route(`${endpoint}/${definition.key}`, (route) => {
+		expect(route.request().method()).toBe('GET');
+		const users = control.excludeSelf ? 1 : 2;
+		return route.fulfill({
+			json: {
+				asOf: new Date().toISOString(),
+				daily: [],
+				arms: ['a', 'b'].map((variant) => ({
+					variant,
+					users,
+					crossovers: 0,
+					assigned: variant === 'a' ? 1 : users - 1,
+					exposed: 0,
+					mature_users: 0
+				}))
+			}
+		});
+	});
+	let fail = false;
+	await page.route(`${endpoint}/exclusion`, (route) => {
+		expect(route.request().method()).toBe('PUT');
+		expect(route.request().postDataJSON()).toEqual({ excludeSelf: !control.excludeSelf });
+		if (fail) return route.fulfill({ status: 500 });
+		control.excludeSelf = !control.excludeSelf;
+		return route.fulfill({ status: 204 });
+	});
+	await page.goto('/admin/experiments');
+	const toggle = page.getByRole('switch', { name: 'Exclude my account from experiments' });
+	const total = page
+		.getByText('Assigned viewers', { exact: true })
+		.first()
+		.locator('..')
+		.locator('strong');
+	await expect(total).toHaveText('2');
+	await toggle.click();
+	await expect(toggle).toBeChecked();
+	await expect(total).toHaveText('1');
+	await page.reload();
+	await expect(toggle).toBeChecked();
+	await toggle.click();
+	await expect(total).toHaveText('2');
+	await expect(toggle).not.toBeChecked();
+	fail = true;
+	await toggle.click();
+	await expect(page.getByRole('alert')).toContainText('Could not change');
+	await expect(toggle).not.toBeChecked();
+	await expect(page.getByText('Running', { exact: true })).toBeVisible();
+});

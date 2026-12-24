@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -50,12 +51,13 @@ func trafficBucket(participant uuid.UUID, experiment string) uint32 {
 	return binary.BigEndian.Uint32(experimentHash(participant[:], "traffic", experiment)) % 100
 }
 
-// Only the control row is shared. Viewer assignment stays local to each request.
+// Share the control row and small internal exclusion list, never viewer assignments.
 type experimentCache struct {
 	mu       sync.Mutex
 	expires  time.Time
 	revision int
 	traffic  uint32 // zero when inactive or unavailable
+	excluded []uuid.UUID
 }
 
 func (c *experimentCache) invalidate() {
@@ -64,7 +66,7 @@ func (c *experimentCache) invalidate() {
 	c.mu.Unlock()
 }
 
-func (s *Server) forYouConfig(ctx context.Context) (int, uint32) {
+func (s *Server) forYouConfig(ctx context.Context, participant uuid.UUID) (int, uint32) {
 	c := &s.forYou
 	// Serialize misses so a burst of feed requests shares one bounded read.
 	c.mu.Lock()
@@ -74,13 +76,17 @@ func (s *Server) forYouConfig(ctx context.Context) (int, uint32) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Millisecond)
 		defer cancel()
 		err := s.Store.pool.QueryRow(ctx, `
-			SELECT revision, CASE WHEN state='running' THEN traffic ELSE 0 END
-			FROM ml_current WHERE experiment=$1`, forYouAA).Scan(&c.revision, &c.traffic)
+			SELECT revision, CASE WHEN state='running' THEN traffic ELSE 0 END,
+			       ARRAY(SELECT participant FROM ml_exclusion)
+			FROM ml_current WHERE experiment=$1`, forYouAA).Scan(&c.revision, &c.traffic, &c.excluded)
 		if err != nil {
 			slog.Warn("experiment unavailable", "err", err)
 			c.traffic = 0
 		}
 		c.expires = now.Add(5 * time.Second)
+	}
+	if slices.Contains(c.excluded, participant) {
+		return c.revision, 0
 	}
 	return c.revision, c.traffic
 }
@@ -96,12 +102,9 @@ func (s *Server) assignExperiment(r *http.Request, viewer string) *experimentAss
 			return nil
 		}
 	}
-	revision, traffic := s.forYouConfig(r.Context())
-	if traffic == 0 {
-		return nil
-	}
 	participant := s.Store.participant(viewer)
-	if trafficBucket(participant, forYouAA) >= traffic {
+	revision, traffic := s.forYouConfig(r.Context(), participant)
+	if traffic == 0 || trafficBucket(participant, forYouAA) >= traffic {
 		return nil
 	}
 	return &experimentAssignment{participant, experimentVariant(participant, forYouAA), revision}
@@ -124,7 +127,8 @@ func (s *Server) measureFeed(w http.ResponseWriter, r *http.Request, viewer stri
 	result, err := s.Store.pool.Exec(ctx, `
 		INSERT INTO ml_request (id, experiment, variant, participant, run_id, first_page, images, sources, latency_ms)
 		SELECT $1,experiment,$3,$4,$5,$6,$7,$8,$9 FROM ml_current
-		WHERE experiment=$2 AND state='running' AND revision=$10`,
+		WHERE experiment=$2 AND state='running' AND revision=$10
+		  AND NOT EXISTS (SELECT FROM ml_exclusion WHERE participant=$4)`,
 		id, forYouAA, assignment.variant, assignment.participant,
 		key("run", strconv.FormatInt(seed, 10)), r.URL.Query().Get("cursor") == "", images, sources, elapsed.Milliseconds(), assignment.revision)
 	if err != nil {
@@ -175,7 +179,7 @@ func (s *Server) APIExperimentEvents(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO ml_event (request_id, position, kind)
 		SELECT p.id, e.position, e.kind
 		FROM jsonb_to_recordset($1::jsonb) AS e(request uuid, position int, kind text)
-		JOIN ml_request p ON p.id = e.request
+		JOIN ml_included_request p ON p.id = e.request
 		JOIN ml_current c ON c.experiment = p.experiment AND c.state = 'running' AND p.served_at >= c.changed_at
 		WHERE p.participant = $2 AND p.experiment = $3 AND e.position <= cardinality(p.images)
 		  AND p.served_at >= now() - interval '24 hours'

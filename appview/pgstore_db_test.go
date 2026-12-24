@@ -100,7 +100,7 @@ func truncateAll(t *testing.T, s *PgStore) {
 	t.Helper()
 	_, err := s.pool.Exec(context.Background(), `
 		DELETE FROM ml_control WHERE revision > 0;
-		TRUNCATE ml_request, save, collection, "user", follow, actor_block, favourite_collection, pinned_collection,
+		TRUNCATE ml_request, ml_exclusion, save, collection, "user", follow, actor_block, favourite_collection, pinned_collection,
 			global_feed_snapshot,
 			visual_identity, visual_identity_color, cluster, color_trial, polar_subscription, seen_feature, recent_search, feed_pref, hidden_feed_image,
 			label, external_label, external_label_cursor, blob_moderation_state, review_item, report, moderation_event,
@@ -1848,11 +1848,18 @@ func TestExperimentAccountRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO ml_exclusion (participant) SELECT participant FROM ml_request`); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.DeleteUserData(ctx, "did:plc:a", ""); err != nil {
 		t.Fatal(err)
 	}
 	var count int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM ml_request WHERE participant=$1`, s.participant("did:plc:b")).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("remaining viewer pages=%d err=%v", count, err)
+	}
+	var onlyOther bool
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(participant=$1) FROM ml_exclusion`, s.participant("did:plc:b")).Scan(&onlyOther); err != nil || !onlyOther {
+		t.Fatalf("unexpected exclusions after deletion: %v", err)
 	}
 }

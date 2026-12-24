@@ -34,7 +34,7 @@ and `sampleCollections` when comparing against this version.
 
 ## Operate the baseline
 
-The appview applies migrations 074 and 075 at startup. The initial state is
+The appview applies migrations 074–076 at startup. The initial state is
 **Ready**, with measurement off. No environment variable or Compose change is
 needed. The definition and 50/50 split live in Go. Only platform admins can
 open **Admin → Experiments** at `/admin/experiments` and operate the baseline.
@@ -50,13 +50,28 @@ open **Admin → Experiments** at `/admin/experiments` and operate the baseline.
   the aggregate report before the oldest observations age out.
 
 PostgreSQL records each state change as a revision. Stale admin edits return
-409. Each appview caches the revision and traffic percentage in Go for five
-seconds, including when measurement is off. The first eligible request after
+409. Each appview caches the revision, traffic percentage and excluded
+participant keys in Go for five seconds, including when measurement is off. The first eligible request after
 expiry refreshes the cache with a 50 ms timeout. Concurrent requests share
 that read. If it fails, measurement stays off until the next refresh.
 An admin change clears the local cache immediately. Other instances can
 take up to five seconds to pick it up. PostgreSQL still checks the active
-revision before recording a page and rejects events from earlier runs.
+revision and exclusions before recording a page and rejects events from
+earlier runs or excluded participants.
+
+### Internal accounts
+
+Turn on **Exclude my account from experiments** to remove your own activity
+from the baseline across devices. The setting is independent of traffic and
+experiment state. No other admin or moderator is automatically excluded.
+The feed stays unchanged. New pages receive no measurement token and events
+from older pages are ignored while the exclusion is active.
+
+The summary, daily chart and SQL report omit the account's historical data
+immediately on refresh. Turning the switch off makes any retained results
+visible again. Excluded activity is never backfilled. The exclusion list
+stores only participant keys and account deletion removes the entry. After
+rotating the session secret, reapply any internal exclusions.
 
 ## Validate A/A
 

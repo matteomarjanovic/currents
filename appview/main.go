@@ -780,6 +780,7 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("GET /api/admin/overview", srv.requireAdmin(srv.APIAdminOverview))
 	http.HandleFunc("GET /api/admin/experiments", srv.requireAdmin(srv.adminExperiments))
 	http.HandleFunc("GET /api/admin/experiments/{key}", srv.requireAdmin(srv.adminExperimentReport))
+	http.HandleFunc("PUT /api/admin/experiments/exclusion", srv.requireAdmin(srv.adminExperimentExclusion))
 	http.HandleFunc("PUT /api/admin/experiments/{key}", srv.requireAdmin(srv.adminChangeExperiment))
 	http.HandleFunc("GET /api/admin/stats", srv.requireAdmin(srv.APIAdminStats))
 

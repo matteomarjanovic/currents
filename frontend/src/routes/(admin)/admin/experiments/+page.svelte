@@ -4,6 +4,7 @@
 	import { apiFetch } from '$lib/api';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { Switch } from '$lib/components/ui/switch';
 	import * as Card from '$lib/components/ui/card';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import {
@@ -62,26 +63,33 @@
 		}
 	}
 
-	async function change(action: 'start' | 'pause' | 'resume' | 'stop') {
+	async function change(action: 'start' | 'pause' | 'resume' | 'stop' | 'exclusion') {
 		if (!experiment || saving || refreshing) return;
 		const { definition, control } = experiment;
 		saving = true;
 		stopping = false;
 		commandError = '';
 		try {
-			const res = await apiFetch(`${endpoint}/${definition.key}`, {
+			const personal = action === 'exclusion';
+			const body = personal
+				? { excludeSelf: !control.excludeSelf }
+				: {
+						action,
+						revision: control.revision,
+						traffic: action === 'start' || action === 'resume' ? traffic : undefined
+					};
+			const res = await apiFetch(`${endpoint}/${personal ? 'exclusion' : definition.key}`, {
 				method: 'PUT',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action,
-					revision: control.revision,
-					traffic: action === 'start' || action === 'resume' ? traffic : undefined
-				})
+				body: JSON.stringify(body)
 			});
 			if (res.status === 409)
 				commandError =
 					'Another admin changed this experiment. Review its current state before trying again.';
-			else if (!res.ok) commandError = `Could not ${action} the experiment (${res.status}).`;
+			else if (!res.ok)
+				commandError = personal
+					? 'Could not change your experiment participation.'
+					: `Could not ${action} the experiment (${res.status}).`;
 		} catch {
 			commandError = 'Could not confirm the change. Check the current state before trying again.';
 		} finally {
@@ -286,6 +294,28 @@
 						<p class="text-xs text-muted-foreground">Stopped {timestamp(control.changedAt)}</p>
 					{/if}
 				</div>
+			</div>
+			<div class="flex items-center justify-between gap-4 border-t pt-4">
+				<div class="space-y-1">
+					<label class="text-sm font-medium" for="exclude-self"
+						>Exclude my account from experiments</label
+					>
+					<p class="text-xs text-muted-foreground" id="exclude-self-help">
+						{#if control.excludeSelf}
+							Your activity is excluded across devices. Turning this off restores any results still
+							within the 30-day window.
+						{:else}
+							Skip new measurements and hide your past activity from reports. Your feed stays the
+							same.
+						{/if}
+					</p>
+				</div>
+				<Switch
+					id="exclude-self"
+					aria-describedby="exclude-self-help"
+					disabled={saving || refreshing}
+					bind:checked={() => control?.excludeSelf ?? false, () => change('exclusion')}
+				/>
 			</div>
 		</Card.Root>
 		{#if control.state === 'ready'}

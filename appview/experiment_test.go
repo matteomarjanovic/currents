@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -42,7 +43,7 @@ func TestExperimentConfigCache(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 32 {
 			wg.Go(func() {
-				r, p := srv.forYouConfig(ctx)
+				r, p := srv.forYouConfig(ctx, uuid.Nil)
 				if r != revision || p != traffic {
 					t.Errorf("config = (%d, %d), want (%d, %d)", r, p, revision, traffic)
 				}
@@ -58,7 +59,7 @@ func TestExperimentConfigCache(t *testing.T) {
 	if _, err := store.pool.Exec(ctx, `INSERT INTO ml_control (experiment,revision,state,traffic) VALUES ($1,1,'running',25)`, forYouAA); err != nil {
 		t.Fatal(err)
 	}
-	if _, traffic := srv.forYouConfig(ctx); traffic != 0 {
+	if _, traffic := srv.forYouConfig(ctx, uuid.Nil); traffic != 0 {
 		t.Fatal("inactive configuration was not cached")
 	}
 	srv.forYou.expires = time.Now().Add(-time.Second)
@@ -291,7 +292,7 @@ func TestExperimentAdmin(t *testing.T) {
 		}
 	}
 	state("ready", 0, 100)
-	if _, traffic := srv.forYouConfig(ctx); traffic != 0 {
+	if _, traffic := srv.forYouConfig(ctx, uuid.Nil); traffic != 0 {
 		t.Fatal("unexpected initial traffic")
 	}
 	call("PUT", "unknown", "{}", 404)
@@ -366,5 +367,112 @@ func TestExperimentAdmin(t *testing.T) {
 	}
 	if json.Unmarshal([]byte(body), &report) != nil || len(report.Arms) != 2 || len(report.Daily) != 1 || report.Daily[0].Assigned != 1 || report.Daily[0].Views != 0 || strings.Contains(body, id) || strings.Contains(body, "private-") {
 		t.Fatalf("unexpected report: %s", body)
+	}
+}
+
+func TestExperimentSelfExclusion(t *testing.T) {
+	store := newTestStore(t)
+	ctx := t.Context()
+	srv := &Server{Store: store, CookieStore: sessions.NewCookieStore([]byte("test"))}
+	const me, other = "did:plc:owner", "did:plc:another"
+	if _, err := store.pool.Exec(ctx, `
+		INSERT INTO admin(did) VALUES ('did:plc:owner'), ('did:plc:another');
+		INSERT INTO ml_control (experiment,revision,state,traffic) VALUES ('for-you-aa-v1',1,'running',100)`); err != nil {
+		t.Fatal(err)
+	}
+	request := func(did, method, body string) *http.Request {
+		t.Helper()
+		r := httptest.NewRequest(method, "/", strings.NewReader(body))
+		if did != "" {
+			token, err := srv.encodeSessionToken(did, "session", "viewer.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		r.Header.Set("X-Currents-Measure", "1")
+		return r
+	}
+	set := func(did, body string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.requireAdmin(srv.adminExperimentExclusion)(w, request(did, "PUT", body))
+		if w.Code != want {
+			t.Fatalf("exclusion: got %d want %d", w.Code, want)
+		}
+	}
+	const on = `{"excludeSelf":true}`
+	set("", on, 401)
+	set("did:plc:viewer", on, 403)
+	set(me, `{}`, 400)
+	set(me, `{"excludeSelf":true,"did":"did:plc:another"}`, 400)
+
+	serve := func(did string, assignment *experimentAssignment) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.measureFeed(w, request(did, "GET", ""), did, assignment, 42, []SaveRow{{BlobCID: "blob", feedSource: "source"}}, time.Millisecond)
+		return w.Header().Get("X-Currents-Request")
+	}
+	send := func(did, id, kind string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.APIExperimentEvents(w, request(did, "POST", fmt.Sprintf(`[{"request":"%s","position":1,"kind":"%s"}]`, id, kind)))
+		if w.Code != 204 {
+			t.Fatal(w.Code)
+		}
+	}
+	check := func(excluded bool, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.requireAdmin(srv.adminExperiments)(w, request(me, "GET", ""))
+		var state struct {
+			Control struct {
+				ExcludeSelf bool
+				Revision    int
+			}
+		}
+		if json.Unmarshal(w.Body.Bytes(), &state) != nil || state.Control.ExcludeSelf != excluded || state.Control.Revision != 1 {
+			t.Fatal(w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		r := request(me, "GET", "")
+		r.SetPathValue("key", forYouAA)
+		srv.requireAdmin(srv.adminExperimentReport)(w, r)
+		type totals struct{ Assigned, Views, Saves int }
+		var report struct{ Arms, Daily []totals }
+		if json.Unmarshal(w.Body.Bytes(), &report) != nil {
+			t.Fatal(w.Body.String())
+		}
+		for _, rows := range [][]totals{report.Arms, report.Daily} {
+			var assigned, views, saves int
+			for _, row := range rows {
+				assigned += row.Assigned
+				views += row.Views
+				saves += row.Saves
+			}
+			if assigned != want || views != want || saves != 0 {
+				t.Fatalf("unexpected report %s", w.Body)
+			}
+		}
+	}
+	assignment := srv.assignExperiment(request(me, "GET", ""), me)
+	id := serve(me, assignment)
+	send(me, id, "view")
+	send(other, serve(other, srv.assignExperiment(request(other, "GET", ""), other)), "view")
+	check(false, 2)
+	set(me, on, 204)
+	set(me, on, 204)
+	check(true, 1)
+	if srv.assignExperiment(request(me, "GET", ""), me) != nil || srv.assignExperiment(request(other, "GET", ""), other) == nil {
+		t.Fatal("only the excluded participant should bypass assignment")
+	}
+	if serve(me, assignment) != "" {
+		t.Fatal("stale assignment recorded a page")
+	}
+	send(me, id, "save")
+	set(me, `{"excludeSelf":false}`, 204)
+	check(false, 2)
+	if got := srv.assignExperiment(request(me, "GET", ""), me); got == nil || *got != *assignment {
+		t.Fatal("assignment changed after restoring participation")
 	}
 }

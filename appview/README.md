@@ -272,6 +272,7 @@ See **`../docs/MODERATION.md`** for the full pipeline.
 | `GET` | `/api/admin/overview` | Admin | Current service, pipeline, capacity, and scheduled-job state |
 | `GET` | `/api/admin/experiments` | Admin | Defined For You A/A baseline and current control revision |
 | `GET` | `/api/admin/experiments/{key}` | Admin | Aggregate group metrics and daily counts for the last 30 days |
+| `PUT` | `/api/admin/experiments/exclusion` | Admin | Set `excludeSelf` for the signed-in account across experiments and devices |
 | `PUT` | `/api/admin/experiments/{key}` | Admin | Start, pause, resume or stop with the current revision. See the [runbook](../experiments/for-you/README.md) |
 | `POST` | `/api/experiments/events` | Session | Batched views, opens and saves by page token and original rank |
 | `GET` | `/api/admin/stats` | Admin | Registration analytics |

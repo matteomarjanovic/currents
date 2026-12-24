@@ -1,6 +1,7 @@
 export type Experiment = {
 	definition: { key: string; name: string; surface: string; hypothesis: string };
 	control: {
+		excludeSelf: boolean;
 		state: 'ready' | 'running' | 'paused' | 'stopped';
 		revision: number;
 		traffic: number;

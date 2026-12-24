@@ -1260,7 +1260,11 @@ func (m *PgStore) removeAccount(ctx context.Context, did, keepSessionID, receipt
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `DELETE FROM ml_request WHERE participant = $1`, m.participant(did)); err != nil {
+	participant := m.participant(did)
+	if _, err := tx.Exec(ctx, `DELETE FROM ml_request WHERE participant = $1`, participant); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM ml_exclusion WHERE participant = $1`, participant); err != nil {
 		return err
 	}
 	for _, q := range []string{

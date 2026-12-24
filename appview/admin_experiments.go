@@ -21,9 +21,15 @@ var forYouBaseline = struct {
 }
 
 func (s *Server) adminExperiments(w http.ResponseWriter, r *http.Request) {
+	did, _, _ := s.currentSessionDID(r)
+	if did == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	var state json.RawMessage
 	err := s.Store.pool.QueryRow(r.Context(), `
 		SELECT json_build_object(
+		    'excludeSelf', EXISTS (SELECT FROM ml_exclusion WHERE participant=$2),
 		    'state', c.state, 'revision', c.revision, 'traffic', c.traffic,
 		    'startedAt', min(p.changed_at) FILTER (WHERE p.state='running'),
 		    'changedAt', c.changed_at,
@@ -31,7 +37,7 @@ func (s *Server) adminExperiments(w http.ResponseWriter, r *http.Request) {
 		        FILTER (WHERE p.state='running'),0)::bigint)
 		FROM ml_current c JOIN ml_period p USING (experiment)
 		WHERE c.experiment=$1
-		GROUP BY c.state, c.revision, c.traffic, c.changed_at`, forYouAA).Scan(&state)
+		GROUP BY c.state, c.revision, c.traffic, c.changed_at`, forYouAA, s.Store.participant(did.String())).Scan(&state)
 	if err != nil {
 		slog.Error("experiment state", "err", err)
 		http.Error(w, "unavailable", http.StatusInternalServerError)
@@ -39,6 +45,35 @@ func (s *Server) adminExperiments(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"definition": forYouBaseline, "control": state})
+}
+
+// Each admin controls their own account across experiments and devices.
+func (s *Server) adminExperimentExclusion(w http.ResponseWriter, r *http.Request) {
+	did, _, _ := s.currentSessionDID(r)
+	if did == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var input struct {
+		ExcludeSelf *bool `json:"excludeSelf"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.ExcludeSelf == nil {
+		http.Error(w, "expected excludeSelf", http.StatusBadRequest)
+		return
+	}
+	query := `DELETE FROM ml_exclusion WHERE participant=$1`
+	if *input.ExcludeSelf {
+		query = `INSERT INTO ml_exclusion (participant) VALUES ($1) ON CONFLICT DO NOTHING`
+	}
+	if _, err := s.Store.pool.Exec(r.Context(), query, s.Store.participant(did.String())); err != nil {
+		slog.Error("experiment exclusion", "err", err)
+		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return
+	}
+	s.forYou.invalidate()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) adminChangeExperiment(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +145,7 @@ func (s *Server) adminExperimentReport(w http.ResponseWriter, r *http.Request) {
 		           count(*) FILTER (WHERE kind='view') AS views,
 		           count(*) FILTER (WHERE kind='open') AS opens,
 		           count(*) FILTER (WHERE kind='save') AS saves
-		    FROM ml_request p LEFT JOIN ml_event e ON e.request_id=p.id
+		    FROM ml_included_request p LEFT JOIN ml_event e ON e.request_id=p.id
 		    WHERE experiment=$1 AND served_at >= now() - interval '30 days'
 		    GROUP BY 1,2
 		)
