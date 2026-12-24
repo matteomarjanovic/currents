@@ -1510,9 +1510,12 @@ func TestHybridColorGate(t *testing.T) {
 
 	// Exercise both optional query paths even on a fresh database, where
 	// the production indexes are installed separately from migrations.
-	indexed := *s
-	indexed.hasHalfIndex = true
-	indexed.hasHybridColorIndex = true
+	indexed := &PgStore{
+		pool:                s.pool,
+		cfg:                 s.cfg,
+		hasHalfIndex:        true,
+		hasHybridColorIndex: true,
+	}
 	exact, err := indexed.SearchHybridSavesPage(ctx, queryEmb, lab, "", false, nil, 10, 0)
 	if err != nil || !equalStrings(uris(exact), uris(hybrid)) {
 		t.Fatalf("indexed hybrid = %v, want %v, err = %v", uris(exact), uris(hybrid), err)
