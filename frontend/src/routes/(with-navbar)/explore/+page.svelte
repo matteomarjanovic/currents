@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { favouriteCollections } from '$lib/stores/favourites.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { exploreFeedPath, exploreFeedScope, lastExploreFeed } from '$lib/explore-feed';
 	import {
@@ -16,8 +17,9 @@
 	$effect(() => {
 		if (!auth.checked || redirecting) return;
 		redirecting = true;
-		if (!auth.user) {
-			goto(resolve('/(with-navbar)/explore/[level]', { level: 'general' }), {
+		const viewer = auth.user;
+		if (!viewer) {
+			goto(resolve('/(with-navbar)/explore/[...level]', { level: 'general' }), {
 				replace: true
 			});
 			return;
@@ -25,9 +27,16 @@
 		void (async () => {
 			if (!feedPreferencesLoaded.value) await loadFeedPreferences();
 			const scope = exploreFeedScope(auth.user?.did ?? '', feedPreferences.excludedCollections);
-			await goto(exploreFeedPath(lastExploreFeed(scope) ?? feedPreferences.defaultFeed), {
-				replace: true
-			});
+			await goto(
+				exploreFeedPath(
+					lastExploreFeed(scope) ?? feedPreferences.defaultFeed,
+					viewer,
+					favouriteCollections.tree
+				),
+				{
+					replace: true
+				}
+			);
 		})();
 	});
 </script>

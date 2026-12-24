@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { organizeCollectionPath, organizeRecordUri, organizeRecordKey } from '$lib/organize-path';
+	import { organizeCollectionPath } from '$lib/organize-path';
+	import { recordUri, recordKey } from '$lib/record-path';
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -49,13 +50,15 @@
 	let source = $derived(page.params.source ?? '');
 	let selectedUri = $derived(
 		source.startsWith('collection/')
-			? organizeRecordUri(source.slice('collection/'.length), 'collection')
+			? recordUri(source.slice('collection/'.length), 'collection', auth.user!.did)
 			: (page.url.searchParams.get('c') ?? '')
 	);
 	let unsorted = $derived(
 		!selectedUri && (source === 'unsorted' || page.url.searchParams.get('unsorted') === '1')
 	);
-	let similarUri = $derived(organizeRecordUri(page.url.searchParams.get('sim') ?? '', 'save'));
+	let similarUri = $derived(
+		recordUri(page.url.searchParams.get('sim') ?? '', 'save', auth.user!.did)
+	);
 
 	// Keep bookmarked query links and the native share handoff working without
 	// inserting a second history entry for the same view.
@@ -182,7 +185,7 @@
 		// On mobile the detail panel is a full-screen overlay that would cover the
 		// results, so close it; the header chip's thumbnail reopens it on demand.
 		if (isMobile.current) selection = null;
-		goto(`${sourceHref()}?sim=${organizeRecordKey(s.uri)}`);
+		goto(`${sourceHref()}?sim=${recordKey(s.uri, auth.user!.did)}`);
 	}
 
 	// Color search in the library, optionally with a text query (hybrid: the color
@@ -350,7 +353,7 @@
      since the page itself never scrolls). -->
 <Sidebar.Provider
 	bind:open={sidebarOpen}
-	class="h-dvh overflow-hidden {selectedSave ? '' : 'md:[scrollbar-gutter:stable]'}"
+	class="organize-shell h-dvh overflow-hidden"
 	style="--sidebar: color-mix(in srgb, var(--background) 60%, var(--muted) 40%); {selectedSave
 		? '--sidebar-width: clamp(12rem, 100vw - 36rem, 16rem);'
 		: ''}"
@@ -377,7 +380,9 @@
 		>
 			<header
 				data-organize-header
-				class="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 px-4 pt-[env(safe-area-inset-top)] shadow-[inset_0_-1px_var(--border)] md:pr-2 md:@max-[27rem]/panel:grid md:@max-[27rem]/panel:h-auto md:@max-[27rem]/panel:grid-cols-[auto_auto_minmax(0,1fr)] md:@max-[27rem]/panel:gap-y-1 md:@max-[27rem]/panel:py-2"
+				class="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 px-4 pt-[env(safe-area-inset-top)] shadow-[inset_0_-1px_var(--border)] md:pr-2 {selectedSave
+					? ''
+					: 'md:[scrollbar-gutter:stable] md:overflow-hidden'} md:@max-[27rem]/panel:grid md:@max-[27rem]/panel:h-auto md:@max-[27rem]/panel:grid-cols-[auto_auto_minmax(0,1fr)] md:@max-[27rem]/panel:gap-y-1 md:@max-[27rem]/panel:py-2"
 			>
 				<Sidebar.Trigger class="-ml-1" />
 				<Separator orientation="vertical" class="mr-1 data-[orientation=vertical]:h-4" />
@@ -756,3 +761,20 @@
 		alt={focusImage.alt ?? focusSave.text ?? ''}
 	/>
 {/if}
+
+<style>
+	/* Match the details panel's cubicOut. The inset must move with the gap
+	   or the canvas jumps in the opposite direction on the first frame. */
+	:global(.organize-shell [data-slot='sidebar-inset']) {
+		transition-property: margin-left, margin-right;
+	}
+	:global(.organize-shell [data-slot='sidebar-gap']),
+	:global(.organize-shell [data-slot='sidebar-container']),
+	:global(.organize-shell [data-slot='sidebar-inset']) {
+		transition-duration: 260ms;
+		transition-timing-function: cubic-bezier(0.33333, 1, 0.66667, 1);
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
+		}
+	}
+</style>

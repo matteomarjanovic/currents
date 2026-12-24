@@ -105,7 +105,12 @@
 	);
 </script>
 
-<Sidebar.Root collapsible="offcanvas" variant="inset" side="left">
+<Sidebar.Root
+	collapsible="offcanvas"
+	variant="inset"
+	side="left"
+	class="data-mobile:duration-[220ms] data-mobile:ease-[cubic-bezier(0.33333,1,0.66667,1)] motion-reduce:animate-none! motion-reduce:transition-none!"
+>
 	<Sidebar.Header class="gap-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-1">
 		<div
 			use:trackOrganizeSidebar

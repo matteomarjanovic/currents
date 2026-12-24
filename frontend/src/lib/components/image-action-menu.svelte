@@ -17,6 +17,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
+	import Ban from '@lucide/svelte/icons/ban';
 	import Flag from '@lucide/svelte/icons/flag';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import Share2 from '@lucide/svelte/icons/share-2';
@@ -103,7 +104,10 @@
 		Hide
 	</Menu.Item>
 	{#if menuOpen && auth.user && auth.user.did !== item.author.did}
-		<Menu.Item onSelect={() => (safetyAction = 'block')}>Block @{item.author.handle}</Menu.Item>
+		<Menu.Item onSelect={() => (safetyAction = 'block')}>
+			<Ban />
+			Block @{item.author.handle}
+		</Menu.Item>
 	{/if}
 	<Menu.Item onSelect={report}>
 		<Flag />

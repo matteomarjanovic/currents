@@ -9,10 +9,20 @@ export const favouriteCollections = $state({
 	items: [] as CollectionView[],
 	// Navigation context only. These extra parents and sections are not favourites.
 	tree: [] as CollectionView[],
-	loaded: false
+	loaded: false,
+	failed: false
 });
 
 export async function loadFavouriteCollections(did: string) {
+	favouriteCollections.failed = false;
+	try {
+		await fetchFavouriteCollections(did);
+	} catch {
+		favouriteCollections.failed = true;
+	}
+}
+
+async function fetchFavouriteCollections(did: string) {
 	const items: CollectionView[] = [];
 	const hierarchy: CollectionView[] = [];
 	const params = new URLSearchParams({ actor: did, limit: '100', includeHierarchy: 'true' });
@@ -20,7 +30,7 @@ export async function loadFavouriteCollections(did: string) {
 	do {
 		if (cursor) params.set('cursor', cursor);
 		const res = await apiFetch(`/xrpc/is.currents.graph.getFavouriteCollections?${params}`);
-		if (!res.ok) return;
+		if (!res.ok) throw new Error('Could not load favourites');
 		const data = await res.json();
 		items.push(...(data.collections ?? []));
 		hierarchy.push(...(data.hierarchy ?? []));

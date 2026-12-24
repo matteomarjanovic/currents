@@ -64,6 +64,7 @@
 		{side}
 		{align}
 		sideOffset={12}
+		collisionPadding={8}
 		class="w-60 p-1 data-closed:hidden data-closed:animate-none"
 	>
 		<div data-collection-hover-card={collection.uri} class="relative flex flex-col gap-3">

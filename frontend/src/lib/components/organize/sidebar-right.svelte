@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { organizeCollectionPath } from '$lib/organize-path';
-	import { linear, cubicInOut } from 'svelte/easing';
+	import type { TransitionConfig } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import * as Tabs from '$lib/components/ui/tabs';
@@ -422,21 +424,23 @@
 		}
 	});
 
-	// Desktop: animate the outer width while the inner panel keeps its chosen width, so
-	// the central grid reflows smoothly and the panel slides in from the right edge.
-	// Mobile: the panel is a full-screen fixed overlay; match the left sidebar's
-	// mobile sheet (fade + short slide from the right, ease-in-out).
-	function slidePanel(node: HTMLElement, { duration = 200 } = {}) {
+	// Animate the wrapper only. The inner panel keeps its final width, including
+	// when the resize observer restores a custom width during the opening frame.
+	const slidePanel: (node: HTMLElement) => TransitionConfig = () => {
+		if (prefersReducedMotion.current) return { duration: 0 };
 		if (sidebar.isMobile) {
 			return {
-				duration,
-				easing: cubicInOut,
+				duration: 220,
+				easing: cubicOut,
 				css: (t: number, u: number) => `opacity: ${t}; transform: translateX(${u * 2.5}rem)`
 			};
 		}
-		const width = parseFloat(getComputedStyle(node).width) || 352;
-		return { duration, easing: linear, css: (t: number) => `width: ${t * width}px` };
-	}
+		return {
+			duration: 260,
+			easing: cubicOut,
+			css: (t: number) => `width: calc(var(--panel-width) * ${t})`
+		};
+	};
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -447,8 +451,8 @@
 	{@attach observeAvailableWidth}
 	class={sidebar.isMobile
 		? 'fixed inset-y-0 right-0 z-50 w-full overflow-hidden'
-		: 'relative h-full shrink-0 overflow-hidden'}
-	style:width={sidebar.isMobile ? undefined : `${panelWidth}px`}
+		: 'relative h-full w-(--panel-width) shrink-0 overflow-hidden'}
+	style:--panel-width={`${panelWidth}px`}
 	transition:slidePanel
 >
 	{#if !sidebar.isMobile}
@@ -486,7 +490,7 @@
 		collapsible="none"
 		id={panelId}
 		class="h-full w-full"
-		style={sidebar.isMobile ? undefined : `width: ${panelWidth}px`}
+		style={sidebar.isMobile ? undefined : 'width: var(--panel-width)'}
 	>
 		<Tabs.Root bind:value={tab} class="flex min-h-0 flex-1 flex-col">
 			<div

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 const APPVIEW = 'https://api-dev.currents.is';
 const me = { did: 'did:plc:test', handle: 'test.bsky.social' };
@@ -229,4 +230,58 @@ test('Explore collection rows have square thumbnails, modest insets, and hover p
 	);
 	await cardLink.click();
 	await expect(page).toHaveURL(`/profile/${favourite.author.handle}/collection/favourite`);
+});
+
+test.describe('Organize with classic scrollbars', () => {
+	test.use({
+		viewport: { width: 1280, height: 700 },
+		isMobile: false,
+		hasTouch: false
+	});
+	test('bottom previews keep the grid stationary with matching frame insets', async ({ page }) => {
+		await mockApi(page);
+		const rows = Array.from({ length: 35 }, (_, i) => ({
+			...collection,
+			uri: uri('row' + i),
+			name: 'Row ' + i.toString().padStart(2, '0')
+		}));
+		await page.route(`${APPVIEW}/xrpc/is.currents.feed.getActorCollections?**`, (route) =>
+			route.fulfill({ json: { collections: rows } })
+		);
+		await page.goto('/organize');
+		await page.addStyleTag({
+			content:
+				'::-webkit-scrollbar {width:17px;height:17px} [data-organize-scroll]::after {content:""; display:block;height:1500px}'
+		});
+		const last = page.getByRole('link', { name: 'Row 34' });
+		await last.scrollIntoViewIfNeeded();
+		const grid = page.locator('[data-organize-scroll]');
+		const geometry = () =>
+			grid.evaluate((el) => ({
+				width: el.clientWidth,
+				gap: innerWidth - el.getBoundingClientRect().right,
+				overflow: document.documentElement.scrollHeight - innerHeight,
+				scrollbar: el.offsetWidth - el.clientWidth
+			}));
+		const initial = await geometry();
+		await last.hover();
+		const card = page.locator('[data-collection-hover-card]');
+		await expect(card).toBeInViewport({ ratio: 1 });
+		const preview = (await card.locator('..').boundingBox())!;
+		expect(preview.y + preview.height).toBeLessThanOrEqual(page.viewportSize()!.height - 7);
+		const during = await geometry();
+		expect(initial.scrollbar).toBe(17);
+		await page.mouse.move(900, 200);
+		await expect(card).toHaveCount(0);
+		expect(during).toEqual(initial);
+		expect(await geometry()).toEqual(initial);
+		await expect(page.locator('html')).toHaveCSS('overflow-y', 'hidden');
+		expect(initial.overflow).toBe(0);
+		expect(initial.gap).toBe(8);
+		await page.getByRole('button', { name: 'Toggle Sidebar' }).click();
+		await expect
+			.poll(() => grid.evaluate((el) => el.getBoundingClientRect().left))
+			.toBe(initial.gap);
+		expect((await geometry()).gap).toBe(initial.gap);
+	});
 });

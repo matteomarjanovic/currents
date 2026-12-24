@@ -220,6 +220,11 @@ html[data-explore-feed-return]::view-transition-new(mode-switcher) {
 	html {
 		@apply font-sans;
 	}
+	/* Organize scrolls inside its panels. A preview at the viewport edge must
+	   never give the document a second scrollbar and resize the masonry. */
+	html:has([data-organize-header]) {
+		overflow: hidden;
+	}
 	/* Keep the header aligned while the public feed loads and while masonry is visible. */
 	html:has([data-masonry-grid], [data-web-landing], [data-guest-explore]):not(
 			:has(body.scroll-locked)

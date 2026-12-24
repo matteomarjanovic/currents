@@ -435,9 +435,6 @@ for (const mode of ['feed', 'save']) {
 		await expect(match.locator('strong')).toHaveText('oom 23');
 		await search.press('Enter');
 		if (mode === 'save') await expect.poll(() => resaves[0]?.collectionUri).toBe(sections[23].uri);
-		else
-			await expect
-				.poll(() => new URL(page.url()).searchParams.get('collection'))
-				.toBe(sections[23].uri);
+		else await expect(page).toHaveURL('/explore/collection/test.bsky.social/section23');
 	});
 }

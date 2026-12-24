@@ -48,6 +48,7 @@ function makePersonalSave(i: number) {
 const favourite = {
 	...collections[0],
 	uri: 'at://did:plc:other/is.currents.feed.collection/favourite',
+	author: { did: 'did:plc:other', handle: 'other.example', displayName: 'Other' },
 	name: 'Favourite Collection'
 };
 
@@ -232,7 +233,7 @@ test('choosing an owned or favourited collection opens its own feed', async ({ p
 	await expect(list.getByRole('option', { name: /^Test Collection/ })).toBeHidden();
 	await list.getByRole('option', { name: /^Favourite Collection/ }).click();
 	await expect(page.locator('img[alt="general-tile-4"]')).toBeVisible();
-	expect(new URL(page.url()).searchParams.get('collection')).toBe(favourite.uri);
+	await expect(page).toHaveURL('/explore/collection/other.example/favourite');
 	await expect(page.locator('img[alt="general-tile-3"]')).toHaveCount(0);
 	expect(await page.evaluate(() => localStorage.getItem('lastUsedCollectionUri'))).toBeNull();
 	await picker.click();
@@ -448,14 +449,14 @@ for (const width of [393, 1280]) {
 		await search.fill('kYo');
 		await search.press('Enter');
 		await expect(trigger).toHaveAccessibleName('Collection based: Kyoto');
-		expect(new URL(page.url()).searchParams.get('collection')).toBe(section.uri);
+		await expect(page).toHaveURL('/explore/collection/test.bsky.social/c1-kyoto');
 		await trigger.click();
 		await expect(search).toBeFocused();
 		await option(/Test Collection/).click();
 		await expect(option(/Kyoto/)).toHaveAttribute('data-checked', 'true');
 		await option(/Whole collection/).click();
 		await expect(trigger).toHaveAccessibleName('Collection based: Test Collection');
-		expect(new URL(page.url()).searchParams.get('collection')).toBe(root.uri);
+		await expect(page).toHaveURL('/explore/collection/test.bsky.social/c1');
 		expect(await page.evaluate(() => localStorage.getItem('lastUsedCollectionUri'))).toBe(
 			section.uri
 		);
@@ -486,4 +487,32 @@ test('favourites group sections and only offer whole collections that were favou
 	await expect(option(/Whole collection/)).toBeVisible();
 	await option(/Ink/).click();
 	await expect(page.getByRole('button', { name: 'Collection based: Ink' })).toBeVisible();
+});
+
+test('legacy collection URLs become short paths and restore the same feed after reload', async ({
+	page
+}) => {
+	await mockApi(page);
+	await page.goto('/explore/collection?collection=' + encodeURIComponent(collections[0].uri));
+	await expect(page).toHaveURL('/explore/collection/test.bsky.social/c1');
+	await expect(page.locator('img[alt="general-tile-3"]')).toBeVisible();
+	await page.reload();
+	await expect(page.locator('img[alt="general-tile-3"]')).toBeVisible();
+	await page.goto('/explore/collection/did:plc:other/favourite');
+	await expect(page).toHaveURL('/explore/collection/other.example/favourite');
+	await page.reload();
+	await expect(page.locator('img[alt="general-tile-4"]')).toBeVisible();
+	await page.goBack();
+	await expect(page).toHaveURL('/explore/collection/test.bsky.social/c1');
+	await expect(page.locator('img[alt="general-tile-3"]')).toBeVisible();
+});
+
+test('a failed favourites lookup cannot leave a handle link loading forever', async ({ page }) => {
+	await mockApi(page);
+	await page.route(`${APPVIEW}/xrpc/is.currents.graph.getFavouriteCollections?**`, (r) =>
+		r.fulfill({ status: 503 })
+	);
+	await page.goto('/explore/collection/other.example/favourite');
+	await expect(page).toHaveURL('/explore/general');
+	await expect(page.locator('img[alt="general-tile-1"]')).toBeVisible();
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	exploreFeedScope,
+	exploreFeedKey,
+	exploreFeedPath,
 	forgetExploreFeed,
 	lastExploreFeed,
 	peekExploreFeed,
@@ -55,4 +57,24 @@ describe('Explore navigation cache', () => {
 	it('treats exclusion ordering as the same scope', () => {
 		expect(exploreFeedScope('viewer', ['a', 'b'])).toBe(exploreFeedScope('viewer', ['b', 'a']));
 	});
+});
+
+it('uses owner handles in collection links and DIDs in the feed cache', () => {
+	const me = { did: 'did:plc:me', handle: 'me.example' };
+	const other = { did: 'did:plc:other', handle: 'other.example' };
+	const tid = '3mipedjyyhf2q';
+	const favourites = [
+		{ uri: `at://${other.did}/is.currents.feed.collection/${tid}`, author: other, name: 'Travel' }
+	];
+	for (const owner of [me, other]) {
+		const uri = `at://${owner.did}/is.currents.feed.collection/${tid}`;
+		const key = `collection:${uri}` as const;
+		const path = exploreFeedPath(key, me, favourites);
+		expect(path).toBe(`/explore/collection/${owner.handle}/${tid}`);
+		expect(exploreFeedKey(path.slice('/explore/'.length), null, me, favourites)).toBe(key);
+		expect(exploreFeedKey('collection', uri, me, favourites)).toBe(key);
+		expect(exploreFeedKey(`collection/${owner.did}/${tid}`, null, me, favourites)).toBe(key);
+	}
+	expect(exploreFeedKey('collection', 'not-an-at-uri', me, favourites)).toBeUndefined();
+	expect(exploreFeedKey(`collection/unknown.example/${tid}`, null, me, favourites)).toBeUndefined();
 });

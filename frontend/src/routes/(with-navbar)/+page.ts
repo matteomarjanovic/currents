@@ -29,5 +29,5 @@ export const load: PageLoad = async ({ fetch, parent, setHeaders }) => {
 		// Use the default feed when preferences are unavailable.
 	}
 
-	redirect(302, resolve('/(with-navbar)/explore/[level]', { level }));
+	redirect(302, resolve('/(with-navbar)/explore/[...level]', { level }));
 };

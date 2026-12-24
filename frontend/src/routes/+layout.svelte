@@ -6,6 +6,7 @@
 	import { mode } from 'mode-watcher';
 	import { initApp } from '$lib/app-init';
 	import { isIos, isNative } from '$lib/platform';
+	import { favouriteCollections } from '$lib/stores/favourites.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import {
 		exploreFeedKey,
@@ -41,7 +42,8 @@
 		const to = navigation.to;
 		const entry = to?.route.id === '/(with-navbar)/explore';
 		const destination =
-			to?.route.id === '/(with-navbar)/explore/[level]' && to.url.pathname.startsWith('/explore/');
+			to?.route.id === '/(with-navbar)/explore/[...level]' &&
+			to.url.pathname.startsWith('/explore/');
 		if (feedReturnTransition) {
 			const transition = feedReturnTransition;
 			const finish = finishFeedNavigation;
@@ -60,14 +62,21 @@
 		const scope = exploreFeedScope(auth.user?.did ?? '', feedPreferences.excludedCollections);
 		const level = entry
 			? lastExploreFeed(scope)
-			: exploreFeedKey(to?.params?.level, to?.url.searchParams.get('collection') ?? null);
+			: exploreFeedKey(
+					to?.params?.level,
+					to?.url.searchParams.get('collection') ?? null,
+					auth.user,
+					favouriteCollections.tree
+				);
 		// A same-level route update reuses the live grid; it has no restore to await.
 		if (
 			destination &&
 			navigation.from?.route.id === to?.route.id &&
 			exploreFeedKey(
 				navigation.from?.params?.level,
-				navigation.from?.url.searchParams.get('collection') ?? null
+				navigation.from?.url.searchParams.get('collection') ?? null,
+				auth.user,
+				favouriteCollections.tree
 			) === level
 		)
 			return;

@@ -26,7 +26,7 @@
 		loading?: 'lazy' | 'eager';
 		variant?: 'grid' | 'detail';
 		sizes?: string;
-		onLoad?: () => void;
+		onLoad?: (event: Event) => void;
 	}
 
 	let {
@@ -137,9 +137,9 @@
 				{loading}
 				class={className}
 				{style}
-				onload={() => {
+				onload={(event) => {
 					drawFirstFrame();
-					onLoad?.();
+					onLoad?.(event);
 				}}
 				ondragstart={handleDragStart}
 			/>

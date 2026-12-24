@@ -79,9 +79,9 @@ test('opens over the actions, manages account history and reuses a submitted que
 	const { panel, input, writes } = await setup(page);
 	await expect(panel.getByText('Quiet interiors')).toBeVisible();
 	await expect(panel.getByText('Esc', { exact: true })).toHaveCount(0);
-	const [start, wide, full] = await panel.evaluate((el) => {
+	const [start, wide, overlap, full] = await panel.evaluate((el) => {
 		const animations = el.getAnimations({ subtree: true });
-		return [0, 190, 400].map((time) => {
+		return [0, 150, 210, 420].map((time) => {
 			for (const animation of animations) {
 				animation.pause();
 				animation.currentTime = time;
@@ -92,6 +92,9 @@ test('opens over the actions, manages account history and reuses a submitted que
 	});
 	expect(wide.width).toBeGreaterThan(start.width + 200);
 	expect(wide.height).toBeLessThan(55);
+	expect(overlap.width).toBeLessThan(full.width);
+	expect(overlap.height).toBeGreaterThan(wide.height);
+	expect(overlap.height).toBeLessThan(full.height);
 	expect(full.height).toBeGreaterThan(wide.height + 100);
 	await panel.evaluate((el) => el.getAnimations({ subtree: true }).forEach((a) => a.finish()));
 	const box = (await panel.boundingBox())!;

@@ -215,10 +215,11 @@
 	}
 	@media (min-width: 48rem) and (prefers-reduced-motion: no-preference) {
 		:global([data-search-panel][data-state='open']) {
-			animation: expand 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+			--search-motion: 260ms cubic-bezier(0.33333, 1, 0.66667, 1);
+			animation: expand var(--search-motion) both;
 		}
 		:global([data-search-panel][data-state='open']) .search-body {
-			animation: reveal 190ms 190ms ease-out both;
+			animation: reveal var(--search-motion) 160ms both;
 		}
 		:global([data-search-panel][data-state='open']) .search-tools {
 			animation: tools 120ms 80ms both;

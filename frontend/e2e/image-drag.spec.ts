@@ -99,7 +99,27 @@ for (const tall of [false, true]) {
 			await page.screenshot({ path: testInfo.outputPath('thumbnail-placeholder.png') });
 			const detailImage = page.locator('[data-save-detail-overlay] img[src*="quality=85"]').first();
 			expect(await detailImage.evaluate((image: HTMLImageElement) => image.complete)).toBe(false);
+			// A completed network response is not enough. Hold the decode separately.
+			await detailImage.evaluate((img: HTMLImageElement) => {
+				const decode = img.decode.bind(img);
+				img.decode = async () => {
+					await decode();
+					img.dataset.decoding = 'true';
+					await new Promise<void>((resolve) =>
+						img.addEventListener('resume-decode', () => resolve(), { once: true })
+					);
+				};
+			});
 			releaseDetail();
+			await expect(detailImage).toHaveAttribute('data-decoding', 'true');
+			await expect(preview).toHaveCSS('background-image', `url("${thumbnailSrc}")`);
+			await expect(detailImage).toHaveCSS('opacity', '0');
+			const overlap = await detailImage.evaluate(async (img: HTMLImageElement) => {
+				img.dispatchEvent(new Event('resume-decode'));
+				await new Promise(requestAnimationFrame);
+				return getComputedStyle(img).opacity === '1' && !!img.closest('[data-detail-preview]');
+			});
+			expect(overlap).toBe(true);
 			await expect(page.locator('[data-detail-preview]')).toHaveCount(0);
 			await expect
 				.poll(() =>
@@ -172,5 +192,37 @@ for (const path of ['/explore/general', '/organize']) {
 		} finally {
 			await context?.close();
 		}
+	});
+}
+
+for (const density of [1, 2]) {
+	test.describe(`detail image at ${density}x`, () => {
+		test.use({
+			viewport: { width: 1920, height: 800 },
+			deviceScaleFactor: density,
+			isMobile: false,
+			hasTouch: false
+		});
+		test('requests the height-constrained portrait width', async ({ page }) => {
+			await mockApi(page, false);
+			await page.route('https://cdn.currents.is/**', (route) => {
+				const width = Number(new URL(route.request().url()).searchParams.get('width'));
+				return route.fulfill({
+					contentType: 'image/svg+xml',
+					body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width * 1.25}"/>`
+				});
+			});
+			const portrait = { ...save, content: { ...save.content, width: 2400, height: 3000 } };
+			await page.route(`${APPVIEW}/xrpc/is.currents.feed.getFeed*`, (r) =>
+				r.fulfill({ json: { feed: [portrait] } })
+			);
+			await page.goto('/explore/general');
+			await page.locator('[data-save-uri]').first().click();
+			const img = page.locator('[data-save-detail-overlay] img[src*="quality=85"]').first();
+			await expect
+				.poll(() => img.evaluate((el: HTMLImageElement) => el.currentSrc))
+				.toContain(`width=${density === 1 ? 640 : 1440}`);
+			expect((await img.boundingBox())!.width).toBeCloseTo((800 - 32) * 0.8, 0);
+		});
 	});
 }

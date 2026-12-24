@@ -13,6 +13,8 @@
 	import { findFeedLevel } from '$lib/feed-levels';
 	import {
 		exploreFeedKey,
+		exploreFeedPath,
+		feedCollection,
 		exploreFeedRefresh,
 		exploreFeedScope,
 		resumeExploreFeed,
@@ -27,6 +29,7 @@
 		feedPreferencesLoaded,
 		loadFeedPreferences
 	} from '$lib/stores/feed-preferences.svelte';
+	import { favouriteCollections } from '$lib/stores/favourites.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { preferences } from '$lib/stores/preferences.svelte';
 	import {
@@ -39,10 +42,15 @@
 	} from '$lib/stores/save-suggestions.svelte';
 
 	const level = $derived(findFeedLevel(page.params.level));
-	const collection = $derived(
-		page.params.level === 'collection' ? (page.url.searchParams.get('collection') ?? '') : ''
+	const feedKey = $derived(
+		exploreFeedKey(
+			page.params.level,
+			page.url.searchParams.get('collection'),
+			auth.user,
+			favouriteCollections.tree
+		)
 	);
-	const feedKey = $derived(exploreFeedKey(page.params.level, collection));
+	const collection = $derived(feedCollection(feedKey));
 	const scope = $derived(
 		exploreFeedScope(auth.user?.did ?? '', feedPreferences.excludedCollections)
 	);
@@ -73,10 +81,22 @@
 	// Unknown slugs and auth-only feeds for logged-out visitors fall back to general.
 	$effect(() => {
 		if (!auth.checked) return;
+		// On a fresh load a favourite's handle resolves once its hierarchy arrives.
+		if (
+			auth.user &&
+			!feedKey &&
+			page.params.level?.startsWith('collection/') &&
+			!favouriteCollections.loaded &&
+			!favouriteCollections.failed
+		)
+			return;
 		if (page.params.level === 'new-worlds' && auth.user) {
 			void goto('/explore/personal', { replace: true });
 		} else if (!feedKey || (!auth.user && feedKey !== 'general')) {
 			void goto('/explore/general', { replace: true });
+		} else if (collection && auth.user) {
+			const path = exploreFeedPath(feedKey, auth.user, favouriteCollections.tree);
+			if (page.url.pathname !== path) void goto(path, { replace: true, reset: false });
 		}
 	});
 

@@ -1,5 +1,6 @@
+import { recordUri } from './record-path';
 import { findFeedLevel, type FeedLevelSlug } from './feed-levels';
-import type { SaveView } from './types';
+import type { CollectionView, SaveView } from './types';
 
 export interface FeedPosition {
 	y: number;
@@ -20,14 +21,45 @@ const feeds = new Map<ExploreFeedKey, ExploreFeedState>();
 let scope: string | undefined;
 let lastLevel: ExploreFeedKey | undefined;
 
-export function exploreFeedKey(level: string | undefined, collection: string | null) {
-	if (level === 'collection' && collection) return `collection:${collection}` as const;
-	return findFeedLevel(level)?.slug;
+type Owner = { did: string; handle: string };
+
+// Feed state and XRPC always use stable DIDs. Handles belong only in the URL.
+export function exploreFeedKey(
+	level: string | undefined,
+	legacy: string | null,
+	viewer: Owner | null,
+	favourites: CollectionView[]
+): ExploreFeedKey | undefined {
+	if (
+		level === 'collection' &&
+		legacy &&
+		/^at:\/\/did:[^/]+\/is\.currents\.feed\.collection\/[a-zA-Z0-9._~:-]+$/.test(legacy)
+	)
+		return `collection:${legacy}`;
+	const match = level?.match(/^collection\/(?:(did:[^/]+|[a-zA-Z0-9.-]+)\/)?([a-zA-Z0-9._~:-]+)$/);
+	if (!match) return findFeedLevel(level)?.slug;
+	const [, owner, key] = match;
+	const did =
+		!owner || owner === viewer?.handle
+			? viewer?.did
+			: owner.startsWith('did:')
+				? owner
+				: favourites.find((c) => c.author?.handle === owner)?.author?.did;
+	if (did) return `collection:${recordUri(key, 'collection', did)}`;
 }
 
-export function exploreFeedPath(key: ExploreFeedKey) {
+export function feedCollection(key: ExploreFeedKey | undefined) {
+	return key?.startsWith('collection:') ? key.slice('collection:'.length) : '';
+}
+
+export function exploreFeedPath(key: ExploreFeedKey, viewer: Owner, favourites: CollectionView[]) {
 	if (key === 'general' || key === 'personal') return `/explore/${key}`;
-	return `/explore/collection?${new URLSearchParams({ collection: key.slice('collection:'.length) })}`;
+	const [, , did, , tid] = feedCollection(key).split('/');
+	const handle =
+		did === viewer.did
+			? viewer.handle
+			: favourites.find((c) => c.author?.did === did)?.author?.handle;
+	return `/explore/collection/${handle || did}/${tid}`;
 }
 
 export function exploreFeedScope(viewerDID: string, excludedCollections: string[]): string {

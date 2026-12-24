@@ -5,25 +5,35 @@
 	import CollectionSelector from '$lib/components/collection-selector.svelte';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import { FEED_LEVELS, type FeedLevelSlug } from '$lib/feed-levels';
-	import { exploreFeedKey, exploreFeedPath, exploreFeedRefresh } from '$lib/explore-feed';
+	import {
+		feedCollection,
+		exploreFeedKey,
+		exploreFeedPath,
+		exploreFeedRefresh
+	} from '$lib/explore-feed';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { collections } from '$lib/stores/collections.svelte';
 	import { favouriteCollections, loadFavouriteCollections } from '$lib/stores/favourites.svelte';
 	import { promptLogin } from '$lib/stores/login-prompt.svelte';
 
-	const collection = $derived(
-		page.params.level === 'collection' ? (page.url.searchParams.get('collection') ?? '') : ''
-	);
-	const feed = $derived(exploreFeedKey(page.params.level, collection));
 	const mobile = new IsMobile();
 	const viewer = $derived(auth.checked ? auth.user : page.data.viewer);
+	const feed = $derived(
+		exploreFeedKey(
+			page.params.level,
+			page.url.searchParams.get('collection'),
+			viewer,
+			favouriteCollections.tree
+		)
+	);
+	const collection = $derived(feedCollection(feed));
 	const activeCollection = $derived(
 		collections.items.find((item) => item.uri === collection) ??
 			favouriteCollections.tree.find((item) => item.uri === collection)
 	);
 
 	$effect(() => {
-		if (viewer) void loadFavouriteCollections(viewer.did).catch(() => {});
+		if (viewer) void loadFavouriteCollections(viewer.did);
 	});
 
 	function onFeedClick(event: MouseEvent, target: FeedLevelSlug) {
@@ -69,7 +79,10 @@
 			selectedUri={collection}
 			onSelect={(uri) => {
 				if (uri !== collection)
-					void goto(exploreFeedPath(`collection:${uri}`), { replace: !!feed, reset: !feed });
+					void goto(exploreFeedPath(`collection:${uri}`, viewer, favouriteCollections.tree), {
+						replace: !!feed,
+						reset: !feed
+					});
 			}}
 		>
 			{#snippet trigger({ props })}

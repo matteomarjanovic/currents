@@ -54,6 +54,7 @@
 	import {
 		getImageContent,
 		type CollectionView,
+		type ImageContentView,
 		type SaveAttribution,
 		type SaveView
 	} from '$lib/types';
@@ -83,7 +84,19 @@
 	// Past a few multiples of its width, fitting an image by height leaves an
 	// unreadable sliver — those render at full width and scroll instead.
 	let long = $derived(isLongImage(image?.width, image?.height));
-	let hiddenByPrefs = $derived(shouldHide(currentSave.labels, currentSave.viewer?.suspectedCategories));
+	// Match the pane padding, info column and contain height below. The browser
+	// applies device pixel density to this CSS width when choosing a CDN variant.
+	function detailSizes(image: ImageContentView, mobile: boolean) {
+		const pane = mobile ? 'calc(100vw - 1rem)' : 'calc(100vw - min(100vw / 3, 400px) - 2rem)';
+		const { width, height } = image;
+		if (!width || !height || isLongImage(width, height)) return pane;
+		const maxHeight = mobile ? '65dvh' : '(100vh - 2rem)';
+		return `min(${pane}, ${width}px, calc(${maxHeight} * ${width / height}))`;
+	}
+
+	let hiddenByPrefs = $derived(
+		shouldHide(currentSave.labels, currentSave.viewer?.suspectedCategories)
+	);
 	// Render the source only as an http(s) link — guards a "javascript:"/"data:"
 	// originUrl (defense in depth; the appview validates the scheme on write).
 	let sourceLink = $derived.by(() => {
@@ -273,23 +286,40 @@
 	// already sliding in). Only at mobile widths: on desktop the whole stage is
 	// display:none, and an eager <img> in a hidden subtree still downloads.
 	const isMobile = new IsMobile();
-	let desktopPreview = $state<{ uri: string; src: string } | null>(null);
-	let desktopLoadedUri = $state('');
-	let previewSrc = $derived(
-		desktopPreview?.uri === currentUri && desktopLoadedUri !== currentUri
-			? desktopPreview.src
-			: null
-	);
+	let desktopPreview = $state<{ uri: string; src: string; ready: boolean } | null>(null);
+	let preview = $derived(desktopPreview?.uri === currentUri ? desktopPreview : null);
 	$effect(() => {
 		const uri = currentUri;
-		if (isMobile.current) return;
+		if (isMobile.current || imagePane?.querySelector<HTMLImageElement>('img')?.complete) return;
 		// Reuse the exact responsive candidate already decoded by the mounted grid.
 		const thumbnail = document.querySelector<HTMLImageElement>(
 			`[data-save-uri="${CSS.escape(uri)}"] img`
 		);
 		desktopPreview =
-			thumbnail?.complete && thumbnail.naturalWidth ? { uri, src: thumbnail.currentSrc } : null;
+			thumbnail?.complete && thumbnail.naturalWidth
+				? { uri, src: thumbnail.currentSrc, ready: false }
+				: null;
 	});
+
+	async function revealDetail(event: Event) {
+		const element = event.currentTarget as HTMLImageElement;
+		const pending = preview;
+		if (!pending) return;
+		try {
+			await element.decode();
+		} catch {
+			// A responsive source change can interrupt decoding. Wait for its load.
+			if (!element.complete || !element.naturalWidth) return;
+		}
+		if (preview !== pending || !element.isConnected) return;
+		pending.ready = true;
+		// Give the decoded image a paint with the thumbnail still behind it.
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => {
+				if (preview === pending) desktopPreview = null;
+			})
+		);
+	}
 	let neighbours = $derived(
 		isMobile.current
 			? ([
@@ -938,7 +968,11 @@
 		{#if shouldHide(s.labels, s.viewer?.suspectedCategories)}
 			{@render hiddenState()}
 		{:else if paneImage}
-			<LabeledMedia labels={s.labels} categories={s.viewer?.suspectedCategories} class="flex justify-center">
+			<LabeledMedia
+				labels={s.labels}
+				categories={s.viewer?.suspectedCategories}
+				class="flex justify-center"
+			>
 				<button
 					type="button"
 					class="flex max-w-full justify-center {paneLong ? 'w-full' : ''} {focusable
@@ -955,6 +989,7 @@
 				>
 					<SaveImage
 						image={paneImage}
+						sizes={detailSizes(paneImage, true)}
 						alt={paneImage.alt ?? s.text ?? ''}
 						{loading}
 						class={paneLong ? 'w-full' : 'max-h-[65dvh] w-auto max-w-full object-contain'}
@@ -1017,7 +1052,8 @@
 					{@render hiddenState()}
 				{:else if image}
 					<LabeledMedia
-						labels={currentSave.labels} categories={currentSave.viewer?.suspectedCategories}
+						labels={currentSave.labels}
+						categories={currentSave.viewer?.suspectedCategories}
 						class={long ? 'w-full' : 'flex h-full w-full items-center justify-center'}
 					>
 						<div
@@ -1025,22 +1061,22 @@
 								void currentUri;
 								return observeTrailImage(node);
 							}}
-							data-detail-preview={previewSrc ? '' : undefined}
+							data-detail-preview={preview ? '' : undefined}
 							class={long ? 'w-full' : 'flex h-full w-full items-center justify-center'}
-							style={previewSrc
-								? `background-image: url(${JSON.stringify(previewSrc)}); background-repeat: no-repeat; background-size: ${long ? '100% auto' : 'contain'}; background-position: ${long ? 'top' : 'center'};${image.width && image.height ? (long ? ` aspect-ratio: ${image.width} / ${image.height};` : ` max-width: ${image.width}px; max-height: ${image.height}px;`) : ''}`
+							style={preview
+								? `background-image: url(${JSON.stringify(preview.src)}); background-repeat: no-repeat; background-size: ${long ? '100% auto' : 'contain'}; background-position: ${long ? 'top' : 'center'};${image.width && image.height ? (long ? ` aspect-ratio: ${image.width} / ${image.height};` : ` max-width: ${image.width}px; max-height: ${image.height}px;`) : ''}`
 								: undefined}
 						>
 							<SaveImage
 								{image}
 								alt={image.alt ?? currentSave.text ?? ''}
-								sizes="(min-width: 1200px) calc(100vw - 400px - 2rem), 67vw"
-								class={long ? 'w-full' : 'max-h-full max-w-full object-contain'}
+								sizes={detailSizes(image, false)}
+								class={`${long ? 'w-full' : 'max-h-full max-w-full object-contain'} ${preview && !preview.ready ? 'opacity-0' : ''}`}
 								wrapperClass={long
 									? 'block w-full'
 									: 'flex h-full w-full items-center justify-center'}
 								style={image.dominantColor ? `background-color: ${image.dominantColor}` : undefined}
-								onLoad={() => (desktopLoadedUri = currentUri)}
+								onLoad={revealDetail}
 							/>
 						</div>
 					</LabeledMedia>
@@ -1158,7 +1194,13 @@
 				</Drawer.Header>
 				<div class="px-4" style="padding-bottom: calc(env(safe-area-inset-bottom) + 1rem)">
 					{#if auth.user && !isOwnSave}
-						<Button variant="destructive" onclick={() => { actionDrawerOpen = false; safetyAction = 'block'; }}>Block @{currentSave.author.handle}</Button>
+						<Button
+							variant="destructive"
+							onclick={() => {
+								actionDrawerOpen = false;
+								safetyAction = 'block';
+							}}>Block @{currentSave.author.handle}</Button
+						>
 					{/if}
 					<ImageActionGrid
 						item={currentSave}
@@ -1298,7 +1340,11 @@
 	{/if}
 
 	{#if safetyAction}
-		<AccountSafety did={currentSave.author.did} handle={currentSave.author.handle} bind:action={safetyAction} />
+		<AccountSafety
+			did={currentSave.author.did}
+			handle={currentSave.author.handle}
+			bind:action={safetyAction}
+		/>
 	{/if}
 	<ReportDialog bind:open={reportDialogOpen} save={currentSave} />
 {/if}

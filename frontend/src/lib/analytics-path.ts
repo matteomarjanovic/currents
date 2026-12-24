@@ -2,6 +2,8 @@ const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'ut
 
 function normalizedPath(pathname: string): string {
 	const parts = pathname.split('/').filter(Boolean);
+	if (parts[0] === 'explore' && parts[1] === 'collection' && parts[2])
+		return '/explore/collection/:collection';
 	if (parts[0] === 'organize' && parts[1] === 'collection')
 		return '/organize/collection/:collection';
 	if (parts[0] === 'search' && parts.length >= 3) return `/search/${parts[1]}/:query`;

@@ -776,3 +776,38 @@ test('Related uses one column in narrow desktop sidebars and two on mobile', asy
 	await expect(handle).toHaveCount(0);
 	await expect.poll(columnCount).toBe(2);
 });
+
+test('sidebar motion keeps the canvas moving in one direction and honors reduced motion', async ({
+	page
+}) => {
+	await mockApi(page, { resave: [], deleted: [], unsortedUrls: [] });
+	await page.setViewportSize({ width: 1440, height: 850 });
+	await page.goto('/organize');
+	const toggle = page.getByRole('button', { name: 'Toggle Sidebar' });
+	const tile = page.locator('[data-uri]').first();
+	await expect(tile).toBeVisible();
+	const sample = (target: typeof tile, edge: 'left' | 'right') =>
+		target.evaluate(async (node, edge) => {
+			const grid = document.querySelector('[data-organize-scroll]')!;
+			const read = () => grid.getBoundingClientRect()[edge];
+			const start = read();
+			const samples = [start];
+			(node as HTMLElement).click();
+			const until = performance.now() + 360;
+			do {
+				await new Promise(requestAnimationFrame);
+				samples.push(read());
+			} while (performance.now() < until);
+			return samples;
+		}, edge);
+	const left = await sample(toggle, 'left');
+	expect(left.at(-1)).toBe(8);
+	expect(left.every((x, i) => !i || x <= left[i - 1] + 0.5)).toBe(true);
+	const right = await sample(tile, 'right');
+	expect(right[0] - right.at(-1)!).toBeCloseTo(348, 0);
+	expect(right.every((x, i) => !i || x <= right[i - 1] + 0.5)).toBe(true);
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await expect(page.locator('[data-slot=sidebar-gap]')).toHaveCSS('transition-duration', '0s');
+	const closing = await sample(page.getByRole('button', { name: 'Close details' }), 'right');
+	expect(new Set(closing).size).toBe(2);
+});

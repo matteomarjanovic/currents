@@ -136,7 +136,7 @@
 	}
 	// The mobile bottom bar; its menus anchor to it (centered) instead of to their buttons.
 	let bottomBarEl = $state<HTMLElement | undefined>();
-	let isExploreFeed = $derived(page.route.id === '/(with-navbar)/explore/[level]');
+	let isExploreFeed = $derived(page.route.id === '/(with-navbar)/explore/[...level]');
 	const guestExplore = $derived(
 		!actionsOnly &&
 			!isNative() &&
