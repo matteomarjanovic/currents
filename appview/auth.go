@@ -188,6 +188,15 @@ func (s *Server) OAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("OAuthLogin", "client_id", s.OAuth.Config.ClientID, "callback_url", s.OAuth.Config.CallbackURL)
 
+	// A PDS migration can happen while the account is inactive and we miss
+	// the identity event. Refresh the login identifier before OAuth discovery.
+	if id, err := syntax.ParseAtIdentifier(username); err == nil {
+		if err := s.OAuth.Dir.Purge(ctx, id); err != nil {
+			http.Error(w, "could not refresh account identity", http.StatusServiceUnavailable)
+			return
+		}
+	}
+
 	redirectURL, err := s.OAuth.StartAuthFlow(ctx, username)
 	if err != nil {
 		oauthErr := fmt.Errorf("OAuth login failed: %w", err).Error()

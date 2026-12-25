@@ -1,16 +1,53 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
+	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/gorilla/sessions"
 )
+
+func TestOAuthLoginAfterPDSMigration(t *testing.T) {
+	const did = "did:plc:abcdefghijklmnopqrstuvwx"
+	const handle = "alice.example.test"
+	for _, username := range []string{handle, did} {
+		t.Run(username, func(t *testing.T) {
+			base := identity.NewMockDirectory()
+			dir := identity.NewCacheDirectory(base, 10, time.Hour, time.Minute, time.Minute)
+			account := identity.Identity{DID: did, Handle: handle, AlsoKnownAs: []string{"at://" + handle}}
+			account.Services = map[string]identity.ServiceEndpoint{"atproto_pds": {URL: "https://old.example.test"}}
+			base.Insert(account)
+			if _, err := dir.LookupHandle(t.Context(), handle); err != nil {
+				t.Fatal(err)
+			}
+			// The PDS changed while the identity event was missed.
+			account.Services = map[string]identity.ServiceEndpoint{"atproto_pds": {URL: "https://new.example.test"}}
+			base.Insert(account)
+
+			cfg := oauth.NewPublicConfig("https://currents.is/oauth-client-metadata.json", "https://currents.is/oauth/callback", []string{"atproto"})
+			app := oauth.NewClientApp(&cfg, oauth.NewMemStore())
+			app.Dir = dir
+			var discoveryHost string
+			app.Resolver.Client.Transport = blobRoundTripper(func(r *http.Request) (*http.Response, error) {
+				discoveryHost = r.URL.Host
+				return nil, errors.New("stop at OAuth discovery")
+			})
+			s := Server{OAuth: app}
+			s.OAuthLogin(httptest.NewRecorder(), httptest.NewRequest("GET", "https://currents.is/oauth/login?username="+username, nil))
+			if discoveryHost != "new.example.test" {
+				t.Fatalf("OAuth discovery host = %q, want new.example.test", discoveryHost)
+			}
+		})
+	}
+}
 
 func TestOAuthLoginKeepsReturnCookieOnCallbackHost(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost} {

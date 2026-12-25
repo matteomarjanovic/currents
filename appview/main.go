@@ -606,6 +606,7 @@ func runServer(cctx *cli.Context) error {
 		return nil
 	}
 	oauthClient := oauth.NewClientApp(&config, store)
+	oauthClient.Dir = dir // Share identity invalidations from Jetstream and TAP.
 	if mode == "repair-pinterest-imports" {
 		w := &ImportWorker{Store: store, OAuth: oauthClient}
 		report, err := w.repairPinterestImports(ctx, cctx.String("did"), cctx.Bool("dry-run"))
