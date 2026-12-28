@@ -50,6 +50,8 @@ type PgStore struct {
 	cfg                 *PgStoreConfig
 	hasHybridColorIndex bool
 	hasHalfIndex        bool
+	imageSearch         bool
+	imageWrite          bool
 }
 
 type BlobSourceCandidate struct {
@@ -1526,6 +1528,7 @@ func (m *PgStore) GetCollectionByURI(ctx context.Context, collectionURI, viewerD
 }
 
 type SaveRow struct {
+	feedGroup          string // Never exposed in XRPC. Distinct search pools may choose different CIDs in one group.
 	feedSource         string // Internal only, assigned by the feed mixer.
 	URI                string
 	BlobCID            string
@@ -2675,7 +2678,7 @@ func scanSaveRows(rows pgx.Rows) ([]SaveRow, error) {
 	var result []SaveRow
 	for rows.Next() {
 		var row SaveRow
-		if err := rows.Scan(&row.URI, &row.BlobCID, &row.AuthorDID, &row.ContentNSID, &row.Text, &row.OriginURL, &row.AttributionURL, &row.AttributionLicense, &row.AttributionCredit, &row.ResaveOfURI, &row.ResaveOfCID, &row.OriginAtprotoURI, &row.OriginAtprotoCID, &row.CreatedAt, &row.ViewerSaves, &row.ViewerAttribution, &row.Width, &row.Height, &row.DominantColors, &row.AltText, &row.MimeType); err != nil {
+		if err := rows.Scan(&row.URI, &row.BlobCID, &row.AuthorDID, &row.ContentNSID, &row.Text, &row.OriginURL, &row.AttributionURL, &row.AttributionLicense, &row.AttributionCredit, &row.ResaveOfURI, &row.ResaveOfCID, &row.OriginAtprotoURI, &row.OriginAtprotoCID, &row.CreatedAt, &row.ViewerSaves, &row.ViewerAttribution, &row.Width, &row.Height, &row.DominantColors, &row.AltText, &row.MimeType, &row.feedGroup); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -2756,7 +2759,7 @@ func (m *PgStore) SearchSavesByEmbedding(ctx context.Context, embedding []float3
 	return page.Rows, nil
 }
 
-// saveRowProjection is the shared 19-column SELECT list (order matches
+// saveRowProjection is the shared SELECT list (order matches
 // scanSaveRows / SaveRow) used by every save-search query. It references $3 as
 // the viewer DID for the viewer_saves / viewer_attribution subqueries.
 const saveRowProjection = `
@@ -2796,13 +2799,16 @@ const saveRowProjection = `
 	s.height,
 	s.dominant_colors,
 	COALESCE(s.alt_text, ''),
-	COALESCE(s.mime_type, '')`
+	COALESCE(s.mime_type, ''), COALESCE(s.visual_identity_id::text,s.uri)`
 
 func (m *PgStore) SearchSavesPageByEmbedding(ctx context.Context, embedding []float32, viewerDID string, excludeViewerSaves bool, limit, offset int) (annSavePage, error) {
 	return m.searchSavesByEmbeddingPage(ctx, embedding, viewerDID, excludeViewerSaves, false, limit, searchSavesQueryLimit(limit, excludeViewerSaves), offset)
 }
 
 func (m *PgStore) searchSavesByEmbeddingPage(ctx context.Context, embedding []float32, viewerDID string, excludeViewerSaves, excludeHidden bool, limit, fetchLimit, offset int) (annSavePage, error) {
+	if m.imageSearch {
+		return m.searchImages(ctx, imageQuery{viewer: viewerDID, embedding: embedding, excludeSaved: excludeViewerSaves, excludeHidden: excludeHidden}, limit, offset)
+	}
 	vec := pgvector.NewVector(embedding)
 	applyExclude := excludeViewerSaves && viewerDID != ""
 	excludeClause := ""
@@ -2837,6 +2843,9 @@ func (m *PgStore) searchSavesByEmbeddingPage(ctx context.Context, embedding []fl
 // collectionURIs is non-empty, the saves within those specific collections) ranked by
 // cosine distance to the query embedding. Offset-based pagination.
 func (m *PgStore) SearchLibrarySavesPageByEmbedding(ctx context.Context, embedding []float32, viewerDID string, collectionURIs []string, limit, offset int) (annSavePage, error) {
+	if m.imageSearch {
+		return m.searchImages(ctx, imageQuery{viewer: viewerDID, embedding: embedding, library: true, collections: collectionURIs}, limit, offset)
+	}
 	vec := pgvector.NewVector(embedding)
 	fetchLimit := limit + 1
 	// Scope: specific collections (own or favourited) if given, else the whole library.
@@ -2882,6 +2891,9 @@ const (
 // canonical saves network-wide; library scope the viewer's own saves, optionally
 // narrowed to collections. Offset-based pagination.
 func (m *PgStore) SearchSavesByColorPage(ctx context.Context, lab [3]float32, viewerDID string, library bool, collectionURIs []string, limit, offset int) (annSavePage, error) {
+	if m.imageSearch {
+		return m.searchImages(ctx, imageQuery{viewer: viewerDID, lab: &lab, library: library, collections: collectionURIs}, limit, offset)
+	}
 	joinClause := `JOIN visual_identity vi ON vi.id = b.visual_identity_id
 		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])`
 	scopeClause := ""
@@ -2934,11 +2946,15 @@ const hybridPaletteLimit = 4096
 const hybridMembershipLimit = 32768
 
 func hybridColorIDs(ctx context.Context, tx pgx.Tx, lab [3]float32, radius, minChroma float64) ([][16]byte, int, error) {
-	var ids [][16]byte
+	return hybridIDs[[16]byte](ctx, tx, "visual_identity_id", "visual_identity_color", lab, radius, minChroma)
+}
+
+func hybridIDs[T any](ctx context.Context, tx pgx.Tx, column, table string, lab [3]float32, radius, minChroma float64) ([]T, int, error) {
+	var ids []T
 	var count int
 	err := tx.QueryRow(ctx, `
-		SELECT array_agg(DISTINCT visual_identity_id), count(*) FROM (
-			SELECT visual_identity_id FROM visual_identity_color
+		SELECT array_agg(DISTINCT `+column+`), count(*) FROM (
+			SELECT `+column+` FROM `+table+`
 			WHERE fraction >= $1::double precision
 			  AND ((floor((lab::real[])[2]/4)::int * 128 + floor((lab::real[])[3]/4)::int) * 32
 			       + floor((lab::real[])[1]/4)::int) = ANY($6::int[])
@@ -2958,6 +2974,9 @@ func hybridColorIDs(ctx context.Context, tx pgx.Tx, lab [3]float32, radius, minC
 // scope the viewer's own saves, optionally narrowed to collections. Offset-based
 // pagination.
 func (m *PgStore) SearchHybridSavesPage(ctx context.Context, embedding []float32, lab [3]float32, viewerDID string, library bool, collectionURIs []string, limit, offset int) (annSavePage, error) {
+	if m.imageSearch {
+		return m.searchImages(ctx, imageQuery{viewer: viewerDID, lab: &lab, embedding: embedding, library: library, collections: collectionURIs}, limit, offset)
+	}
 	fetchLimit := limit + 1
 	joinClause := `FROM visual_identity vi
 		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])`
@@ -3047,6 +3066,9 @@ func (m *PgStore) GetRelatedSavesPageByURI(ctx context.Context, uri string, view
 }
 
 func (m *PgStore) getRelatedSavesPageByURI(ctx context.Context, uri string, viewerDID string, limit, fetchLimit, offset int) (annSavePage, error) {
+	if m.imageSearch {
+		return m.searchImages(ctx, imageQuery{viewer: viewerDID, sourceURI: uri}, limit, offset)
+	}
 	query := `
 		WITH src AS (
 			SELECT vi.id AS vi_id, vi.embedding
@@ -3091,7 +3113,7 @@ func (m *PgStore) getRelatedSavesPageByURI(ctx context.Context, uri string, view
 			s.height,
 			s.dominant_colors,
 			COALESCE(s.alt_text, ''),
-			COALESCE(s.mime_type, '')
+			COALESCE(s.mime_type, ''), COALESCE(s.visual_identity_id::text,s.uri)
 		FROM visual_identity vi
 		JOIN save s ON s.uri = visible_save_uri(vi.id, vi.canonical_save_uri, vi.canonical_blob_did, ARRAY(SELECT actor FROM blocked_pair WHERE viewer = $3), $5::text[])
 		WHERE vi.embedding IS NOT NULL
@@ -3108,6 +3130,9 @@ func (m *PgStore) getRelatedSavesPageByURI(ctx context.Context, uri string, view
 // is non-empty, saves within those collections) visually closest to the source save's image,
 // excluding the source's own visual identity. Offset-based pagination.
 func (m *PgStore) FindSimilarLibrarySavesPageByURI(ctx context.Context, uri, viewerDID string, collectionURIs []string, limit, offset int) (annSavePage, error) {
+	if m.imageSearch {
+		return m.searchImages(ctx, imageQuery{viewer: viewerDID, sourceURI: uri, library: true, collections: collectionURIs}, limit, offset)
+	}
 	fetchLimit := limit + 1
 	scopeClause := "AND s.author_did = $3"
 	args := []any{uri, fetchLimit, viewerDID, offset, m.cfg.HiddenDIDs}
@@ -3159,7 +3184,7 @@ func (m *PgStore) FindSimilarLibrarySavesPageByURI(ctx context.Context, uri, vie
 			s.height,
 			s.dominant_colors,
 			COALESCE(s.alt_text, ''),
-			COALESCE(s.mime_type, '')
+			COALESCE(s.mime_type, ''), COALESCE(s.visual_identity_id::text,s.uri)
 		FROM save s
 		JOIN visual_identity vi ON vi.id = s.visual_identity_id
 		WHERE vi.embedding IS NOT NULL
@@ -3176,13 +3201,20 @@ func (m *PgStore) FindSimilarLibrarySavesPageByURI(ctx context.Context, uri, vie
 
 // ── Feed methods ─────────────────────────────────────────────────────────────
 
+func (m *PgStore) saveEmbeddingJoin() string {
+	if m.imageSearch {
+		return "JOIN image_features vi ON vi.blob_cid=s.pds_blob_cid"
+	}
+	return "JOIN visual_identity vi ON vi.id=s.visual_identity_id"
+}
+
 // GetCollectionEmbeddings returns all visual-identity embeddings for saves in a collection.
 // Used to compute the collection's canonical (medoid) embedding.
 func (m *PgStore) GetCollectionEmbeddings(ctx context.Context, collectionURI string) ([][]float32, error) {
 	rows, err := m.pool.Query(ctx, `
 		SELECT vi.embedding
 		FROM save s
-		JOIN visual_identity vi ON vi.id = s.visual_identity_id
+		`+m.saveEmbeddingJoin()+`
 		WHERE s.collection_uri = $1
 		  AND vi.embedding IS NOT NULL
 	`, collectionURI)
@@ -3267,7 +3299,7 @@ func (m *PgStore) GetSuggestedCollections(ctx context.Context, viewerDID string,
 		SELECT wanted.uri, vi.embedding
 		FROM unnest($1::text[]) WITH ORDINALITY AS wanted(uri, ord)
 		JOIN save s ON s.uri = wanted.uri
-		JOIN visual_identity vi ON vi.id = s.visual_identity_id
+		`+m.saveEmbeddingJoin()+`
 		WHERE vi.embedding IS NOT NULL
 		  AND s.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
 		ORDER BY wanted.ord
@@ -3391,22 +3423,20 @@ func (m *PgStore) GetCollectionFeedSources(ctx context.Context, uri, viewerDID s
 
 // On continuation, resolve only the sampled identities that are still in the collection.
 func (m *PgStore) GetCollectionFeedSamples(ctx context.Context, uri string, canonical []float32, seed int64, ids []string) ([]VisualIdentityEmbedding, error) {
+	// Keep one seed per group, using a file actually saved in this collection.
 	rows, err := m.pool.Query(ctx, `
-		WITH candidates AS (
-			SELECT DISTINCT s.visual_identity_id AS id
-			FROM save s
-			WHERE s.collection_uri = $1 AND s.visual_identity_id IS NOT NULL
-			  AND ($4::text[] IS NULL OR s.visual_identity_id::text = ANY($4))
-			  AND NOT EXISTS (
-			    SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s.pds_blob_cid AND b.harm_state = 'blocked'
-			  )
-		)
-		SELECT vi.id, vi.embedding
-		FROM candidates c JOIN visual_identity vi ON vi.id = c.id
-		WHERE vi.embedding IS NOT NULL AND vi.embedding <> $2
-		ORDER BY hashtextextended(vi.id::text, $3), vi.id
-		LIMIT 2
-	`, uri, pgvector.NewVector(canonical), seed, ids)
+    WITH candidates AS (
+      SELECT DISTINCT ON(s.visual_identity_id) s.visual_identity_id AS id, vi.embedding
+      FROM save s `+m.saveEmbeddingJoin()+`
+      WHERE s.collection_uri=$1 AND s.visual_identity_id IS NOT NULL
+       AND ($4::text[] IS NULL OR s.visual_identity_id::text=ANY($4))
+       AND vi.embedding IS NOT NULL AND vi.embedding<>$2
+       AND NOT EXISTS (SELECT FROM blob_moderation_state b WHERE b.blob_cid=s.pds_blob_cid AND b.harm_state='blocked')
+      ORDER BY s.visual_identity_id,s.pds_blob_cid
+    )
+    SELECT id,embedding FROM candidates
+    ORDER BY hashtextextended(id::text,$3),id LIMIT 2
+  `, uri, pgvector.NewVector(canonical), seed, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -3663,7 +3693,7 @@ func (m *PgStore) GetGlobalFeedSaves(ctx context.Context, viewerDID string, excl
 			s.height,
 			s.dominant_colors,
 			COALESCE(s.alt_text, ''),
-			COALESCE(s.mime_type, '')
+			COALESCE(s.mime_type, ''), COALESCE(s.visual_identity_id::text,s.uri)
 		FROM ranked
 		JOIN save s ON s.uri = ranked.uri
 		ORDER BY ranked.score DESC
@@ -3676,7 +3706,7 @@ func (m *PgStore) GetGlobalFeedSaves(ctx context.Context, viewerDID string, excl
 	var result []SaveRow
 	for rows.Next() {
 		var row SaveRow
-		if err := rows.Scan(&row.URI, &row.BlobCID, &row.AuthorDID, &row.ContentNSID, &row.Text, &row.OriginURL, &row.AttributionURL, &row.AttributionLicense, &row.AttributionCredit, &row.ResaveOfURI, &row.ResaveOfCID, &row.OriginAtprotoURI, &row.OriginAtprotoCID, &row.CreatedAt, &row.ViewerSaves, &row.ViewerAttribution, &row.Width, &row.Height, &row.DominantColors, &row.AltText, &row.MimeType); err != nil {
+		if err := rows.Scan(&row.URI, &row.BlobCID, &row.AuthorDID, &row.ContentNSID, &row.Text, &row.OriginURL, &row.AttributionURL, &row.AttributionLicense, &row.AttributionCredit, &row.ResaveOfURI, &row.ResaveOfCID, &row.OriginAtprotoURI, &row.OriginAtprotoCID, &row.CreatedAt, &row.ViewerSaves, &row.ViewerAttribution, &row.Width, &row.Height, &row.DominantColors, &row.AltText, &row.MimeType, &row.feedGroup); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

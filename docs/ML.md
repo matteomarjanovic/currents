@@ -98,6 +98,126 @@ Before any activation, compare the proposed groups and reconcile later
 arrivals, removals and unavailable sources with current saves. The replay
 does not update live memberships or write records to PDSes.
 
+#### December 2026 staging trial
+
+The replay processed 1,259,471 files. Of these, 13,127 could not be
+hashed. Among 1,213,960 comparable files the old grouping yielded
+1,165,711 identities and PDQ yielded 1,128,850. These numbers describe
+the frozen comparison. They do not measure accuracy or live group counts.
+
+The [one-time staging script](../experiments/pdq/activate-staging.sql)
+uses live memberships. It only merges whole identities when every save
+has a successful result pointing to one anchor and that anchor survives
+as an eligible canonical file. It keeps the best existing canonical
+candidate with an embedding and its palette. It skips hidden identities,
+mixed groups, and splits. A split needs independent embeddings, palettes
+and moderation checks for the new representatives. Never run these
+scripts in production.
+
+The first script only plans the trial. Load [the procedure](../experiments/pdq/merge-staging.sql)
+and run `CALL pdq_trial.merge_groups(16)` outside a transaction on staging.
+It rechecks memberships and commits each batch separately. Run the same
+call after an interruption. [Seed standalone anchors](../experiments/pdq/seed-staging.sql)
+once. Check `SELECT applied,count(*),sum(n) FROM pdq_trial.queue GROUP BY applied`.
+Null means pending, false means skipped during recheck and true means
+applied. Only applied entries in the move log need reversal.
+
+For recovery, `pdq_trial.moves` records save URI, CID, old identity and
+target. The `previous_vi`, `previous_colors` and `previous_hashes`
+tables preserve the previous data. Before reversing a move, check that
+the URI still has the recorded CID and target. Reconcile later saves
+of that CID, restore any swept identities and palettes first, then
+restore memberships using normal triggers and re-elect live canonical
+saves. Keep new fingerprints and restore the old anchors for reverted
+groups. Never restore deleted saves from the snapshot.
+
+Production preparation
+
+1. Review distance bands separately. At 64, some book covers, shirts
+   and text cards shared layouts despite different content. Compare
+   duplicate misses and false merges in actual Explore results before
+   choosing the production threshold.
+2. Take a fresh backup and replay production CIDs locally to that
+   environment. Reconcile new arrivals and removals. Never import
+   staging IDs. Check worker memory and matching latency at full size.
+3. Use short transactions per batch of complete groups. Recheck live
+   memberships under lock, preserve hidden-image preferences and log
+   reversible changes. Test rollback on a copy before deployment.
+4. Verify counts, moderation, collection recomputation, feed refresh,
+   search and related results. Keep the existing fallback and FP32
+   index until the rollout is separately approved and verified.
+
+### Staging search by individual image (December 28)
+
+With `IMAGE_SEARCH=true` on dev.currents.is, a file's blob CID identifies
+its SigLIP vector and palette. Resaving the same bytes reuses that data.
+Two files within the PDQ distance of 64 can have different colors, subjects
+or text. A visual identity determines which results compete for a single
+discovery slot. Each query can pick a different winner.
+
+- [Storage](../appview/image_features.sql) uses one unique CID per
+  `image_features` row and up to five indexed Lab colors in `image_color`.
+  [Ingestion](../appview/pdq.go) stores both in the PDQ transaction, using
+  the existing inference response. Live saves determine group membership
+  and visibility. A deleted save cannot be returned by an orphaned vector.
+- [Search](../appview/image_search.go) ranks visible files before taking one
+  per identity and applying the page offset. Global text and related search
+  expand the candidate pool if filtering or duplicates leave a short page.
+  Related results use the source file's vector and exclude its group.
+  Hybrid keeps the existing hard color gate and semantic ordering.
+  Pure color uses a GiST cube index for the 600 nearest Lab colors with
+  the same distance and coverage scoring. Collections and libraries rank
+  eligible saves directly. Find Similar in a library excludes the exact CID.
+- The General feed still shows the elected representative. Personalized
+  pools compete by group within a page. Collection samples, Quick Save and
+  newly computed collection representatives use the file's own embedding.
+  The collection representative maximizes the dot product of a unit vector
+  with the sum of all unit vectors, equivalent to minimizing total cosine
+  distance. The backfill refreshes affected collections at the end.
+- Old group embeddings and palettes are still populated for rollback,
+  compatibility with older jobs and cluster-based paths. The trial uses
+  extra storage. It does not remove any old indexes.
+
+The staging import uses the completed PDQ trial's move log to recover the
+previous vectors. `legacy` means a sole surviving CID matching the previous
+canonical file. This is inferred provenance. `pending` keeps a fallback if
+available until a fresh inference pass, and `inferred` records a per-file
+inference result. The worker verifies downloaded bytes against the CID,
+skips unlinked files, and leaves failed files eligible on the next run.
+Successful updates survive restarts. No PDS records are written.
+
+On a fresh **staging** trial with the merge log available, use these commands
+from the repository root. Enable reads only after the imports and both
+index scripts complete. The index build settings assume the staging Mac.
+
+```sh
+stage_compose() {
+  docker compose -f docker-compose.mac-mini.yml -f experiments/pdq/compose.yml -f experiments/pdq/images.yml "$@"
+}
+stage_query() {
+  docker exec -i currents-db-1 psql -X -v ON_ERROR_STOP=1 -U appview -d appview
+}
+stage_compose build appview
+stage_query < appview/image_features.sql
+stage_query < experiments/pdq/seed-images.sql
+stage_query < experiments/pdq/index-images.sql
+stage_compose run --rm --no-deps appview seed-image-palettes
+stage_query < experiments/pdq/index-colors.sql
+stage_compose up -d --no-deps appview
+docker exec currents-nginx-1 nginx -s reload
+stage_query < experiments/pdq/catchup-images.sql
+stage_compose run -d --no-deps --name currents-image-backfill appview backfill-images
+docker update --restart=on-failure:5 currents-image-backfill
+stage_query < experiments/pdq/image-status.sql
+```
+
+For rollback, stop the backfill and recreate the current appview build with
+`IMAGE_SEARCH=false` in the overlay. Reload nginx. This switches back to
+group-based retrieval without reversing earlier PDQ merges. Run catch-up
+and backfill again after re-enabling. Before production, evaluate retrieval
+quality, latency and storage during dual writes, historical provenance,
+orphan cleanup, and a production-specific migration and rollback.
+
 ### Perceptual hashing experiment (December 2026)
 
 We compared 115 WebP files from `frontend/static/landing` with controlled

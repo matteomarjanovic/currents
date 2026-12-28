@@ -78,6 +78,7 @@ type TapHandler struct {
 	Dir                         identity.Directory
 	Inference                   *InferenceClient
 	PDQURL                      string
+	PDQCaptureOnly              bool
 	Labeler                     *LabelerIssuer // optional; nil disables label issuance
 	CDNBaseURL                  string
 	IngestSource                string
@@ -424,7 +425,7 @@ func handleSaveUpsert(
 	}
 
 	// Case 1: Resave of a known save — reuse its visual identity and quality score.
-	if s.ResaveOf.URI != "" {
+	if s.ResaveOf.URI != "" && !handler.Store.imageSearch {
 		viID, qs, w, h, colors, err := handler.Store.GetSaveViIDAndQuality(ctx, s.ResaveOf.URI)
 		if err == nil && viID != nil {
 			base.VisualIdentityID = viID
@@ -442,6 +443,8 @@ func handleSaveUpsert(
 		// Original not in DB yet — fall through.
 	}
 
+	// Per-file search also takes this path for resaves. A provenance reference
+	// alone cannot establish that the saved file has the same bytes.
 	// Case 2: Same CID already linked to a visual identity.
 	viID, qs, w, h, colors, err := handler.Store.GetViIDAndQualityByCID(ctx, pdsBlobCID)
 	if err == nil && viID != nil {
@@ -602,15 +605,7 @@ func processBlobEnrichment(ctx context.Context, handler *TapHandler, blobCID str
 		}
 	}
 
-	if handler.PDQURL != "" {
-		fingerprint, err := fetchPDQ(ctx, handler.PDQURL, imageBytes)
-		if err != nil {
-			return fmt.Errorf("PDQ fingerprint: %w", err)
-		}
-		if err := handler.Store.assignPDQ(ctx, source, blobCID, &inferResult, fingerprint); err != nil {
-			return err
-		}
-	} else if err := assignByEmbedding(ctx, handler.Store, source, blobCID, &inferResult); err != nil {
+	if err := indexImage(ctx, handler, source, blobCID, imageBytes, &inferResult); err != nil {
 		return err
 	}
 
@@ -620,6 +615,44 @@ func processBlobEnrichment(ctx context.Context, handler *TapHandler, blobCID str
 	}
 	for _, collectionURI := range collections {
 		handler.scheduleEmbeddingUpdate(collectionURI)
+	}
+	return nil
+}
+
+// Allow the new index to fill while the current grouping remains authoritative.
+func indexImage(ctx context.Context, h *TapHandler, source BlobSourceCandidate, blobCID string, data []byte, image *ImageEmbedding) error {
+	if h.PDQURL != "" && !h.PDQCaptureOnly {
+		hash, err := fetchPDQ(ctx, h.PDQURL, data)
+		if err != nil {
+			return fmt.Errorf("PDQ fingerprint: %w", err)
+		}
+		return h.Store.assignPDQ(ctx, source, blobCID, image, hash)
+	}
+	if h.Store.imageWrite {
+		err := pgx.BeginFunc(ctx, h.Store.pool, func(tx pgx.Tx) error { return writeImage(ctx, tx, blobCID, image) })
+		if err != nil {
+			if h.Store.imageSearch {
+				return err
+			}
+			slog.Warn("per-file shadow write failed", "err", err)
+		}
+	}
+	if err := assignByEmbedding(ctx, h.Store, source, blobCID, image); err != nil {
+		return err
+	}
+	if h.PDQCaptureOnly {
+		// A shadow worker outage must not undo an otherwise successful save.
+		hash, err := fetchPDQ(ctx, h.PDQURL, data)
+		if err == nil {
+			_, err = h.Store.pool.Exec(ctx, `
+      INSERT INTO visual_identity_pdq(visual_identity_id,blob_cid,fingerprint,quality,anchor)
+      SELECT DISTINCT visual_identity_id,pds_blob_cid,$2::bit(256),$3::smallint,false
+      FROM save WHERE pds_blob_cid=$1 AND visual_identity_id IS NOT NULL
+      ON CONFLICT DO NOTHING`, blobCID, hash.bits, hash.quality)
+		}
+		if err != nil {
+			slog.Warn("PDQ capture deferred", "err", err)
+		}
 	}
 	return nil
 }
@@ -677,8 +710,26 @@ func recomputeCollectionEmbedding(ctx context.Context, store *PgStore, collectio
 		}
 		return err
 	}
+	if store.imageSearch {
+		// Minimizing total cosine distance is equivalent to maximizing the
+		// dot product with the sum of unit vectors. Keep the actual winning
+		// file as medoid without comparing every pair in large collections.
+		if _, err := tx.Exec(ctx, `
+     WITH files AS MATERIALIZED (
+       SELECT s.uri, f.embedding, l2_normalize(f.embedding) AS unit
+       FROM save s JOIN image_features f ON f.blob_cid=s.pds_blob_cid
+       WHERE s.collection_uri=$1 AND f.embedding IS NOT NULL AND s.visual_identity_id IS NOT NULL
+     ), winner AS (
+       SELECT embedding FROM files ORDER BY unit <#> (SELECT sum(unit) FROM files),uri LIMIT 1
+     )
+     UPDATE collection SET canonical_embedding=(SELECT embedding FROM winner)
+     WHERE uri=$1 AND canonical_embedding IS DISTINCT FROM (SELECT embedding FROM winner)`, collectionURI); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	rows, err := tx.Query(ctx, `SELECT vi.embedding FROM save s JOIN visual_identity vi ON vi.id = s.visual_identity_id
-		WHERE s.collection_uri = $1 AND vi.embedding IS NOT NULL`, collectionURI)
+        WHERE s.collection_uri = $1 AND vi.embedding IS NOT NULL`, collectionURI)
 	if err != nil {
 		return err
 	}

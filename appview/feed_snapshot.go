@@ -154,7 +154,7 @@ func (m *PgStore) GetGlobalFeedPage(ctx context.Context, viewerDID string, exclu
 	for rows.Next() {
 		var row SaveRow
 		var position int
-		if err := rows.Scan(&row.URI, &row.BlobCID, &row.AuthorDID, &row.ContentNSID, &row.Text, &row.OriginURL, &row.AttributionURL, &row.AttributionLicense, &row.AttributionCredit, &row.ResaveOfURI, &row.ResaveOfCID, &row.OriginAtprotoURI, &row.OriginAtprotoCID, &row.CreatedAt, &row.ViewerSaves, &row.ViewerAttribution, &row.Width, &row.Height, &row.DominantColors, &row.AltText, &row.MimeType, &position); err != nil {
+		if err := rows.Scan(&row.URI, &row.BlobCID, &row.AuthorDID, &row.ContentNSID, &row.Text, &row.OriginURL, &row.AttributionURL, &row.AttributionLicense, &row.AttributionCredit, &row.ResaveOfURI, &row.ResaveOfCID, &row.OriginAtprotoURI, &row.OriginAtprotoCID, &row.CreatedAt, &row.ViewerSaves, &row.ViewerAttribution, &row.Width, &row.Height, &row.DominantColors, &row.AltText, &row.MimeType, &row.feedGroup, &position); err != nil {
 			rows.Close()
 			return page, err
 		}

@@ -1,0 +1,16 @@
+# Opt-in overlay for the production base WITH the installed pgBackRest overlay.
+services:
+  appview:
+    environment:
+      IMAGE_WRITE: ${IMAGE_WRITE:-false}
+      IMAGE_SEARCH: ${IMAGE_SEARCH:-false}
+      PDQ_ASSIGN: ${PDQ_ASSIGN:-false}
+      PDQ_URL: ${PDQ_URL:-}
+  pdq:
+    profiles: [pdq]
+    image: ${PDQ_IMAGE:-currents-pdq:local}
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      MALLOC_ARENA_MAX: "2"
+      OPENBLAS_NUM_THREADS: "1"

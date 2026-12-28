@@ -4,6 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import multiprocessing as mp
 from threading import BoundedSemaphore
 from urllib.parse import quote
 from urllib.request import urlopen
@@ -14,20 +15,22 @@ from pillow_heif import register_heif_opener
 from PIL import Image, ImageOps
 
 register_heif_opener()
-pool = ThreadPoolExecutor(max_workers=4)
-decoders = BoundedSemaphore(2)
+# Acquire before reading the HTTP body. Queued requests stay in the socket
+# instead of retaining a full-size image per request in Python.
+slots = BoundedSemaphore(4)
+downloads = ThreadPoolExecutor(max_workers=4)
 
 
 @lru_cache(maxsize=20000)
 def fingerprint(did, cid):
     path = quote(did, safe=':') + '/' + quote(cid, safe='')
-    with urlopen('http://appview:8080/img/' + path, timeout=12) as res:
-        data = res.read()
-    return hash_bytes(data)
+    with slots:
+        with urlopen('http://appview:8080/img/' + path, timeout=12) as res:
+            return dispatch(res.read())
 
 
 def hash_bytes(data):
-    with decoders, Image.open(io.BytesIO(data)) as original:
+    with Image.open(io.BytesIO(data)) as original:
         # Ask the JPEG decoder to downsample before allocating the full raster.
         if original.width * original.height > 32_000_000:
             original.draft('RGB', (1024, 1024))
@@ -40,10 +43,16 @@ def hash_bytes(data):
     return {'hash': np.packbits(bits).tobytes().hex(), 'quality': int(quality)}
 
 
+def dispatch(data):
+    # A native decoder crash can lose a task. Bound the wait and let the
+    # caller retry it on the replacement process.
+    return decoders.apply_async(hash_bytes, (data,)).get(timeout=12)
+
+
 def lookup(item):
     try:
         return fingerprint(item['did'], item['cid'])
-    except (OSError, ValueError, Image.DecompressionBombError):
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, mp.TimeoutError):
         return None
 
 
@@ -55,8 +64,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(413)
                 return
             try:
-                result = hash_bytes(self.rfile.read(length))
-            except (OSError, ValueError, Image.DecompressionBombError):
+                with slots:
+                    result = dispatch(self.rfile.read(length))
+            except mp.TimeoutError:
+                self.send_error(503)
+                return
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                 self.send_error(422)
                 return
             self.send_json(result)
@@ -68,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(items, list) or len(items) > 50:
             self.send_error(400)
             return
-        results = {item['cid']: result for item, result in zip(items, pool.map(lookup, items))}
+        results = {item['cid']: result for item, result in zip(items, downloads.map(lookup, items))}
         self.send_json(results)
 
     def send_json(self, result):
@@ -81,4 +94,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    ThreadingHTTPServer(('0.0.0.0', 8011), Handler).serve_forever()
+    # Reclaim native decoder allocations even if the allocator retains pages.
+    with mp.get_context('spawn').Pool(2, maxtasksperchild=128) as decoders:
+        with ThreadingHTTPServer(('0.0.0.0', 8011), Handler) as server:
+            server.serve_forever()

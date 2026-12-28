@@ -84,8 +84,18 @@ func TestPDQIdentity(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, "SELECT canonical_blob_cid FROM visual_identity WHERE id=$1", first).Scan(&canonical); err != nil || canonical != "copy" {
 		t.Fatalf("canonical %s: %v", canonical, err)
 	}
-	if assign("other", testPDQ(t, 65)) == first {
+	other := assign("other", testPDQ(t, 65))
+	if other == first {
 		t.Fatal("65 bits chained through the promoted copy")
+	}
+	if assign("nearer", testPDQ(t, 63)) != other {
+		t.Fatal("did not choose closest active anchor")
+	}
+	if _, err := s.pool.Exec(ctx, "UPDATE visual_identity SET canonical_save_uri=NULL WHERE id=$1", other); err != nil {
+		t.Fatal(err)
+	}
+	if assign("fallback", testPDQ(t, 63)) != first {
+		t.Fatal("retired anchor hid a live match")
 	}
 	if err := s.DeleteSave(ctx, "at://"+did+"/is.currents.feed.save/copy"); err != nil {
 		t.Fatal(err)
@@ -136,5 +146,50 @@ func TestPDQIdentity(t *testing.T) {
 	}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM visual_identity_pdq WHERE visual_identity_id=$1`, id).Scan(&count); err != nil || count != 3 {
 		t.Fatal("retry changed fingerprints", err, count)
+	}
+}
+
+func TestPDQCaptureBeforeCutover(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.pool.Exec(ctx, pdqSchema+imageSchema+`TRUNCATE image_color,image_features`); err != nil {
+		t.Fatal(err)
+	}
+	s.imageWrite = true
+	t.Cleanup(func() { s.imageWrite = false })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"hash":"%s","quality":100}`, strings.Repeat("cd", 32))
+	}))
+	defer server.Close()
+	h := &TapHandler{Store: s, PDQURL: server.URL, PDQCaptureOnly: true}
+	const did = "did:plc:capture"
+	add := func(blob string, axis int) string {
+		src := BlobSourceCandidate{URI: "at://" + did + "/is.currents.feed.save/" + blob, AuthorDID: did}
+		seedImageSave(t, s, src.URI, did, "", blob, 1, testBase)
+		image := ImageEmbedding{Embedding: make([]float32, 768), Width: 100, Height: 100, DominantColors: json.RawMessage(`[{"hex":"#113355","fraction":1}]`)}
+		image.Embedding[axis] = 1
+		if err := indexImage(ctx, h, src, blob, []byte("test"), &image); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := s.pool.QueryRow(ctx, "SELECT visual_identity_id FROM save WHERE uri=$1", src.URI).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a := add("a", 0)
+	b := add("b", 1)
+	if a == b {
+		t.Fatal("shadow hashes affected legacy groups")
+	}
+	var files, anchors int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE p.anchor)
+ FROM image_features f JOIN image_color c ON c.image_id=f.id JOIN visual_identity_pdq p USING(blob_cid)`).Scan(&files, &anchors); err != nil || files != 2 || anchors != 0 {
+		t.Fatal(files, anchors, err)
+	}
+	h.PDQURL = server.URL + "/missing"
+	server.Close()
+	if add("c", 1) != b {
+		t.Fatal("capture failure changed assignment")
 	}
 }

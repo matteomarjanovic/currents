@@ -8,4 +8,11 @@ services:
   pdq:
     build: ./experiments/pdq
     restart: unless-stopped
-    mem_limit: 1g
+    mem_limit: 2g
+    environment:
+      MALLOC_ARENA_MAX: "2"
+      OPENBLAS_NUM_THREADS: "1"
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"

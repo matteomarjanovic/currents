@@ -2,7 +2,7 @@ services:
   pdq-replay:
     build: ./appview
     image: currents-appview:pdq-replay
-    restart: on-failure:5
+    restart: on-failure
     command: ["pdq-replay", "--through", "${PDQ_THROUGH:-10000}"]
     environment:
       GOMEMLIMIT: 700MiB

@@ -35,8 +35,14 @@ func main() {
 		Action: runServer,
 		Commands: []*cli.Command{
 			{
+				Name: "backfill-images", Action: backfillImages,
+			},
+			{
+				Name: "seed-image-palettes", Action: seedImagePalettes,
+			},
+			{
 				Name:   "pdq-replay",
-				Usage:  "rebuild staging PDQ groups in the separate replay schema",
+				Usage:  "rebuild PDQ groups in the separate replay schema",
 				Action: runPDQReplay,
 				Flags:  []cli.Flag{&cli.IntFlag{Name: "through", Usage: "last snapshot position to process", Required: true}},
 			},
@@ -341,9 +347,18 @@ func main() {
 				Usage:   "Basic auth password for the TAP admin API and event channel (username admin); empty disables auth",
 				EnvVars: []string{"TAP_ADMIN_PASSWORD"},
 			},
+			&cli.BoolFlag{
+				Name: "image-write", EnvVars: []string{"IMAGE_WRITE"}, Usage: "capture per-file features before switching search",
+			},
+			&cli.BoolFlag{
+				Name: "image-search", EnvVars: []string{"IMAGE_SEARCH"}, Usage: "read per-file features and keep them up to date",
+			},
+			&cli.BoolFlag{
+				Name: "pdq-assign", EnvVars: []string{"PDQ_ASSIGN"}, Usage: "use fingerprint matches for new images instead of only collecting hashes",
+			},
 			&cli.StringFlag{
 				Name:    "pdq-url",
-				Usage:   "Private staging PDQ service for visual identity assignment",
+				Usage:   "Private PDQ service for image fingerprints",
 				EnvVars: []string{"PDQ_URL"},
 			},
 			&cli.StringFlag{
@@ -644,15 +659,42 @@ func runServer(cctx *cli.Context) error {
 		Labeler:      labelerIssuer,
 		IngestSource: ingestSource,
 	}
-	if endpoint := cctx.String("pdq-url"); endpoint != "" {
-		if cctx.String("service-hostname") != "dev.currents.is" {
-			return fmt.Errorf("PDQ ingestion is staging-only")
+	store.imageWrite = cctx.Bool("image-write") || cctx.Bool("image-search")
+	if store.imageWrite {
+		var ready bool
+		if err := store.pool.QueryRow(ctx, `SELECT to_regclass('image_features') IS NOT NULL AND to_regclass('image_color') IS NOT NULL`).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return fmt.Errorf("install image_features.sql before enabling per-file writes")
+		}
+	}
+	if cctx.Bool("image-search") {
+		if err := store.pool.QueryRow(ctx, `SELECT count(*)=3 FROM pg_index WHERE indisvalid AND indexrelid IN
+     (to_regclass('idx_image_embedding_half'),to_regclass('idx_image_color_cells'),to_regclass('idx_image_color_cube'))`).Scan(&store.imageSearch); err != nil {
+			return err
+		}
+		if !store.imageSearch {
+			return fmt.Errorf("per-image indexes are not ready")
+		}
+		slog.Info("per-image search enabled")
+	}
+	endpoint := cctx.String("pdq-url")
+	if cctx.Bool("pdq-assign") && endpoint == "" {
+		return fmt.Errorf("PDQ assignment requires PDQ_URL")
+	}
+	if endpoint != "" {
+		// Older staging configurations enabled assignment with PDQ_URL alone.
+		assign := cctx.Bool("pdq-assign") || (cctx.String("service-hostname") == "dev.currents.is" && !cctx.IsSet("pdq-assign"))
+		if assign && !store.imageWrite && cctx.String("service-hostname") != "dev.currents.is" {
+			return fmt.Errorf("PDQ assignment requires per-file writes")
 		}
 		if _, err := store.pool.Exec(ctx, pdqSchema); err != nil {
 			return fmt.Errorf("prepare PDQ fingerprints: %w", err)
 		}
 		tapHandler.PDQURL = endpoint
-		slog.Info("PDQ ingestion enabled", "max_distance", pdqMaxDistance)
+		tapHandler.PDQCaptureOnly = !assign
+		slog.Info("PDQ ingestion enabled", "assign", assign, "max_distance", pdqMaxDistance)
 	}
 	importWorker := &ImportWorker{
 		Context:   ctx,

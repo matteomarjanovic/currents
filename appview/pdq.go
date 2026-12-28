@@ -84,12 +84,19 @@ func (m *PgStore) assignPDQ(ctx context.Context, source BlobSourceCandidate, cid
 	// Featureless images can have identical hashes for unrelated solid colors.
 	// Keep exact-CID reuse but abstain from perceptual matching at zero quality.
 	if id == "" && hash.quality > 0 {
+		// Rank the few matching hashes first. Joining the whole identity
+		// table before the distance check made PostgreSQL scan both tables.
+		// Keep every hit so a retired anchor can't mask the next live one.
 		err = tx.QueryRow(ctx, `
-			SELECT vi.id FROM visual_identity_pdq p
-			JOIN visual_identity vi ON vi.id=p.visual_identity_id
-			WHERE p.anchor AND p.quality > 0 AND vi.canonical_save_uri IS NOT NULL
-			  AND bit_count(p.fingerprint # $1::bit(256)) <= $2
-			ORDER BY bit_count(p.fingerprint # $1::bit(256)), vi.id
+			SELECT vi.id FROM unnest(ARRAY(
+				SELECT p.visual_identity_id FROM visual_identity_pdq p
+				WHERE p.anchor AND p.quality > 0
+				  AND bit_count(p.fingerprint # $1::bit(256)) <= $2
+				ORDER BY bit_count(p.fingerprint # $1::bit(256)), p.visual_identity_id
+			)) WITH ORDINALITY AS hit(id, ord)
+			JOIN visual_identity vi ON vi.id=hit.id
+			WHERE vi.canonical_save_uri IS NOT NULL
+			ORDER BY hit.ord
 			LIMIT 1 FOR UPDATE OF vi`, hash.bits, pdqMaxDistance).Scan(&id)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -110,6 +117,11 @@ func (m *PgStore) assignPDQ(ctx context.Context, source BlobSourceCandidate, cid
 		VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (visual_identity_id,blob_cid) DO NOTHING`, id, cid, hash.bits, hash.quality, anchor); err != nil {
 		return err
+	}
+	if m.imageWrite {
+		if err := writeImage(ctx, tx, cid, image); err != nil {
+			return err
+		}
 	}
 	quality := float32(qualityScore(image.Width, image.Height))
 	if _, err := tx.Exec(ctx, `

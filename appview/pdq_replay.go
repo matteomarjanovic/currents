@@ -205,7 +205,7 @@ func (f *replayFile) fetch(ctx context.Context, dir identity.Directory, worker s
 				f.Failure = "cid_mismatch"
 				continue
 			}
-			fp, e := fetchPDQ(ctx, worker, data)
+			fp, e := replayFingerprint(ctx, worker, data)
 			if e != nil {
 				var remote *remoteHTTPError
 				if errors.As(e, &remote) && remote.status == 422 {
@@ -226,6 +226,27 @@ func (f *replayFile) fetch(ctx context.Context, dir identity.Directory, worker s
 		}
 	}
 	return nil
+}
+
+// Keep the verified bytes during a worker restart. Retrying the whole fetch
+// would redownload the image and charge the PDS rate limit again.
+func replayFingerprint(ctx context.Context, worker string, data []byte) (pdqFingerprint, error) {
+	for attempt := 0; ; attempt++ {
+		fp, err := fetchPDQ(ctx, worker, data)
+		if err == nil || attempt == 4 {
+			return fp, err
+		}
+		var remote *remoteHTTPError
+		if errors.As(err, &remote) && remote.status < 500 && remote.status != http.StatusTooManyRequests {
+			return fp, err
+		}
+		slog.Warn("retrying PDQ fingerprint", "retry", attempt+1, "err", err)
+		select {
+		case <-ctx.Done():
+			return pdqFingerprint{}, ctx.Err()
+		case <-time.After(time.Second << attempt):
+		}
+	}
 }
 
 func replayBatch(ctx context.Context, conn *pgx.Conn, after, limit int32) ([]replayFile, error) {
@@ -282,8 +303,8 @@ func restoreReplay(ctx context.Context, conn *pgx.Conn) (*replayIndex, int32, er
 }
 
 func runPDQReplay(cctx *cli.Context) error {
-	if cctx.String("service-hostname") != "dev.currents.is" || cctx.String("pdq-url") == "" {
-		return errors.New("PDQ replay requires staging")
+	if !imageMigrationEnabled(cctx) || cctx.String("pdq-url") == "" {
+		return errors.New("PDQ replay requires an enabled image migration and PDQ_URL")
 	}
 	limit := int32(cctx.Int("through"))
 	if limit <= 0 {

@@ -3,9 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"math/bits"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -116,5 +121,30 @@ func BenchmarkReplayMillion(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		rng.Read(data)
 		idx.match(1000001+int32(i), data)
+	}
+}
+
+func TestReplayFingerprintRetry(t *testing.T) {
+	for _, status := range []int{503, 422} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, err := io.ReadAll(r.Body)
+			if err != nil || string(data) != "original" {
+				t.Error("retry lost the original bytes")
+			}
+			if calls.Add(1) == 1 {
+				w.WriteHeader(status)
+				return
+			}
+			io.WriteString(w, `{"hash":"`+strings.Repeat("cd", 32)+`","quality":90}`)
+		}))
+		fp, err := replayFingerprint(context.Background(), srv.URL, []byte("original"))
+		srv.Close()
+		if status == 503 && (err != nil || !fp.bits.Valid || calls.Load() != 2) {
+			t.Fatalf("transient error: %v, calls %d", err, calls.Load())
+		}
+		if status == 422 && (err == nil || calls.Load() != 1) {
+			t.Fatalf("decode error: %v, calls %d", err, calls.Load())
+		}
 	}
 }

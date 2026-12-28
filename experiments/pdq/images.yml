@@ -1,0 +1,6 @@
+# Staging only. Enable reads after both indexes and the palette import finish.
+services:
+  appview:
+    image: currents-appview:image-search
+    environment:
+      IMAGE_SEARCH: "true"

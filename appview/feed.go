@@ -392,9 +392,14 @@ func (p *feedCandidatePool) consumeNextUnique(seen map[string]bool) (SaveRow, bo
 	for p.consumed < len(p.Items) {
 		row := p.Items[p.consumed]
 		p.consumed++
-		if seen[row.URI] {
+		key := row.feedGroup
+		if key == "" {
+			key = row.URI
+		}
+		if seen[key] {
 			continue
 		}
+		seen[key] = true
 		row.feedSource = p.Key
 		return row, true
 	}
@@ -441,7 +446,6 @@ func buildFeedPage(rng *rand.Rand, pools []*feedCandidatePool, limit int) []Save
 		if !ok {
 			continue
 		}
-		seen[row.URI] = true
 		rows = append(rows, row)
 	}
 
@@ -451,7 +455,6 @@ func buildFeedPage(rng *rand.Rand, pools []*feedCandidatePool, limit int) []Save
 			if !ok {
 				break
 			}
-			seen[row.URI] = true
 			rows = append(rows, row)
 		}
 		if len(rows) >= limit {
