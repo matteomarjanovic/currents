@@ -650,16 +650,15 @@ func (s *Server) XRPCSearchSaves(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	embedding, err := s.Inference.EmbedText(r.Context(), q)
+	viewerStr := ""
+	if viewerDID != nil {
+		viewerStr = viewerDID.String()
+	}
+	embedding, err := s.Inference.EmbedText(r.Context(), q, viewerStr)
 	if err != nil {
 		slog.Error("EmbedText", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
-	}
-
-	viewerStr := ""
-	if viewerDID != nil {
-		viewerStr = viewerDID.String()
 	}
 
 	excludeSaved := r.URL.Query().Get("excludeSaved") == "true" && viewerDID != nil
@@ -753,7 +752,7 @@ func (s *Server) XRPCSearchLibrarySaves(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	embedding, err := s.Inference.EmbedText(r.Context(), q)
+	embedding, err := s.Inference.EmbedText(r.Context(), q, viewerDID.String())
 	if err != nil {
 		slog.Error("EmbedText", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -861,7 +860,7 @@ func (s *Server) XRPCSearchSavesByColor(w http.ResponseWriter, r *http.Request) 
 
 	var page annSavePage
 	if q != "" {
-		embedding, embErr := s.Inference.EmbedText(r.Context(), q)
+		embedding, embErr := s.Inference.EmbedText(r.Context(), q, viewerDID.String())
 		if embErr != nil {
 			slog.Error("EmbedText", "err", embErr)
 			http.Error(w, "internal error", http.StatusInternalServerError)

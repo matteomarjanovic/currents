@@ -16,7 +16,7 @@ func TestImageSearchStaging(t *testing.T) {
 	if os.Getenv("CHECK_IMAGE_SEARCH") != "1" || os.Getenv("SERVICE_HOSTNAME") != "dev.currents.is" {
 		t.Skip("requires staging")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
 	if err != nil {
@@ -30,7 +30,12 @@ func TestImageSearchStaging(t *testing.T) {
 	}
 	defer pool.Close()
 	store := &PgStore{pool: pool, cfg: &PgStoreConfig{HiddenDIDs: []string{}}, imageSearch: true}
-	text, err := NewInferenceClient(os.Getenv("INFERENCE_URL")).EmbedText(ctx, "alberi")
+	if os.Getenv("BENCH_SHORTLIST") == "1" {
+		if err := store.loadImageCodes(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, err := NewInferenceClient(os.Getenv("INFERENCE_URL")).EmbedText(ctx, "alberi", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +62,13 @@ func TestImageSearchStaging(t *testing.T) {
 			var uris []string
 			for page := 0; page < 2; page++ {
 				start := time.Now()
-				result, err := store.searchImages(ctx, test.q, 50, page*50)
+				var result annSavePage
+				var err error
+				if test.name == "text" {
+					result, err = store.SearchSavesPageByEmbedding(ctx, text, "", false, 50, page*50)
+				} else {
+					result, err = store.searchImages(ctx, test.q, 50, page*50)
+				}
 				if err != nil {
 					t.Fatal(err)
 				}

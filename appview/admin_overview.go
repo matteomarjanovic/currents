@@ -14,6 +14,14 @@ type adminOverviewAppview struct {
 	SystemBytes uint64           `json:"systemBytes"`
 	Goroutines  int              `json:"goroutines"`
 	Pool        AdminPoolMetrics `json:"pool"`
+	TextCache   textCacheMetrics `json:"textCache"`
+}
+
+type textCacheMetrics struct {
+	Requests       uint64 `json:"requests"`
+	Hits           uint64 `json:"hits"`
+	InferenceCalls uint64 `json:"inferenceCalls"`
+	Entries        int    `json:"entries"`
 }
 
 type adminOverviewInference struct {
@@ -80,6 +88,12 @@ func (s *Server) APIAdminOverview(w http.ResponseWriter, r *http.Request) {
 			SystemBytes: mem.Sys,
 			Goroutines:  runtime.NumGoroutine(),
 			Pool:        s.Store.AdminPoolMetrics(),
+			TextCache: textCacheMetrics{
+				Requests:       s.Inference.textRequests.Load(),
+				Hits:           s.Inference.textHits.Load(),
+				InferenceCalls: s.Inference.textCalls.Load(),
+				Entries:        s.Inference.texts.Load().entries.Len(),
+			},
 		},
 		Database: database,
 		Background: adminOverviewBackground{

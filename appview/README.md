@@ -138,6 +138,13 @@ The admin dashboard's `GET /api/admin/overview` returns live backlog metrics fro
 - collections whose `canonical_embedding` is still missing even though resolved save embeddings exist
 - oldest unresolved save age
 
+The same admin response includes `appview.textCache`. Its `requests`,
+`hits` and `inferenceCalls` counters accumulate since appview startup.
+Divide hits by requests for the direct hit rate. Concurrent misses may
+share a single inference call, so the avoided fraction can be higher.
+`entries` counts resident vectors, including expired entries awaiting
+replacement. No query text or account identifiers appear in these metrics.
+
 The dashboard separates unresolved saves into pending work, attempts needing a
 retry, unsupported media, invalid images, and unavailable sources. The latest
 failure is stored per blob CID in `blob_enrichment_failure`; a successful

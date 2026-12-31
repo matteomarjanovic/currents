@@ -52,6 +52,7 @@ type PgStore struct {
 	hasHalfIndex        bool
 	imageSearch         bool
 	imageWrite          bool
+	imageCodes          atomic.Pointer[imageSnapshot]
 }
 
 type BlobSourceCandidate struct {
@@ -2802,6 +2803,15 @@ const saveRowProjection = `
 	COALESCE(s.mime_type, ''), COALESCE(s.visual_identity_id::text,s.uri)`
 
 func (m *PgStore) SearchSavesPageByEmbedding(ctx context.Context, embedding []float32, viewerDID string, excludeViewerSaves bool, limit, offset int) (annSavePage, error) {
+	// Only plain discovery text opts in. Personalized feeds also query
+	// embeddings, but use the indexed path below.
+	if snapshot := m.imageCodes.Load(); m.imageSearch && snapshot != nil && len(embedding) == 768 {
+		q := imageQuery{embedding: embedding, viewer: viewerDID, excludeSaved: excludeViewerSaves, text: snapshot}
+		page, err := m.searchImages(ctx, q, limit, offset)
+		if !errors.Is(err, errTextFallback) {
+			return page, err
+		}
+	}
 	return m.searchSavesByEmbeddingPage(ctx, embedding, viewerDID, excludeViewerSaves, false, limit, searchSavesQueryLimit(limit, excludeViewerSaves), offset)
 }
 
@@ -2946,10 +2956,10 @@ const hybridPaletteLimit = 4096
 const hybridMembershipLimit = 32768
 
 func hybridColorIDs(ctx context.Context, tx pgx.Tx, lab [3]float32, radius, minChroma float64) ([][16]byte, int, error) {
-	return hybridIDs[[16]byte](ctx, tx, "visual_identity_id", "visual_identity_color", lab, radius, minChroma)
+	return hybridIDs[[16]byte](ctx, tx, "visual_identity_id", "visual_identity_color", lab, radius, minChroma, hybridMembershipLimit)
 }
 
-func hybridIDs[T any](ctx context.Context, tx pgx.Tx, column, table string, lab [3]float32, radius, minChroma float64) ([]T, int, error) {
+func hybridIDs[T any](ctx context.Context, tx pgx.Tx, column, table string, lab [3]float32, radius, minChroma float64, maxRows int) ([]T, int, error) {
 	var ids []T
 	var count int
 	err := tx.QueryRow(ctx, `
@@ -2962,7 +2972,7 @@ func hybridIDs[T any](ctx context.Context, tx pgx.Tx, column, table string, lab 
 			  AND (lab::real[])[2]^2 + (lab::real[])[3]^2 >= $5
 			LIMIT $4
 		) matches`, pgx.QueryExecModeDescribeExec, colorHybridMinFraction, pgvector.NewVector(lab[:]),
-		radius, hybridMembershipLimit+1, minChroma*minChroma, hybridColorCells(lab, radius)).Scan(&ids, &count)
+		radius, maxRows+1, minChroma*minChroma, hybridColorCells(lab, radius)).Scan(&ids, &count)
 	return ids, count, err
 }
 

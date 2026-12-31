@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
@@ -1861,5 +1862,199 @@ func TestExperimentAccountRemoval(t *testing.T) {
 	var onlyOther bool
 	if err := s.pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(participant=$1) FROM ml_exclusion`, s.participant("did:plc:b")).Scan(&onlyOther); err != nil || !onlyOther {
 		t.Fatalf("unexpected exclusions after deletion: %v", err)
+	}
+}
+
+func TestTextCacheAcrossSearchModes(t *testing.T) {
+	store := newTestStore(t)
+	if _, err := store.pool.Exec(t.Context(), imageSchema+`TRUNCATE image_color,image_features`); err != nil {
+		t.Fatal(err)
+	}
+	store.imageSearch = true
+	t.Cleanup(func() { store.imageSearch = false })
+	client := testTextClient(t, func(w http.ResponseWriter, r *http.Request) {
+		sendTestVector(w, 1)
+	})
+	srv := Server{Store: store, Inference: client, CookieStore: sessions.NewCookieStore(make([]byte, 32))}
+	check := func(handler http.HandlerFunc, did, params string, status int, calls uint64) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/?"+params, nil)
+		if did != "" {
+			token, err := srv.encodeSessionToken(did, "session", "test.example")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != status || client.textCalls.Load() != calls {
+			t.Fatalf("status %d, calls %d, want %d and %d", w.Code, client.textCalls.Load(), status, calls)
+		}
+	}
+	const viewer = "did:plc:alice"
+	check(srv.XRPCSearchSaves, viewer, "q=alberi", 200, 1)
+	check(srv.XRPCSearchSaves, viewer, "q=alberi&cursor=NTA", 200, 1)
+	check(srv.XRPCSearchLibrarySaves, viewer, "q=alberi", 200, 1)
+	check(srv.XRPCSearchSavesByColor, viewer, "q=alberi&color=%2339e665", 200, 1)
+	check(srv.XRPCSearchSavesByColor, viewer, "q=alberi&color=%238a9a82", 200, 1)
+	check(srv.XRPCSearchSaves, "did:plc:bob", "q=alberi", 200, 2)
+	check(srv.XRPCSearchSaves, "", "q=alberi", 200, 3)
+	srv.PolarWebhookSecret = "gate-enabled"
+	check(srv.XRPCSearchLibrarySaves, viewer, "q=alberi", 403, 3)
+}
+
+func TestTextScanLiveResults(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(imageSchema + `
+		TRUNCATE image_color,image_features RESTART IDENTITY;
+		INSERT INTO image_features(blob_cid, embedding, source)
+		SELECT 'text-'||i, (ARRAY[(1500-i)::real/1500,1::real]||array_fill(0::real,ARRAY[766]))::vector,
+			CASE WHEN i=1200 THEN 'pending' ELSE 'inferred' END
+		FROM generate_series(1,1200) i;
+		INSERT INTO visual_identity (id,canonical_blob_cid)
+		SELECT md5(blob_cid)::uuid,blob_cid FROM image_features WHERE id=1 OR id>1100;
+		INSERT INTO save(uri,pds_blob_cid,author_did,collection_uri,visual_identity_id,content_nsid)
+		SELECT 'at://test/'||blob_cid,blob_cid,'did:plc:a','',
+			md5(CASE WHEN id<=1100 THEN 'text-1' ELSE blob_cid END)::uuid,'is.currents.content.image'
+		FROM image_features;`)
+	s.imageSearch = true
+	t.Cleanup(func() { s.imageSearch = false; s.imageCodes.Store(nil) })
+	if err := s.loadImageCodes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := s.imageCodes.Load()
+	if !slices.Equal(snapshot.pending, []int64{1200}) {
+		t.Fatalf("unexpected uncached IDs: %v", snapshot.pending)
+	}
+	q := make([]float32, 768)
+	q[0] = 1
+	check := func(viewer string, offset int, first string) {
+		t.Helper()
+		p, err := s.SearchSavesPageByEmbedding(ctx, q, viewer, false, 50, offset)
+		if err != nil || len(p.Rows) != 50 || !p.HasMore {
+			t.Fatalf("offset %d: %v, %d rows, more=%t", offset, err, len(p.Rows), p.HasMore)
+		}
+		if p.Rows[0].BlobCID != first {
+			t.Fatalf("offset %d: got %s, want %s", offset, p.Rows[0].BlobCID, first)
+		}
+	}
+	// The first 1,100 files collapse to one group. Filling the page
+	// requires widening beyond the cached prefix.
+	check("", 0, "text-1")
+	check("", 50, "text-1150")
+	if snapshot.cache.Len() != 1 {
+		t.Fatal("expected a cached text search")
+	}
+	exec(`UPDATE image_features SET embedding=array_prepend(1::real,array_fill(0::real,ARRAY[767]))::vector,
+		source='inferred' WHERE blob_cid='text-1200'`)
+	check("", 0, "text-1200")
+	exec(`INSERT INTO image_features(blob_cid,embedding,source)
+		SELECT 'new',embedding,'inferred' FROM image_features WHERE blob_cid='text-1200';
+		INSERT INTO visual_identity (id,canonical_blob_cid) VALUES(md5('new')::uuid,'new');
+		INSERT INTO save(uri,pds_blob_cid,author_did,collection_uri,visual_identity_id,content_nsid)
+		VALUES('at://first/new','new','did:plc:b','',md5('new')::uuid,'is.currents.content.image');
+		INSERT INTO actor_block VALUES ('text-block','viewer','did:plc:b');`)
+	check("", 0, "new")
+	check("viewer", 0, "text-1200")
+	exec(`INSERT INTO blob_moderation_state(blob_cid,harm_state) VALUES ('new','blocked');
+		DELETE FROM save WHERE pds_blob_cid='text-1200'`)
+	check("", 0, "text-1")
+
+	// A stale snapshot must yield to the index and stay out of the way.
+	exec(`INSERT INTO image_features(blob_cid,embedding,source)
+		SELECT 'tail-'||i,array_fill(1::real,ARRAY[768])::vector,'inferred'
+		FROM generate_series(1,4096) i`)
+	check("", 0, "text-1")
+	if !snapshot.stale.Load() {
+		t.Fatal("expected PostgreSQL fallback for a large uncached tail")
+	}
+	q[1] = 0.01
+	check("", 0, "text-1")
+	if snapshot.cache.Len() != 1 {
+		t.Fatal("stale snapshot still scanning")
+	}
+	if err := s.loadImageCodes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := s.imageCodes.Load()
+	if next == snapshot || next.stale.Load() || len(next.pending) != 0 || next.count != 5297 || next.cache.Len() != 0 {
+		t.Fatal("refresh did not recover from fallback")
+	}
+	if next.lookup(1) != snapshot.lookup(1) || snapshot.lookup(1200) != nil || next.lookup(1200) == nil || next.lookup(1201) == nil {
+		t.Fatal("expected to share immutable blocks and pick up the pending and new files")
+	}
+	check("", 0, "text-1")
+	if next.cache.Len() != 1 {
+		t.Fatal("text did not resume scanning after refresh")
+	}
+	if err := s.loadImageCodes(ctx); err != nil || s.imageCodes.Load() != next {
+		t.Fatalf("idle refresh must preserve cached queries: %v", err)
+	}
+}
+
+func TestImageRefreshConcurrentUpload(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	t.Cleanup(func() { s.imageCodes.Store(nil) })
+	if _, err := s.pool.Exec(ctx, imageSchema+`TRUNCATE image_color,image_features RESTART IDENTITY`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadImageCodes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := s.imageCodes.Load()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	const insert = `INSERT INTO image_features(blob_cid,embedding,source)
+		VALUES($1,array_fill(1::real,ARRAY[768])::vector,'inferred')`
+	if _, err := tx.Exec(ctx, insert, "slow"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, insert, "fast"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadImageCodes(ctx); !errors.Is(err, errImageWriteBusy) || s.imageCodes.Load() != old {
+		t.Fatalf("advanced past an uncommitted upload: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `ALTER TABLE image_features ALTER COLUMN id RESTART WITH 2000000`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, insert, "gap"); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.loadImageCodes(cancelled); err == nil || s.imageCodes.Load() != old {
+		t.Fatal("cancelled refresh replaced a working snapshot")
+	}
+	if err := s.loadImageCodes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cur := s.imageCodes.Load()
+	if cur.count != 3 || cur.lastID != 2000000 || cur.lookup(3) != nil {
+		t.Fatal("sparse IDs were not packed correctly")
+	}
+	q := make([]float32, 768)
+	q[0] = 1
+	want := []int64{1, 2, 2000000}
+	if ids, err := cur.textIDs(ctx, q, 63); err != nil || !slices.Equal(ids, want) {
+		t.Fatalf("missing upload: %v %v", ids, err)
+	}
+	if _, missing := cur.rank(want, q); missing != 0 {
+		t.Fatalf("hybrid ranking missed %d uploads", missing)
 	}
 }

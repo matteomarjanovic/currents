@@ -4,6 +4,8 @@ services:
     environment:
       IMAGE_WRITE: ${IMAGE_WRITE:-false}
       IMAGE_SEARCH: ${IMAGE_SEARCH:-false}
+      IMAGE_SHORTLIST: ${IMAGE_SHORTLIST:-false}
+      GOMEMLIMIT: ${APPVIEW_GOMEMLIMIT:-1450MiB}
       PDQ_ASSIGN: ${PDQ_ASSIGN:-false}
       PDQ_URL: ${PDQ_URL:-}
   pdq:

@@ -1,0 +1,27 @@
+#include "textflag.h"
+
+// 12 x 64-byte tiles. The dot product fits easily in int32.
+TEXT ·imageDotARM(SB),NOSPLIT,$0-20
+ MOVD a+0(FP), R0
+ MOVD b+8(FP), R1
+ MOVD $12, R2
+ VEOR V16.B16,V16.B16,V16.B16
+ VEOR V17.B16,V17.B16,V17.B16
+ VEOR V18.B16,V18.B16,V18.B16
+ VEOR V19.B16,V19.B16,V19.B16
+loop:
+ VLD1.P 64(R0), [V0.B16,V1.B16,V2.B16,V3.B16]
+ VLD1.P 64(R1), [V4.B16,V5.B16,V6.B16,V7.B16]
+ WORD $0x4e849410 // sdot v16.4s, v0.16b, v4.16b
+ WORD $0x4e859431 // sdot v17.4s, v1.16b, v5.16b
+ WORD $0x4e869452 // sdot v18.4s, v2.16b, v6.16b
+ WORD $0x4e879473 // sdot v19.4s, v3.16b, v7.16b
+ SUBS $1,R2,R2
+ BNE loop
+ VADD V16.S4,V17.S4,V16.S4
+ VADD V18.S4,V19.S4,V18.S4
+ VADD V16.S4,V18.S4,V16.S4
+ VADDV V16.S4,V16
+ VMOV V16.S[0],R3
+ MOVW R3,ret+16(FP)
+ RET

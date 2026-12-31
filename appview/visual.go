@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"log/slog"
@@ -39,8 +40,10 @@ var blobHTTPClient = &http.Client{
 // ── Inference client ──────────────────────────────────────────────────────────
 
 type InferenceClient struct {
-	baseURL string
-	client  *http.Client
+	baseURL                           string
+	client                            *http.Client
+	texts                             atomic.Pointer[textEmbeddingCache]
+	textRequests, textHits, textCalls atomic.Uint64
 }
 
 type InferenceQueueHealth struct {
@@ -61,10 +64,12 @@ type InferenceHealth struct {
 }
 
 func NewInferenceClient(baseURL string) *InferenceClient {
-	return &InferenceClient{
+	c := &InferenceClient{
 		baseURL: baseURL,
 		client:  &http.Client{Timeout: 30 * time.Second},
 	}
+	c.texts.Store(newTextEmbeddingCache(""))
+	return c
 }
 
 func (c *InferenceClient) Health(ctx context.Context) (InferenceHealth, error) {
@@ -300,7 +305,7 @@ func (c *InferenceClient) ClassifyJunkEmbeddings(ctx context.Context, embeddings
 	return out.Results, nil
 }
 
-func (c *InferenceClient) EmbedText(ctx context.Context, text string) ([]float32, error) {
+func (c *InferenceClient) requestTextEmbedding(ctx context.Context, text string) ([]float32, error) {
 	body, err := json.Marshal(map[string]string{"text": text})
 	if err != nil {
 		return nil, err

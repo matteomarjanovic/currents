@@ -36,6 +36,10 @@ func main() {
 		Commands: []*cli.Command{
 			{
 				Name: "backfill-images", Action: backfillImages,
+				Flags: []cli.Flag{
+					&cli.IntFlag{Name: "limit", Usage: "process at most this many files for a pilot"},
+					&cli.DurationFlag{Name: "interval", Usage: "minimum time between inference starts, serial when set (production defaults to 6s)"},
+				},
 			},
 			{
 				Name: "seed-image-palettes", Action: seedImagePalettes,
@@ -352,6 +356,9 @@ func main() {
 			},
 			&cli.BoolFlag{
 				Name: "image-search", EnvVars: []string{"IMAGE_SEARCH"}, Usage: "read per-file features and keep them up to date",
+			},
+			&cli.BoolFlag{
+				Name: "image-shortlist", EnvVars: []string{"IMAGE_SHORTLIST"}, Usage: "use up to 1 GiB of INT8 codes for text and hybrid discovery with per-file search",
 			},
 			&cli.BoolFlag{
 				Name: "pdq-assign", EnvVars: []string{"PDQ_ASSIGN"}, Usage: "use fingerprint matches for new images instead of only collecting hashes",
@@ -954,6 +961,10 @@ func runServer(cctx *cli.Context) error {
 	slog.Info("repository maintenance started")
 	go store.RunGlobalFeedRefresh(ctx)
 	go store.RunCollectionCounts(ctx)
+	go inferenceClient.watchTextModel(ctx)
+	if store.imageSearch && cctx.Bool("image-shortlist") {
+		go store.runImageCodes(ctx)
+	}
 	go runBlueskyLabelStream(ctx, dir, store)
 
 	var handler http.Handler = http.DefaultServeMux

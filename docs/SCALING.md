@@ -237,6 +237,44 @@ survived the first pass. Deprioritize this approach for SigLIP2.
 
 ### INT8 with FP32 rescoring
 
+The [December 30 comparison](../deploy/scaleway/image-search/BENCHMARK.md)
+tested this approach for hybrid search using the full color-matching
+pool when it fits. The production benchmark process spent 4m 50s loading
+the compact vectors. Median first-run hybrid time dropped from 7.8 to
+1.6 seconds over six queries. The production app still uses group-based
+retrieval. The [staging implementation](../appview/image_shortlist.go)
+retains FP32 vectors in PostgreSQL and caps the code array at 1 GiB.
+This trades additional RAM for fewer random disk reads.
+
+The [December 31 experiment](../deploy/scaleway/image-search/BENCHMARK.md#int8-for-text-and-related-images-december-31)
+reused that format for plain text and related images. Scanning INT8 codes
+and starting with 256 files for full-precision scoring reproduced all
+8,160 result positions across two pages of 96 staging searches. Large
+duplicate groups required a larger pool on retry. The production-host
+timings used 160 files, which lost some page-two text matches on staging.
+Prioritize text for the next trial. Include a bounded cache of candidate
+IDs for repeats and pagination, keep visibility checks live, and measure
+concurrent traffic and memory pressure before enabling it.
+
+The [in-memory HNSW comparison](../deploy/scaleway/image-search/BENCHMARK.md#in-memory-int8-graph-versus-full-scan-december-31)
+supports testing a full INT8 scan for text first. On the staging Mac
+the dense graph at ef 4,096 selected candidates in 6.16 ms versus
+15.86 ms for the scan. After FP32 rescoring, it recovered 2,355 of
+2,400 first-page text groups and 959 of 960 related groups. The scan
+recovered all of both. With five million entries including synthetic
+images, the smaller graph at the same breadth took 5.77 ms versus
+61.52 ms for the scan. Peak process memory was 4.82 versus 3.62 GiB.
+These are candidate timings. Plan memory for PostgreSQL and the app
+before adding a graph, and avoid keeping a second copy of the codes.
+
+Staging now [scans the shared INT8 codes for plain text](../appview/image_text.go).
+Across 48 paired staging queries, median first-page store time fell
+from 279 ms to 100 ms. The first two pages matched all 4,800 reference
+positions after FP32 rescoring. See the [staging measurements](../deploy/scaleway/image-search/BENCHMARK.md#plain-text-scan-on-staging-december-31).
+The next production-sized comparison should include StreamingDiskANN
+at comparable recall, concurrent traffic, and the cost of refreshing
+an aging snapshot.
+
 A byte per component gives a 768-byte search representation. Qdrant's scalar
 quantizer selects a range for mapping floats to 256 levels. A quantile of
 0.99 excludes the most extreme 1% when choosing the range, trading clipping

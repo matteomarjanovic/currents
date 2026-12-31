@@ -3,7 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/rand"
+	"slices"
+	"sync"
 	"testing"
 )
 
@@ -91,7 +95,6 @@ func TestPerFileSearch(t *testing.T) {
 	if e != nil || len(p.Rows) != 2 || p.Rows[1].BlobCID != "green" {
 		t.Fatalf("failed to fill duplicate-heavy page: %v %v", p.Rows, e)
 	}
-
 }
 
 func TestFeedDeduplicatesAcrossImageMatches(t *testing.T) {
@@ -101,5 +104,166 @@ func TestFeedDeduplicatesAcrossImageMatches(t *testing.T) {
 	}
 	if rows := buildFeedPage(nil, pools, 3); len(rows) != 2 || rows[1].URI != "table" {
 		t.Fatalf("feed rows %v", rows)
+	}
+}
+
+func TestImagePageBoundaries(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	if _, err := s.pool.Exec(ctx, imageSchema+`
+		TRUNCATE image_color, image_features;
+		INSERT INTO image_features(blob_cid,embedding,source)
+		SELECT 'tied-'||i,array_fill(1.0::real,ARRAY[768])::vector,'inferred'
+		FROM generate_series(1,270) i;
+		INSERT INTO image_color SELECT id,0,'[50,0,0]'::vector,1 FROM image_features;
+		INSERT INTO visual_identity (id,canonical_blob_cid)
+		SELECT md5(blob_cid)::uuid,blob_cid FROM image_features;
+		INSERT INTO save(uri,pds_blob_cid,author_did,collection_uri,visual_identity_id,content_nsid)
+		SELECT 'at://test/'||blob_cid,blob_cid,'did:plc:a','',md5(blob_cid)::uuid,'is.currents.content.image'
+		FROM image_features;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	s.imageSearch = true
+	t.Cleanup(func() { s.imageSearch = false; s.imageCodes.Store(nil) })
+	vector := make([]float32, 768)
+	vector[0] = 1
+	for _, mode := range []string{"text", "hybrid", "shortlist", "text-shortlist"} {
+		t.Run(mode, func(t *testing.T) {
+			if (mode == "shortlist" || mode == "text-shortlist") && s.imageCodes.Load() == nil {
+				if err := s.loadImageCodes(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seen := make(map[string]bool)
+			for offset := 0; offset < 270; offset += 50 {
+				var p annSavePage
+				var err error
+				if mode == "text" || mode == "text-shortlist" {
+					p, err = s.SearchSavesPageByEmbedding(ctx, vector, "", false, 50, offset)
+				} else {
+					p, err = s.SearchHybridSavesPage(ctx, vector, [3]float32{50, 0, 0}, "", false, nil, 50, offset)
+				}
+				if err != nil || len(p.Rows) != min(50, 270-offset) || p.HasMore != (offset+50 < 270) {
+					t.Fatalf("offset %d: %v count=%d more=%t", offset, err, len(p.Rows), p.HasMore)
+				}
+				for _, row := range p.Rows {
+					if seen[row.URI] {
+						t.Fatalf("repeated tie at offset %d: %s", offset, row.URI)
+					}
+					seen[row.URI] = true
+				}
+			}
+		})
+	}
+}
+
+func TestImageDot(t *testing.T) {
+	r := rand.New(rand.NewSource(42))
+	for i := range 200 {
+		var a, b [768]int8
+		for j := range a {
+			a[j], b[j] = int8(r.Intn(255)-127), int8(r.Intn(255)-127)
+			if i == 0 {
+				a[j], b[j] = -127, 127
+			}
+		}
+		if got, want := imageDot(&a, &b), scalarImageDot(&a, &b); got != want {
+			t.Fatalf("dot product %d: got %d, want %d", i, got, want)
+		}
+	}
+}
+
+func testSnapshot(last int) *imageSnapshot {
+	s := newImageSnapshot()
+	block := make(imageCodes, last+1)
+	for i := range block {
+		block[i].id = int64(i)
+	}
+	s.blocks = []imageCodes{block}
+	return s
+}
+
+func TestTextScan(t *testing.T) {
+	s := testSnapshot(2700)
+	r := rand.New(rand.NewSource(4))
+	query := make([]float32, 768)
+	for i := range query {
+		query[i] = r.Float32() - 0.5
+	}
+	var q imageCode
+	q.encode(query)
+	var all []imageHit
+	for i := 1; i < len(s.blocks[0]); i++ {
+		if i%10 == 0 {
+			continue // Unpopulated ID.
+		}
+		c := &s.blocks[0][i]
+		for j := range c.values {
+			c.values[j] = int8(r.Intn(255) - 127)
+		}
+		c.invNorm = 0.001 + r.Float32()
+		all = append(all, imageHit{int64(i), float32(scalarImageDot(&c.values, &q.values)) * c.invNorm})
+	}
+	slices.SortFunc(all, compareImageHits)
+	var wg sync.WaitGroup
+	for _, depth := range []int{63, 128, 128, 700} {
+		wg.Go(func() {
+			got, err := s.textIDs(t.Context(), query, depth)
+			if err != nil || !slices.Equal(got, shortlistIDs(all, 0, depth)) {
+				t.Errorf("incorrect top candidates at depth %d: %v", depth, err)
+			}
+		})
+	}
+	wg.Wait()
+	if s.cache.Len() != 1 {
+		t.Fatal("expected one cache entry for all pages")
+	}
+	// A tied boundary may extend beyond the entire cached prefix.
+	ties := testSnapshot(1200)
+	for i := 1; i < len(ties.blocks[0]); i++ {
+		ties.blocks[0][i] = q
+		ties.blocks[0][i].id = int64(i)
+	}
+	ids, err := ties.textIDs(t.Context(), query, 63)
+	if err != nil || len(ids) != 1200 || ids[1199] != 1200 {
+		t.Fatalf("split a tie: %d IDs, %v", len(ids), err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.textIDs(ctx, query, 900); !errors.Is(err, context.Canceled) {
+		t.Fatalf("scan ignored cancellation: %v", err)
+	}
+}
+
+func TestImageShortlist(t *testing.T) {
+	snap := testSnapshot(303)
+	codes := snap.blocks[0]
+	vec := make([]float32, 768)
+	ids := []int64{999, 303} // One arrived after loading. One was still pending.
+	for i := 1; i <= 302; i++ {
+		ids = append(ids, int64(i))
+		vec[0], vec[1] = float32(i), 300
+		codes[i].encode(vec)
+	}
+	vec[0], vec[1] = -1, 0
+	hits, missing := snap.rank(ids, vec)
+	first := shortlistIDs(hits, missing, 63)
+	if missing != 2 || first[0] != 303 || first[1] != 999 || first[2] != 1 || len(first) < 258 || len(first) >= len(ids) {
+		t.Fatal("missing files must reach full scoring without displacing the best known candidates")
+	}
+	if len(shortlistIDs(hits, missing, 256)) != len(ids) {
+		t.Fatal("deeper search must be able to recover the rest of the pool")
+	}
+}
+
+func TestImagePageDepth(t *testing.T) {
+	for _, tt := range []struct{ limit, offset, window, want int }{
+		{50, 0, 128, 63}, {50, 50, 128, 128}, {50, 100, 128, 151},
+		{20, 0, 100, 29}, {50, 20, 100, 100}, {50, 70, 100, 121},
+	} {
+		if got := imagePageDepth(tt.limit, tt.offset, tt.window); got != tt.want {
+			t.Errorf("limit=%d offset=%d depth=%d, want %d", tt.limit, tt.offset, got, tt.want)
+		}
 	}
 }

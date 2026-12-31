@@ -13,6 +13,25 @@ All embeddings come from **SigLIP2** (`google/siglip2-base-patch16-naflex`), a m
 
 Because images and text share the same embedding space, text-to-image retrieval is a simple nearest-neighbor lookup — no separate cross-encoder or re-ranker is needed.
 
+### Text embedding cache
+
+The [appview cache](../appview/text_embedding_cache.go) stores up to
+1,024 successful 768-value text vectors per process, about 3 MiB plus
+overhead. Entries are usable for ten minutes from insertion. An expired
+entry is ignored on lookup and may stay in memory until replaced or evicted.
+The key is a digest of the viewer DID and exact text sent to inference.
+Anonymous searches share one scope. The cache keeps no literal query
+strings or search results. The same account can reuse a phrase across
+pages, library scopes and different colors. Authentication, supporter
+checks, visibility, moderation, ranking and pagination still run live.
+
+Concurrent requests for the same key share one bounded inference call.
+Failed or malformed responses are never cached. Appview checks the model
+name at startup and once per minute via inference health. A changed name
+replaces the cache and isolates pending requests for the previous model.
+Restart appview when changing weights or preprocessing under the same
+model name. The cache works independently of the image search switches.
+
 ## Visual identity
 
 Every unique image in the system is represented by a **visual identity** row (`visual_identity` table). When a save is indexed via the TAP listener:
@@ -217,6 +236,68 @@ group-based retrieval without reversing earlier PDQ merges. Run catch-up
 and backfill again after re-enabling. Before production, evaluate retrieval
 quality, latency and storage during dual writes, historical provenance,
 orphan cleanup, and a production-specific migration and rollback.
+
+#### Per-file pagination and optional text and hybrid shortlists
+
+The [per-file query](../appview/image_search.go) takes a small ordered
+prefix before resolving visibility and collapsing groups. For text this
+starts at 63 files for page one and 128 for page two. Related images
+start at 29 and 100. The query keeps equal distances together, sorts tied
+winners by URI and expands the pool when blocked files, deleted files or
+duplicates would leave a short page. The HNSW search includes one extra
+row to check ties. Pure color still uses the 600-color candidate limit.
+
+With both `IMAGE_SEARCH` and `IMAGE_SHORTLIST` enabled, a background
+reader builds [INT8 image codes](../appview/image_shortlist.go) in
+appview memory. PostgreSQL serves requests throughout warmup. The
+reader processes 2,048 IDs per query, releases the connection between
+reads and waits 200 ms. Each appview process allocates up to 1 GiB for
+the codes, with additional temporary memory for loading and searches.
+No new database columns or extensions are needed for this option.
+
+For plain discovery text, [the scan](../appview/image_text.go) compares
+the quantized query with every cached file. ARM64 CPUs with dot-product
+support use signed 8-bit SIMD instructions. Other CPUs use scalar Go.
+A heap keeps the best 1,024 IDs and scores, plus a tie check. An in-memory
+LRU cache retains 128 such lists per snapshot, shared across viewers.
+Cache misses scan one at a time. The first scan runs before taking a
+database connection. A new snapshot starts with an empty result cache.
+
+PostgreSQL rescores at least 256 candidates when available with FP32
+cosine distance. The candidate list grows to twice the page depth and
+includes tied scores. Requests can rescan beyond 1,024 for deep pages,
+large ties or heavy deduplication. Above 16,384 ranked candidates, the
+request falls back to the existing index. Permissions, moderation,
+exclusions and the winning save per group are always resolved live.
+Personalized feeds, library search and related images bypass the scan.
+
+Every five minutes the appview reads new files and up to 256 completed
+backfills. It defers advancing the last ID if a writer could still commit
+a lower ID. The next snapshot shares immutable blocks with the previous
+one, packs actual files in ID order and accounts for completed codes
+within the 1 GiB budget. A failed refresh leaves the previous snapshot
+available. An idle poll preserves the cached query lists.
+
+Every page also scores files above the last loaded ID and outstanding
+pending files in PostgreSQL. If these exceed 4,096, text uses the index
+until the cache catches up. The cap allows about 1.37 million file
+slots per process. Gaps in the ID sequence no longer consume slots.
+
+For global text plus color, the exact color gate runs first. If the
+complete pool fits within 131,072 matching palette rows, appview
+orders the eligible IDs using the full-precision text vector against
+signed bytes scaled per image. The shortlist includes at least 256
+available candidates (or the whole pool if smaller), grows with depth
+and includes tied scores. Files with no cached code, including new and
+pending files, always enter full scoring. PostgreSQL reranks the
+shortlist by the original FP32 cosine distance and checks live visibility
+and group membership. A partial color pool never limits results.
+Libraries still score their scoped saves directly.
+
+The shortlist is approximate. Test against exhaustive scoring when
+changing the candidate count. Already encoded files are immutable. Restart
+after a bulk model change, and watch the fraction of newer or uncached
+files as the catalog grows. See the [production comparison](../deploy/scaleway/image-search/BENCHMARK.md).
 
 ### Perceptual hashing experiment (December 2026)
 

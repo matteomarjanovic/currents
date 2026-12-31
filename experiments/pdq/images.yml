@@ -4,3 +4,5 @@ services:
     image: currents-appview:image-search
     environment:
       IMAGE_SEARCH: "true"
+      IMAGE_SHORTLIST: "true"
+      GOMEMLIMIT: 1450MiB
