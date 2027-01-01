@@ -282,7 +282,7 @@ See **`../docs/MODERATION.md`** for the full pipeline.
 | `PUT` | `/api/admin/experiments/exclusion` | Admin | Set `excludeSelf` for the signed-in account across experiments and devices |
 | `PUT` | `/api/admin/experiments/{key}` | Admin | Start, pause, resume or stop with the current revision. See the [runbook](../experiments/for-you/README.md) |
 | `POST` | `/api/experiments/events` | Session | Batched views, opens and saves by page token and original rank |
-| `GET` | `/api/admin/stats` | Admin | Registration analytics |
+| `GET` | `/api/admin/stats` | Admin | Registration history by default. With `window=24h/7d/30d/90d/1y/all`, returns UTC activity and growth metrics with an adaptive `interval` (optional override). Active users are distinct save or collection authors, including sections and imports. |
 
 See **`../docs/MODERATION.md`** for the architecture, label vocabulary, and code locations; **`../docs/MODERATION_DEPLOYMENT.md`** for keypair generation, DNS setup, and publishing the `app.bsky.labeler.service` record.
 

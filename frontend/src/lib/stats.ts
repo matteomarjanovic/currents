@@ -1,48 +1,82 @@
-export type Granularity = 'day' | 'week' | 'month';
-export type DailyPoint = { date: Date; count: number };
-export type CumulativePoint = { date: Date; total: number };
+export type Granularity = 'hour' | 'day' | 'week' | 'month';
+type Counts = {
+	activeUsers: number;
+	registrations: number;
+	saves: number;
+	resaves: number;
+	collections: number;
+};
+export type Stats = {
+	start: string;
+	end: string;
+	interval: Granularity;
+	intervals: Granularity[];
+	totalUsers: number;
+	current: Counts;
+	previous: Counts | null;
+	buckets: (Counts & { date: string })[];
+};
 
-// Truncate a date to the start of its UTC day / week (Monday) / month bucket.
+// Weeks begin on Monday, matching PostgreSQL's date_trunc in UTC.
 function truncate(d: Date, g: Granularity): Date {
+	if (g === 'hour') return new Date(Math.floor(+d / 3600000) * 3600000);
 	if (g === 'month') return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 	const midnight = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-	if (g === 'day') return midnight;
-	const monday = (midnight.getUTCDay() + 6) % 7; // Mon=0 … Sun=6
-	midnight.setUTCDate(midnight.getUTCDate() - monday);
+	if (g === 'week') midnight.setUTCDate(midnight.getUTCDate() - ((midnight.getUTCDay() + 6) % 7));
 	return midnight;
 }
 
 function nextBucket(d: Date, g: Granularity): Date {
 	if (g === 'month') return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
-	const step = g === 'week' ? 7 : 1;
-	return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + step));
+	const hours = g === 'week' ? 168 : g === 'day' ? 24 : 1;
+	return new Date(+d + hours * 3600000);
 }
 
-// Aggregate a daily series into contiguous buckets at the given granularity,
-// filling empty buckets with 0 so bars/lines stay continuous. Assumes `points`
-// is sorted oldest-first.
-export function bucketize(points: DailyPoint[], g: Granularity): DailyPoint[] {
-	if (points.length === 0) return [];
-	const sums = new Map<number, number>();
-	for (const p of points) {
-		const k = truncate(p.date, g).getTime();
-		sums.set(k, (sums.get(k) ?? 0) + p.count);
+// Counts are already distinct at the selected interval. Only fill the gaps,
+// including quiet periods at either edge of the selected window.
+export function statsSeries(stats: Stats) {
+	const { start, end, interval } = stats;
+	const buckets = new Map(stats.buckets.map((b) => [Date.parse(b.date), b]));
+	let totalUsers = stats.totalUsers - stats.current.registrations;
+	const points = [];
+	const endTime = Date.parse(end);
+	for (
+		let date = truncate(new Date(start), interval);
+		+date < endTime;
+		date = nextBucket(date, interval)
+	) {
+		const counts = buckets.get(+date) ?? {
+			activeUsers: 0,
+			registrations: 0,
+			saves: 0,
+			resaves: 0,
+			collections: 0
+		};
+		totalUsers += counts.registrations;
+		points.push({ ...counts, date, totalUsers });
 	}
-	const end = truncate(points[points.length - 1].date, g);
-	const out: DailyPoint[] = [];
-	let cur = truncate(points[0].date, g);
-	while (cur.getTime() <= end.getTime()) {
-		out.push({ date: new Date(cur), count: sums.get(cur.getTime()) ?? 0 });
-		cur = nextBucket(cur, g);
-	}
-	return out;
+	return points;
 }
 
-// Cumulative running total of registrations across the bucketed series.
-export function cumulative(points: DailyPoint[], g: Granularity): CumulativePoint[] {
-	let running = 0;
-	return bucketize(points, g).map((b) => {
-		running += b.count;
-		return { date: b.date, total: running };
+export function changeLabel(value: number, previous: number) {
+	if (value === previous) return 'No change';
+	return (value / previous - 1).toLocaleString('en-US', {
+		style: 'percent',
+		signDisplay: 'always',
+		maximumFractionDigits: 1
 	});
+}
+
+export function bucketLabel(date: Date, interval: Granularity, full = false) {
+	const base = date.toLocaleDateString('en-US', {
+		timeZone: 'UTC',
+		month: 'short',
+		day: interval === 'month' ? undefined : 'numeric',
+		year: full ? 'numeric' : interval === 'month' ? '2-digit' : undefined
+	});
+	if (interval === 'hour') {
+		const hour = date.toISOString().slice(11, 16);
+		return full ? `${base}, ${hour} UTC` : hour;
+	}
+	return full && interval === 'week' ? `Week of ${base}` : base;
 }
