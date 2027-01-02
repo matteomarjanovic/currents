@@ -349,9 +349,10 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) {
 	// parent (the edit dialog only sends name/description), "" promotes the
 	// collection back to the top level, a URI nests it under that collection.
 	var body struct {
-		Name        string  `json:"name"`
-		Description string  `json:"description"`
-		Parent      *string `json:"parent"`
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Parent      *string  `json:"parent"`
+		CoverSaves  []string `json:"coverSaves"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
@@ -372,24 +373,24 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("fetching record: %s", err), http.StatusInternalServerError)
 		return
 	}
-	createdAt := syntax.DatetimeNow().String()
-	var parent any
-	if existing.Value != nil {
-		var cur map[string]any
-		if err := json.Unmarshal(*existing.Value, &cur); err == nil {
-			if ca, ok := cur["createdAt"].(string); ok && ca != "" {
-				createdAt = ca
-			}
-			parent = cur["parent"]
-		}
+	var record map[string]any
+	if existing.Value == nil || json.Unmarshal(*existing.Value, &record) != nil || record == nil {
+		http.Error(w, "could not read collection", http.StatusBadGateway)
+		return
 	}
+	record["name"] = name
+	if description != "" {
+		record["description"] = description
+	} else {
+		delete(record, "description")
+	}
+	uri := "at://" + did.String() + "/" + collectionNSID + "/" + rkey
 
 	if body.Parent != nil {
 		newParent := strings.TrimSpace(*body.Parent)
 		if newParent == "" {
-			parent = nil
+			delete(record, "parent")
 		} else {
-			uri := "at://" + did.String() + "/" + collectionNSID + "/" + rkey
 			parsed, err := syntax.ParseATURI(newParent)
 			if err != nil || parsed.Authority().String() != did.String() || parsed.Collection().String() != collectionNSID || newParent == uri {
 				http.Error(w, "parent must be another of your own is.currents.feed.collection records", http.StatusBadRequest)
@@ -409,20 +410,29 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, fmt.Sprintf("resolving parent: %s", err), http.StatusBadRequest)
 				return
 			}
-			parent = ref
+			record["parent"] = ref
 		}
 	}
 
-	record := map[string]any{
-		"$type":     collectionNSID,
-		"name":      name,
-		"createdAt": createdAt,
-	}
-	if description != "" {
-		record["description"] = description
-	}
-	if parent != nil {
-		record["parent"] = parent
+	if body.CoverSaves != nil {
+		refs, err := s.Store.coverRefs(r.Context(), c, did.String(), uri, body.CoverSaves)
+		if err != nil {
+			if s.handleSessionError(err, w, r) {
+				return
+			}
+			if errors.Is(err, errCoverUnavailable) || isRecordNotFound(err) {
+				http.Error(w, errCoverUnavailable.Error(), http.StatusBadRequest)
+			} else {
+				slog.Warn("resolve cover saves", "err", err)
+				http.Error(w, "Could not verify cover images. Try again.", http.StatusBadGateway)
+			}
+			return
+		}
+		if len(refs) == 0 {
+			delete(record, "coverSaves")
+		} else {
+			record["coverSaves"] = refs
+		}
 	}
 
 	out, err := comatproto.RepoPutRecord(r.Context(), c, &comatproto.RepoPutRecord_Input{
@@ -442,7 +452,15 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("updated collection", "uri", out.Uri)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"uri": out.Uri, "cid": out.Cid})
+	response := map[string]any{"uri": out.Uri, "cid": out.Cid}
+	// Return the new preview immediately, before the collection event arrives.
+	if body.CoverSaves != nil {
+		if row, err := s.Store.GetCollectionByURI(r.Context(), uri, did.String()); err == nil && row != nil {
+			row.CoverSaves = body.CoverSaves
+			response["cover"] = s.collectionPreviews(r.Context(), []CollectionRow{*row}, false)[uri]
+		}
+	}
+	json.NewEncoder(w).Encode(response)
 }
 
 // DeleteCollection accepts a durable deletion request. The worker removes saves

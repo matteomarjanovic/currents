@@ -3,8 +3,7 @@
 	import type { HTMLAttributes } from 'svelte/elements';
 	import type { CollectionView } from '$lib/types';
 	import * as HoverCard from '$lib/components/ui/hover-card';
-	import { previewVisibility } from '$lib/stores/moderation-prefs.svelte';
-	import { bunnyImageUrl } from '$lib/image-url';
+	import CollectionCover from './collection-cover.svelte';
 	import FavouriteToggle from '$lib/components/favourite-toggle.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { loadFavouriteCollections } from '$lib/stores/favourites.svelte';
@@ -39,12 +38,6 @@
 			]
 		>;
 	} = $props();
-	let previews = $derived(
-		(collection.previews ?? [])
-			.map((preview) => ({ ...preview, visibility: previewVisibility(preview) }))
-			.filter((preview) => preview.visibility !== 'hide')
-			.slice(0, 4)
-	);
 </script>
 
 <HoverCard.Root
@@ -76,24 +69,12 @@
 					onclick={() => (open = false)}
 				></a>
 			{/if}
-			{#if previews.length > 0}
-				<div
-					class="grid aspect-[4/3] grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden rounded-lg bg-muted"
-				>
-					{#each [0, 1, 2, 3] as i (i)}
-						{@const preview = previews[i]}
-						{#if preview}
-							<img
-								src={bunnyImageUrl(preview.url, { aspectRatio: '1:1', width: 384, quality: 78 })}
-								alt=""
-								class="h-full w-full object-cover {preview.visibility === 'blur' ? 'blur-md' : ''}"
-							/>
-						{:else}
-							<div class="bg-muted"></div>
-						{/if}
-					{/each}
-				</div>
-			{/if}
+			<CollectionCover
+				previews={collection.previews}
+				customCover={collection.customCover}
+				class="aspect-[4/3] rounded-lg"
+				hideEmpty
+			/>
 			<div class="flex items-start gap-2 px-2 pb-2">
 				<div class="flex min-w-0 flex-1 flex-col gap-1">
 					<p class="min-w-0 font-medium break-words">{collection.name}</p>

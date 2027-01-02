@@ -115,13 +115,41 @@ func (s *Server) optionalAuth(r *http.Request) (*syntax.DID, error) {
 // Preview items retain the existing blob label values and carry the issuing
 // DID and subject URI for labels hydrated from Bluesky.
 type previewItem struct {
+	SaveURI             string      `json:"saveUri,omitempty"`
+	BlobCID             string      `json:"blobCid,omitempty"`
 	SuspectedCategories []string    `json:"suspectedCategories,omitempty"`
 	URL                 string      `json:"url"`
 	Labels              []string    `json:"labels,omitempty"`
 	ExternalLabels      []labelView `json:"externalLabels,omitempty"`
 }
 
-func (s *Server) collectionPreviews(ctx context.Context, rows []CollectionRow) map[string][]previewItem {
+type collectionPreview struct {
+	UnavailableCoverCount int           `json:"unavailableCoverCount,omitempty"`
+	Previews              []previewItem `json:"previews,omitempty"`
+	CustomCover           bool          `json:"customCover,omitempty"`
+}
+
+func (s *Server) collectionPreviews(ctx context.Context, rows []CollectionRow, single bool) map[string]collectionPreview {
+	covers, err := s.Store.coverImages(ctx, rows)
+	if err != nil {
+		slog.Warn("resolve collection covers", "err", err)
+		return nil
+	}
+	if len(covers) > 0 {
+		rows = slices.Clone(rows)
+	}
+	for i, row := range rows {
+		if images := covers[row.URI]; len(images) > 0 {
+			rows[i].PreviewBlobs = nil
+			for _, img := range images {
+				rows[i].PreviewBlobs = append(rows[i].PreviewBlobs, img.uri+","+img.blob)
+				if single {
+					break
+				}
+			}
+		}
+	}
+
 	targets := make(map[string]string)
 	var cids []string
 	for _, row := range rows {
@@ -149,17 +177,26 @@ func (s *Server) collectionPreviews(ctx context.Context, rows []CollectionRow) m
 		slog.Warn("hydrate Bluesky labels", "err", err)
 		return nil
 	}
-	out := make(map[string][]previewItem)
+	out := make(map[string]collectionPreview)
 	for _, row := range rows {
+		preview := collectionPreview{
+			CustomCover:           len(covers[row.URI]) > 0,
+			UnavailableCoverCount: len(row.CoverSaves) - len(covers[row.URI]),
+		}
 		for _, blob := range row.PreviewBlobs {
 			uri, cid, _ := strings.Cut(blob, ",")
 			if did := targets[uri]; did != "" {
-				out[row.URI] = append(out[row.URI], previewItem{
+				item := previewItem{
 					URL:    s.CDNBaseURL + "/img/" + did + "/" + cid,
 					Labels: local[cid], ExternalLabels: external[uri], SuspectedCategories: suspected[cid],
-				})
+				}
+				if preview.CustomCover {
+					item.SaveURI, item.BlobCID = uri, cid
+				}
+				preview.Previews = append(preview.Previews, item)
 			}
 		}
+		out[row.URI] = preview
 	}
 	return out
 }
@@ -254,13 +291,13 @@ func (s *Server) XRPCGetActorCollections(w http.ResponseWriter, r *http.Request)
 		SaveCount      int                    `json:"saveCount,omitempty"`
 		SectionCount   int                    `json:"sectionCount,omitempty"`
 		FavouriteCount int                    `json:"favouriteCount,omitempty"`
-		Previews       []previewItem          `json:"previews,omitempty"`
 		CreatedAt      string                 `json:"createdAt"`
 		LastSavedAt    string                 `json:"lastSavedAt,omitempty"`
 		Viewer         *collectionViewerState `json:"viewer,omitempty"`
+		collectionPreview
 	}
 
-	previews := s.collectionPreviews(r.Context(), rows)
+	previews := s.collectionPreviews(r.Context(), rows, false)
 
 	views := make([]collectionView, 0, len(rows))
 	for _, row := range rows {
@@ -281,7 +318,7 @@ func (s *Server) XRPCGetActorCollections(w http.ResponseWriter, r *http.Request)
 		if row.LastSavedAt != nil {
 			cv.LastSavedAt = row.LastSavedAt.UTC().Format(time.RFC3339)
 		}
-		cv.Previews = previews[row.URI]
+		cv.collectionPreview = previews[row.URI]
 		if viewerDID != nil && (row.FavouriteURI != nil || row.Pinned) {
 			cv.Viewer = &collectionViewerState{Pinned: row.Pinned}
 			if row.FavouriteURI != nil {
@@ -484,9 +521,9 @@ func (s *Server) XRPCGetCollectionSaves(w http.ResponseWriter, r *http.Request) 
 		ParentURI      string                 `json:"parentUri,omitempty"`
 		SaveCount      int                    `json:"saveCount,omitempty"`
 		FavouriteCount int                    `json:"favouriteCount,omitempty"`
-		Previews       []previewItem          `json:"previews,omitempty"`
 		CreatedAt      string                 `json:"createdAt"`
 		Viewer         *collectionViewerState `json:"viewer,omitempty"`
+		collectionPreview
 	}
 	cv := collectionView{
 		URI:            collRow.URI,
@@ -501,7 +538,7 @@ func (s *Server) XRPCGetCollectionSaves(w http.ResponseWriter, r *http.Request) 
 	if collRow.CreatedAt != nil {
 		cv.CreatedAt = collRow.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	cv.Previews = s.collectionPreviews(r.Context(), []CollectionRow{*collRow})[cv.URI]
+	cv.collectionPreview = s.collectionPreviews(r.Context(), []CollectionRow{*collRow}, false)[cv.URI]
 	if viewerDID != nil && collRow.FavouriteURI != nil {
 		cv.Viewer = &collectionViewerState{Favourite: *collRow.FavouriteURI}
 	}
@@ -1160,14 +1197,14 @@ func (s *Server) XRPCSearchCollections(w http.ResponseWriter, r *http.Request) {
 		ParentURI      string                 `json:"parentUri,omitempty"`
 		SaveCount      int                    `json:"saveCount,omitempty"`
 		FavouriteCount int                    `json:"favouriteCount,omitempty"`
-		Previews       []previewItem          `json:"previews,omitempty"`
 		CreatedAt      string                 `json:"createdAt"`
 		LastSavedAt    string                 `json:"lastSavedAt,omitempty"`
 		Viewer         *collectionViewerState `json:"viewer,omitempty"`
+		collectionPreview
 	}
 
 	authorCache := map[string]profileView{}
-	previews := s.collectionPreviews(r.Context(), rows)
+	previews := s.collectionPreviews(r.Context(), rows, autocomplete)
 
 	views := make([]collectionView, 0, len(rows))
 	for _, row := range rows {
@@ -1198,7 +1235,7 @@ func (s *Server) XRPCSearchCollections(w http.ResponseWriter, r *http.Request) {
 		if row.LastSavedAt != nil {
 			cv.LastSavedAt = row.LastSavedAt.UTC().Format(time.RFC3339)
 		}
-		cv.Previews = previews[row.URI]
+		cv.collectionPreview = previews[row.URI]
 		if viewerDID != nil && row.FavouriteURI != nil {
 			cv.Viewer = &collectionViewerState{Favourite: *row.FavouriteURI}
 		}
@@ -1279,14 +1316,14 @@ func (s *Server) XRPCGetImageCollections(w http.ResponseWriter, r *http.Request)
 		ParentURI      string                 `json:"parentUri,omitempty"`
 		SaveCount      int                    `json:"saveCount,omitempty"`
 		FavouriteCount int                    `json:"favouriteCount,omitempty"`
-		Previews       []previewItem          `json:"previews,omitempty"`
 		CreatedAt      string                 `json:"createdAt"`
 		LastSavedAt    string                 `json:"lastSavedAt,omitempty"`
 		Viewer         *collectionViewerState `json:"viewer,omitempty"`
+		collectionPreview
 	}
 
 	authorCache := map[string]profileView{}
-	previews := s.collectionPreviews(r.Context(), rows)
+	previews := s.collectionPreviews(r.Context(), rows, false)
 	authorDIDSet := map[string]bool{}
 	for _, row := range rows {
 		authorDIDSet[row.AuthorDID] = true
@@ -1330,7 +1367,7 @@ func (s *Server) XRPCGetImageCollections(w http.ResponseWriter, r *http.Request)
 		if row.LastSavedAt != nil {
 			cv.LastSavedAt = row.LastSavedAt.UTC().Format(time.RFC3339)
 		}
-		cv.Previews = previews[row.URI]
+		cv.collectionPreview = previews[row.URI]
 		if viewerDID != nil && row.FavouriteURI != nil {
 			cv.Viewer = &collectionViewerState{Favourite: *row.FavouriteURI}
 		}
@@ -1522,14 +1559,14 @@ func (s *Server) XRPCGetFavouriteCollections(w http.ResponseWriter, r *http.Requ
 		ParentURI      string                 `json:"parentUri,omitempty"`
 		SaveCount      int                    `json:"saveCount,omitempty"`
 		FavouriteCount int                    `json:"favouriteCount,omitempty"`
-		Previews       []previewItem          `json:"previews,omitempty"`
 		CreatedAt      string                 `json:"createdAt"`
 		LastSavedAt    string                 `json:"lastSavedAt,omitempty"`
 		Viewer         *collectionViewerState `json:"viewer,omitempty"`
+		collectionPreview
 	}
 
 	authorCache := map[string]profileView{}
-	previews := s.collectionPreviews(r.Context(), rows)
+	previews := s.collectionPreviews(r.Context(), rows, false)
 
 	views := make([]collectionView, 0, len(rows))
 	for _, row := range rows {
@@ -1560,7 +1597,7 @@ func (s *Server) XRPCGetFavouriteCollections(w http.ResponseWriter, r *http.Requ
 		if row.LastSavedAt != nil {
 			cv.LastSavedAt = row.LastSavedAt.UTC().Format(time.RFC3339)
 		}
-		cv.Previews = previews[row.URI]
+		cv.collectionPreview = previews[row.URI]
 		if viewerDID != nil && row.FavouriteURI != nil {
 			cv.Viewer = &collectionViewerState{Favourite: *row.FavouriteURI}
 		}

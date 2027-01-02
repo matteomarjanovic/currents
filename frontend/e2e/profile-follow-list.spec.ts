@@ -85,6 +85,7 @@ for (const tab of ['Followers', 'Following']) {
 test('anonymous visitors can browse connections without follow buttons', async ({ page }) => {
 	await mockApi(page, false);
 	await page.goto(`/profile/${profile.handle}`);
+	await expect(page.getByRole('button', { name: 'Profile options' })).toHaveCount(0);
 	await page.getByRole('button', { name: '3 followers', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: "Subject's connections" });
 	await expect(dialog.getByRole('link', { name: /Alice/ })).toBeVisible();
@@ -115,17 +116,44 @@ test('reporting and blocking an account require separate explicit actions', asyn
 		return route.fulfill({ json: { uri: `at://${me.did}/is.currents.graph.block/test` } });
 	});
 	await page.goto(`/profile/${profile.handle}`);
-	await page.getByRole('button', { name: 'Report user' }).click();
+	const options = page.getByRole('button', { name: 'Profile options' });
+	await expect(options).toBeVisible();
+	await expect(page.getByRole('button', { name: /^(Report|Block) user$/ })).toHaveCount(0);
+	await options.tap();
+	await page.getByRole('menuitem', { name: 'Report user' }).tap();
 	await page.getByLabel('Report details').fill('Test account report');
 	await page.getByRole('button', { name: 'Send report' }).click();
 	await expect(page.getByText('Report sent')).toBeVisible();
-	await page.getByRole('button', { name: 'Block user' }).click();
+	await options.tap();
+	await page.getByRole('menuitem', { name: 'Block user' }).tap();
 	const dialog = page.getByRole('dialog', { name: 'Block @subject.test?' });
 	await expect(dialog.getByText(/public on the AT Protocol/)).toBeVisible();
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(writes).toEqual(['report']);
-	await page.getByRole('button', { name: 'Block user' }).click();
+	await options.tap();
+	await page.getByRole('menuitem', { name: 'Block user' }).tap();
 	await dialog.getByRole('button', { name: 'Block user' }).click();
 	await expect(page).toHaveURL('/');
 	expect(writes).toEqual(['report', 'block']);
+});
+
+test('profile options support keyboard navigation on desktop', async ({ page }) => {
+	await mockApi(page);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto(`/profile/${profile.handle}`);
+	const options = page.getByRole('button', { name: 'Profile options' });
+	await options.press('Enter');
+	await page.getByRole('menuitem', { name: 'Report user' }).press('Enter');
+	await expect(page.getByRole('dialog', { name: 'Report @subject.test?' })).toBeVisible();
+	await expect(page.getByRole('menu')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('own profile has no block or report menu', async ({ page }) => {
+	await mockApi(page);
+	await page.route('**/is.currents.actor.getProfile?*', (route) => route.fulfill({ json: me }));
+	await page.goto(`/profile/${me.handle}`);
+	await expect(page.getByRole('button', { name: 'Edit profile' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Profile options' })).toHaveCount(0);
 });

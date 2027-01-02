@@ -52,6 +52,16 @@
           "type": "integer",
           "description": "Number of accounts that have favourited this collection."
         },
+        "unavailableCoverCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Number of cover selections that no longer resolve to eligible images."
+        },
+        "customCover": {
+          "type": "boolean",
+          "description": "True when previews are the owner's eligible cover selections in display order. Otherwise use the automatic grid."
+        },
         "previews": {
           "type": "array",
           "maxLength": 4,
@@ -79,6 +89,16 @@
         "url"
       ],
       "properties": {
+        "saveUri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "Source save for an eligible custom cover image."
+        },
+        "blobCid": {
+          "type": "string",
+          "format": "cid",
+          "description": "Image blob CID for an eligible custom cover image."
+        },
         "suspectedCategories": {
           "type": "array",
           "description": "Pending classifier categories for this blob (nsfw, violence, ai-generated, or unknown). These are provisional and separate from signed labels.",

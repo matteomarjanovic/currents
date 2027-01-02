@@ -128,9 +128,18 @@ for (const menu of ['context', 'options'] as const) {
 	for (const action of ['Copy', 'Move'] as const) {
 		test(`${menu} menu ${action} creates a collection and uses it as the destination`, async ({
 			page
-		}) => {
+		}, testInfo) => {
+			await page.emulateMedia({ colorScheme: menu === 'context' ? 'dark' : 'light' });
 			const calls: Calls = { resave: [], deleted: [] };
 			await mockApi(page, calls, [{ collectionUri: INTERIORS, saveUri: saveUri('interiors') }]);
+			const extra = Array.from({ length: 20 }, (_, i) => ({
+				...COLLECTIONS[0],
+				uri: collectionUri('extra' + i),
+				name: 'Extra ' + i
+			}));
+			await page.route('**/is.currents.feed.getActorCollections?*', (route) =>
+				route.fulfill({ json: { collections: [...COLLECTIONS, ...extra] } })
+			);
 			await page.route(`${APPVIEW}/api/collection`, (route) =>
 				route.fulfill({ json: { uri: collectionUri('new') } })
 			);
@@ -144,9 +153,25 @@ for (const menu of ['context', 'options'] as const) {
 			}
 			await page.getByRole('menuitem', { name: `${action} to collection`, exact: true }).hover();
 			const submenu = page.locator(
-				`[data-slot="${menu === 'context' ? 'context' : 'dropdown'}-menu-sub-content"] > div`
+				`[data-slot="${menu === 'context' ? 'context' : 'dropdown'}-menu-sub-content"]`
 			);
-			await expect(submenu).toHaveCSS('scrollbar-width', 'none');
+			const header = submenu.locator('[data-slot=command-input-wrapper]').locator('..');
+			const results = submenu.locator('[data-slot=command-list]').locator('..');
+			await expect(header).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+			await expect(results).toHaveCSS('scrollbar-width', 'none');
+			const top = await header.boundingBox();
+			await results.evaluate((el) => {
+				el.scrollTop = 100;
+			});
+			await expect.poll(() => results.evaluate((el) => el.scrollTop)).toBe(100);
+			expect(await header.boundingBox()).toEqual(top);
+			await submenu.screenshot({
+				path: testInfo.outputPath('collection-filter.png'),
+				scale: 'css'
+			});
+			await submenu.getByPlaceholder('Search collections…').fill('Travel');
+			await expect(submenu.getByRole('option', { name: 'Travel Public' })).toBeVisible();
+			await expect(submenu.getByText('Interiors', { exact: true })).toHaveCount(0);
 			const create = page.getByRole('button', { name: /Create new collection/ });
 			await create.click();
 			const dialog = page.getByRole('dialog', { name: 'Create collection', exact: true });

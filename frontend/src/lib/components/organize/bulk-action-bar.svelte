@@ -236,16 +236,6 @@
 	}
 </script>
 
-<!-- The destination list, reused by the copy/move popovers and the mobile drawer. -->
-{#snippet destinationList(onSelect: (uri: string) => void)}
-	<div
-		class="max-h-[50vh] touch-auto overflow-y-auto overscroll-contain p-1.5"
-		use:drawerScrollSwipe={() => (mobileView = null)}
-	>
-		<CollectionSelector variant="inline" {onSelect} />
-	</div>
-{/snippet}
-
 {#snippet labelBody()}
 	<div class="flex flex-wrap gap-1.5 p-1">
 		{#each SELF_LABEL_OPTIONS as opt (opt.val)}
@@ -302,11 +292,14 @@
 			{applying ? 'Applying…' : `Apply to ${saves.length}`}
 		</Button>
 	{:else}
-		{@render destinationList((uri) => {
-			if (panel === 'copy') onCopy(uri);
-			else onMove(uri);
-			close();
-		})}
+		<CollectionSelector
+			variant="menu"
+			onSelect={(uri) => {
+				if (panel === 'copy') onCopy(uri);
+				else onMove(uri);
+				close();
+			}}
+		/>
 	{/if}
 {/snippet}
 
@@ -510,7 +503,12 @@
 						{saves.length === 1 ? 'image' : 'images'}.
 					</Drawer.Description>
 				</Drawer.Header>
-				{@render destinationList(pick)}
+				<div
+					class="max-h-[50vh] touch-auto overflow-y-auto overscroll-contain p-1.5"
+					use:drawerScrollSwipe={() => (mobileView = null)}
+				>
+					<CollectionSelector variant="inline" onSelect={pick} />
+				</div>
 				<Drawer.Footer class="px-1.5 pb-1.5">
 					<Button variant="outline" onclick={() => (mobileView = 'menu')}>
 						<ChevronLeft class="size-4" />

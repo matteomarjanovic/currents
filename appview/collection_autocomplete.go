@@ -97,7 +97,7 @@ func (m *PgStore) SuggestCollections(ctx context.Context, q, viewer string, limi
 		uris = append(uris, c.uri)
 	}
 	rows, err = m.pool.Query(ctx, `
-		SELECT c.uri, c.cid, c.author_did, c.name, COALESCE(c.parent_uri,''), c.created_at,
+		SELECT c.uri, c.cid, c.author_did, c.name, COALESCE(c.parent_uri,''), c.created_at, c.cover_saves,
 		  ARRAY(
 		    SELECT s.uri || ',' || s.pds_blob_cid
 		    FROM (
@@ -125,7 +125,7 @@ func (m *PgStore) SuggestCollections(ctx context.Context, q, viewer string, limi
 	var out []CollectionRow
 	for rows.Next() {
 		var c CollectionRow
-		if err := rows.Scan(&c.URI, &c.CID, &c.AuthorDID, &c.Name, &c.ParentURI, &c.CreatedAt, &c.PreviewBlobs); err != nil {
+		if err := rows.Scan(&c.URI, &c.CID, &c.AuthorDID, &c.Name, &c.ParentURI, &c.CreatedAt, &c.CoverSaves, &c.PreviewBlobs); err != nil {
 			return nil, err
 		}
 		c.SaveCount = counts[c.URI]

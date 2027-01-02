@@ -932,18 +932,13 @@
 				<FolderPlus />
 				Copy to collection
 			</Menu.SubTrigger>
-			<!-- Scroll on an inner div so the SubContent's frosted background (tint +
-			     backdrop-blur) stays fixed and covers every row; scrolling the panel
-			     itself drags the blur layer away, leaving revealed rows see-through. -->
 			<Menu.SubContent class="w-64 overflow-hidden rounded-collection-panel p-0">
-				<div class="scrollbar-hide max-h-[50vh] overflow-y-auto p-1.5">
-					<CollectionSelector
-						{item}
-						variant="inline"
-						onCreateCollection={openCreateCollection}
-						onSavesChange={(saves) => onItemSavesChange(item, saves)}
-					/>
-				</div>
+				<CollectionSelector
+					{item}
+					variant="menu"
+					onCreateCollection={openCreateCollection}
+					onSavesChange={(saves) => onItemSavesChange(item, saves)}
+				/>
 			</Menu.SubContent>
 		</Menu.Sub>
 	{/if}
@@ -962,13 +957,11 @@
 					Move to collection
 				</Menu.SubTrigger>
 				<Menu.SubContent class="w-64 overflow-hidden rounded-collection-panel p-0">
-					<div class="scrollbar-hide max-h-[50vh] overflow-y-auto p-1.5">
-						<CollectionSelector
-							variant="inline"
-							onCreateCollection={openCreateCollection}
-							onSelect={(uri) => moveToCollection(item, uri)}
-						/>
-					</div>
+					<CollectionSelector
+						variant="menu"
+						onCreateCollection={openCreateCollection}
+						onSelect={(uri) => moveToCollection(item, uri)}
+					/>
 				</Menu.SubContent>
 			</Menu.Sub>
 		{/if}

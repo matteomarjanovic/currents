@@ -6,21 +6,11 @@
 
 <script lang="ts">
 	import type { CollectionView } from '$lib/types';
-	import { previewVisibility } from '$lib/stores/moderation-prefs.svelte';
-	import { bunnyImageUrl } from '$lib/image-url';
+	import CollectionCover from './collection-cover.svelte';
 
 	let { collection, sectionCount = 0 }: { collection: CollectionView; sectionCount?: number } =
 		$props();
 
-	// Apply the viewer's moderation prefs to previews, mirroring save tiles: drop
-	// hidden ones, keep the rest (blurred where the pref says so).
-	const visiblePreviews = $derived(
-		(collection.previews ?? [])
-			.map((p) => ({ url: p.url, vis: previewVisibility(p) }))
-			.filter((p) => p.vis !== 'hide')
-			.slice(0, 4)
-	);
-	const cells = $derived([0, 1, 2, 3].map((i) => visiblePreviews[i]));
 	const href = $derived.by(() => {
 		const rkey = collection.uri.split('/').pop() ?? '';
 		const handle = collection.author?.handle ?? collection.uri.split('/')[2];
@@ -29,19 +19,12 @@
 </script>
 
 <a {href} class="group block">
-	<div class="relative bg-muted {previewGrid}">
-		{#each cells as cell, i (i)}
-			{#if cell}
-				<img
-					src={bunnyImageUrl(cell.url, { aspectRatio: '1:1', width: 384, quality: 78 })}
-					alt=""
-					loading="lazy"
-					class="h-full w-full object-cover {cell.vis === 'blur' ? 'blur-md' : ''}"
-				/>
-			{:else}
-				<div class="h-full w-full bg-muted"></div>
-			{/if}
-		{/each}
+	<div class="relative">
+		<CollectionCover
+			previews={collection.previews}
+			customCover={collection.customCover}
+			class="aspect-square rounded-3xl"
+		/>
 		{#if sectionCount > 0}
 			<div
 				class="absolute top-3 right-3 rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white"

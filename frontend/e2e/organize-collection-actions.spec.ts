@@ -462,3 +462,205 @@ test('legacy links become short paths and retain collection identity across relo
 	await page.goBack();
 	await expect(page.locator('[data-organize-header]')).toContainText('Travel');
 });
+
+test('cover selections span pages and sections, survive reopening and reset to automatic', async ({
+	page
+}, testInfo) => {
+	const image = (id: string, source = TRAVEL, blob = id) => {
+		const uri = `at://${me.did}/is.currents.feed.save/${id}`;
+		return {
+			uri,
+			author: me,
+			content: {
+				$type: 'is.currents.content.defs#imageView',
+				blobCid: blob,
+				imageUrl: `http://localhost:5173/landing/${blob}.webp`,
+				alt: id
+			},
+			viewer: { saves: [{ saveUri: uri, collectionUri: source }] }
+		};
+	};
+	const originals = [
+		image('turquoise-ripples'),
+		image('sea-steps'),
+		image('pale-stairs'),
+		image('sunlit-palm-frond'),
+		image('blue-horizon')
+	];
+	// A second CDN size can be much slower than the thumbnail already on screen.
+	originals[1].content.imageUrl = `https://cdn.currents.is/img/${me.did}/sea-steps`;
+	const larger = Promise.withResolvers<void>();
+	await page.route('https://cdn.currents.is/img/**', async (route) => {
+		if (new URL(route.request().url()).searchParams.get('width') !== '224') await larger.promise;
+		await route.fulfill({ path: 'static/landing/sea-steps.webp' });
+	});
+	const section = [image('duplicate', KYOTO, 'sea-steps'), image('sand-ripples', KYOTO)];
+	const all = [...originals, ...section];
+	let saved: string[] = [];
+	await mockApi(page);
+	const previews = originals.slice(0, 4).map((image) => ({ url: image.content.imageUrl }));
+	await page.route('**/is.currents.feed.getActorCollections?*', (route) =>
+		route.fulfill({
+			json: { collections: COLLECTIONS.map((c) => (c.uri === TRAVEL ? { ...c, previews } : c)) }
+		})
+	);
+	const firstPage = Promise.withResolvers<void>();
+	await page.route(`${APPVIEW}/api/collection/travel`, (route) => {
+		expect(route.request().method()).toBe('PUT');
+		saved = route.request().postDataJSON().coverSaves;
+		return route.fulfill({
+			json: {
+				cid: 'updated',
+				cover: {
+					customCover: !!saved.length,
+					previews: saved.map((saveUri) => {
+						const { imageUrl, blobCid } = all.find((i) => i.uri === saveUri)!.content;
+						return { saveUri, blobCid, url: imageUrl };
+					})
+				}
+			}
+		});
+	});
+	await page.route('**/is.currents.feed.getCollectionSaves?*', async (route) => {
+		await firstPage.promise;
+		const params = new URL(route.request().url()).searchParams;
+		return route.fulfill({
+			json:
+				params.get('collection') === KYOTO
+					? { saves: section }
+					: params.has('cursor')
+						? { saves: originals.slice(3) }
+						: { saves: originals.slice(0, 3), cursor: 'next' }
+		});
+	});
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/organize');
+	const dialog = page.getByRole('dialog', { name: /Edit (collection|cover)/ });
+	const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+	async function edit() {
+		await page.getByRole('link', { name: 'Travel', exact: true }).click({ button: 'right' });
+		await menu(page).getByRole('menuitem', { name: 'Edit', exact: true }).click();
+		await expect(button('Edit cover')).toBeVisible();
+		expect((await button('Edit cover').boundingBox())!.y).toBeLessThan(
+			(await dialog.getByLabel('Name', { exact: true }).boundingBox())!.y
+		);
+		// Measure after the shared dialog's opening animation.
+		await button('Edit cover').click({ trial: true });
+		const formBounds = await dialog.boundingBox();
+		await button('Edit cover').click();
+		await expect(page.getByRole('dialog', { name: 'Edit cover' })).toBeVisible();
+		return formBounds;
+	}
+	const bounds = await edit();
+	await expect(dialog.getByText('Loading images…')).toBeVisible();
+	expect(await dialog.boundingBox()).toEqual(bounds);
+	const first = dialog.locator('img').first();
+	const previous = await first.evaluateHandle((img) => img);
+	firstPage.resolve();
+	const tile = button('sea-steps').locator('img');
+	await tile.evaluate((img) => (img as HTMLImageElement).decode());
+	try {
+		await button('sea-steps').click();
+		// Reusing the old img can keep its pixels visible until the replacement decodes.
+		expect(await previous.evaluate((img) => img.isConnected)).toBe(false);
+		await expect
+			.poll(() => first.evaluate((img) => (img as HTMLImageElement).currentSrc))
+			.toBe(await tile.getAttribute('src'));
+	} finally {
+		larger.resolve();
+	}
+	expect(await dialog.boundingBox()).toEqual(bounds);
+	await button('Load more').click();
+	await button('sunlit-palm-frond').click();
+	await dialog.getByLabel('Image source').selectOption(KYOTO);
+	await expect(button('duplicate')).toBeDisabled();
+	await button('sand-ripples').click();
+	await button('Make image 3 first').click();
+	await dialog.getByLabel('Image source').selectOption(TRAVEL);
+	await button('turquoise-ripples').click();
+	await expect(button('pale-stairs')).toBeDisabled();
+	await button('Remove image 4').click();
+	await page.screenshot({ path: testInfo.outputPath('cover-desktop.png'), scale: 'css' });
+	await button('Done').click();
+	expect(saved).toEqual([]);
+	await button('Save').click();
+	await expect(dialog).toHaveCount(0);
+	await expect.poll(() => saved).toEqual([section[1].uri, originals[1].uri, originals[3].uri]);
+	await edit();
+	await expect(dialog).toContainText('3 / 4');
+	await button('Use automatic').click();
+	await button('Cancel').click();
+	await expect(dialog.locator('img')).toHaveCount(3);
+	await dialog.screenshot({ path: testInfo.outputPath('edit-collection.png'), scale: 'css' });
+	await button('Edit cover').click();
+	await button('Use automatic').click();
+	await button('Done').click();
+	await button('Save').click();
+	await expect.poll(() => saved).toEqual([]);
+});
+
+test('mobile profile editor keeps hidden and unavailable images out of a section cover', async ({
+	page
+}, testInfo) => {
+	await mockApi(page);
+	const collection = { ...COLLECTIONS[2], author: me, unavailableCoverCount: 1 };
+	const saves = [
+		'sea-steps',
+		'blue-horizon',
+		'turquoise-ripples',
+		'sand-ripples',
+		'pale-stairs',
+		'red-door'
+	].map((name, i) => ({
+		uri: `at://${me.did}/is.currents.feed.save/${name}`,
+		author: me,
+		content: {
+			$type: 'is.currents.content.defs#imageView',
+			blobCid: name,
+			imageUrl: `http://localhost:5173/landing/${name}.webp`,
+			alt: name
+		},
+		labels: i === 5 ? [{ src: 'did:plc:labels', val: 'porn' }] : []
+	}));
+	await page.route('**/is.currents.actor.getProfile?*', (route) => route.fulfill({ json: me }));
+	await page.route('**/is.currents.feed.getCollectionSaves?*', (route) =>
+		route.fulfill({
+			json:
+				new URL(route.request().url()).searchParams.get('collection') === KYOTO
+					? { collection, saves }
+					: { collection: COLLECTIONS[1], saves: [] }
+		})
+	);
+	let expired = true;
+	await page.route(`${APPVIEW}/api/collection/kyoto`, (route) => {
+		expect(route.request().method()).toBe('PUT');
+		if (expired) return route.fulfill({ status: 401, body: 'not authenticated' });
+		return route.fulfill({ json: { cid: 'updated' } });
+	});
+	await page.goto(`/profile/${me.handle}/collection/kyoto`);
+	await page.getByRole('button', { name: 'Collection options' }).tap();
+	await page.getByRole('menuitem', { name: 'Edit', exact: true }).tap();
+	const dialog = page.getByRole('dialog', { name: /Edit (cover|collection)/ });
+	const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+	await button('Edit cover').tap();
+	await button('Remove unavailable').tap();
+	await expect(dialog.getByLabel('Image source')).toHaveCount(0);
+	await expect(button('red-door')).toHaveCount(0);
+	for (const image of saves.slice(0, 4)) await button(image.content.alt).tap();
+	await expect(button('pale-stairs')).toBeDisabled();
+	await expect(dialog).toContainText('4 / 4');
+	await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	await page.screenshot({ path: testInfo.outputPath('cover-mobile.png'), scale: 'css' });
+	await button('Done').tap();
+	await button('Save').tap();
+	await expect(dialog.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
+		'href',
+		'/login'
+	);
+	expired = false;
+	const put = page.waitForRequest(
+		(r) => r.method() === 'PUT' && r.url().endsWith('/api/collection/kyoto')
+	);
+	await button('Save').tap();
+	expect((await put).postDataJSON().coverSaves).toEqual(saves.slice(0, 4).map((s) => s.uri));
+});

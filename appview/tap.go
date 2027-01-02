@@ -63,8 +63,9 @@ type TapAck struct {
 }
 
 type collectionRecord struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	CoverSaves  []strongRef `json:"coverSaves"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
 	Parent      *struct {
 		URI string `json:"uri"`
 	} `json:"parent"`
@@ -241,7 +242,7 @@ func handleTapRecord(ctx context.Context, handler *TapHandler, ev *TapRecordEven
 		if col.Parent != nil {
 			parentURI = col.Parent.URI
 		}
-		return handler.Store.UpsertCollection(ctx, atURI, ev.CID, ev.DID, col.Name, col.Description, parentURI, createdAt)
+		return handler.Store.UpsertCollection(ctx, atURI, ev.CID, ev.DID, col.Name, col.Description, parentURI, createdAt, coverURIs(ev.DID, col.CoverSaves)...)
 
 	case saveNSID:
 		slog.Info("Currents save received", "source", handler.IngestSource, "uri", atURI, "action", ev.Action, "did", ev.DID)

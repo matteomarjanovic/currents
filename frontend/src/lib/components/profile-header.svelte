@@ -1,10 +1,13 @@
 <script lang="ts">
 	import AccountSafety from './account-safety.svelte';
-	let safetyAction = $state('');
 	import { auth } from '$lib/stores/auth.svelte';
 	import type { ActorProfileView } from '$lib/types';
 	import * as Avatar from '$lib/components/ui/avatar';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
+	import Flag from '@lucide/svelte/icons/flag';
+	import Ban from '@lucide/svelte/icons/ban';
 	import { Separator } from '$lib/components/ui/separator';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import LinkIcon from '@lucide/svelte/icons/link';
@@ -36,6 +39,7 @@
 	const initialFollowing = $derived(!!profile.viewer?.following);
 	const initialFollowUri = $derived(profile.viewer?.following ?? '');
 
+	let safetyAction = $state('');
 	let following = $state(false);
 	let followUri = $state('');
 	let followLoading = $state(false);
@@ -174,21 +178,39 @@
 			<span class="text-muted-foreground">following</span>
 		</button>
 		{#if !isOwner}
-			<Button
-				type="button"
-				variant={following ? 'secondary' : 'default'}
-				size="sm"
-				class="shrink-0 rounded-full"
-				onclick={toggleFollow}
-				disabled={followLoading}
-			>
-				{following ? 'Following' : 'Follow'}
-			</Button>
-			{#if auth.user}
-				<Button variant="ghost" size="sm" onclick={() => (safetyAction = 'report')}>Report user</Button>
-				<Button variant="destructive" size="sm" onclick={() => (safetyAction = 'block')}>Block user</Button>
-				<AccountSafety did={profile.did} handle={profile.handle} bind:action={safetyAction} />
-			{/if}
+			<div class="flex items-center gap-1">
+				<Button
+					type="button"
+					variant={following ? 'secondary' : 'default'}
+					size="sm"
+					class="shrink-0 rounded-full"
+					onclick={toggleFollow}
+					disabled={followLoading}
+				>
+					{following ? 'Following' : 'Follow'}
+				</Button>
+				{#if auth.user}
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger
+							class={buttonVariants({ variant: 'ghost', size: 'icon' })}
+							aria-label="Profile options"
+						>
+							<MoreHorizontal class="size-5" />
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="end">
+							<DropdownMenu.Item onSelect={() => (safetyAction = 'report')}>
+								<Flag />
+								Report user
+							</DropdownMenu.Item>
+							<DropdownMenu.Item variant="destructive" onSelect={() => (safetyAction = 'block')}>
+								<Ban />
+								Block user
+							</DropdownMenu.Item>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+					<AccountSafety did={profile.did} handle={profile.handle} bind:action={safetyAction} />
+				{/if}
+			</div>
 		{:else}
 			<Button
 				type="button"

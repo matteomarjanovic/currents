@@ -353,17 +353,17 @@ func (m *PgStore) DeleteAuthRequestInfo(ctx context.Context, state string) error
 	return err
 }
 
-func (m *PgStore) UpsertCollection(ctx context.Context, uri, cid, authorDID, name, description, parentURI string, createdAt *time.Time) error {
+func (m *PgStore) UpsertCollection(ctx context.Context, uri, cid, authorDID, name, description, parentURI string, createdAt *time.Time, coverSaves ...string) error {
 	var parent *string
 	if parentURI != "" {
 		parent = &parentURI
 	}
 	_, err := m.pool.Exec(ctx, `
-		INSERT INTO collection (uri, cid, author_did, name, description, parent_uri, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO collection (uri, cid, author_did, name, description, parent_uri, created_at, cover_saves)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (uri) DO UPDATE
-			SET cid = EXCLUDED.cid, name = EXCLUDED.name, description = EXCLUDED.description, parent_uri = EXCLUDED.parent_uri
-	`, uri, cid, authorDID, name, description, parent, createdAt)
+			SET cid = EXCLUDED.cid, name = EXCLUDED.name, description = EXCLUDED.description, parent_uri = EXCLUDED.parent_uri, cover_saves = EXCLUDED.cover_saves
+	`, uri, cid, authorDID, name, description, parent, createdAt, coverSaves)
 	return err
 }
 
@@ -378,6 +378,7 @@ type CollectionRow struct {
 	LastSavedAt    *time.Time // newest save in this collection or its sub-collections
 	SaveCount      int
 	SectionCount   int      // number of child collections (sections); populated by GetActorCollectionsPage
+	CoverSaves     []string // ordered save URIs from the collection record
 	PreviewBlobs   []string // up to 4; each is "save URI,blob CID"
 	FavouriteCount int      // total favourites of this collection across the network
 	FavouriteURI   *string  // AT-URI of the viewer's favourite record; nil if not favourited / unauthenticated
@@ -424,7 +425,7 @@ func (m *PgStore) GetCollectionsPage(ctx context.Context, authorDID string, limi
 				  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s2.pds_blob_cid AND b.harm_state = 'blocked')
 				ORDER BY (s2.collection_uri = c.uri) DESC, s2.quality_score DESC NULLS LAST, s2.uri ASC
 				LIMIT 4
-			) AS preview_blobs
+			) AS preview_blobs, c.cover_saves
 		FROM collection c
 		WHERE c.author_did = $1
 		  AND c.cid IS NOT NULL
@@ -442,7 +443,7 @@ func (m *PgStore) GetCollectionsPage(ctx context.Context, authorDID string, limi
 	var result []CollectionRow
 	for rows.Next() {
 		var row CollectionRow
-		if err := rows.Scan(&row.URI, &row.CID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.SaveCount, &row.PreviewBlobs); err != nil {
+		if err := rows.Scan(&row.URI, &row.CID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.SaveCount, &row.PreviewBlobs, &row.CoverSaves); err != nil {
 			return nil, "", err
 		}
 		result = append(result, row)
@@ -505,7 +506,7 @@ func (m *PgStore) GetActorCollectionsPage(ctx context.Context, actorDID, viewerD
 	// its sections to the page collection it feeds ("scope"), then aggregate saves once.
 	query := fmt.Sprintf(`
 		WITH cols AS (
-			SELECT c.uri, c.cid, c.name, c.description, c.parent_uri, c.created_at
+			SELECT c.uri, c.cid, c.name, c.description, c.parent_uri, c.created_at, c.cover_saves
 			FROM collection c
 			WHERE c.author_did = $1
 		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $3)
@@ -556,7 +557,7 @@ func (m *PgStore) GetActorCollectionsPage(ctx context.Context, actorDID, viewerD
 			ss.last_saved AS last_saved_at,
 			COALESCE(ss.cnt, 0) AS save_count,
 			COALESCE(secc.cnt, 0) AS section_count,
-			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs,
+			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs, c.cover_saves,
 			(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = c.uri)::int AS favourite_count,
 			fc.uri AS favourite_uri,
 			EXISTS (
@@ -580,7 +581,7 @@ func (m *PgStore) GetActorCollectionsPage(ctx context.Context, actorDID, viewerD
 	var result []CollectionRow
 	for rows.Next() {
 		var row CollectionRow
-		if err := rows.Scan(&row.URI, &row.CID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.SectionCount, &row.PreviewBlobs, &row.FavouriteCount, &row.FavouriteURI, &row.Pinned); err != nil {
+		if err := rows.Scan(&row.URI, &row.CID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.SectionCount, &row.PreviewBlobs, &row.CoverSaves, &row.FavouriteCount, &row.FavouriteURI, &row.Pinned); err != nil {
 			return nil, "", err
 		}
 		result = append(result, row)
@@ -627,7 +628,7 @@ func (m *PgStore) GetFavouriteCollectionsPage(ctx context.Context, actorDID, vie
 	// sections to a scope, then aggregate saves in one pass.
 	query := fmt.Sprintf(`
 		WITH cols AS (
-			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at,
+			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at, c.cover_saves,
 				ofc.created_at AS favourited_at
 			FROM favourite_collection ofc
 			JOIN collection c ON c.uri = ofc.collection_uri
@@ -672,7 +673,7 @@ func (m *PgStore) GetFavouriteCollectionsPage(ctx context.Context, actorDID, vie
 			c.created_at,
 			ss.last_saved AS last_saved_at,
 			COALESCE(ss.cnt, 0) AS save_count,
-			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs,
+			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs, c.cover_saves,
 			(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = c.uri)::int AS favourite_count,
 			vfc.uri AS favourite_uri,
 			c.favourited_at
@@ -694,7 +695,7 @@ func (m *PgStore) GetFavouriteCollectionsPage(ctx context.Context, actorDID, vie
 	for rows.Next() {
 		var row CollectionRow
 		var favAt time.Time
-		if err := rows.Scan(&row.URI, &row.CID, &row.AuthorDID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.PreviewBlobs, &row.FavouriteCount, &row.FavouriteURI, &favAt); err != nil {
+		if err := rows.Scan(&row.URI, &row.CID, &row.AuthorDID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.PreviewBlobs, &row.CoverSaves, &row.FavouriteCount, &row.FavouriteURI, &favAt); err != nil {
 			return nil, "", err
 		}
 		result = append(result, row)
@@ -758,7 +759,7 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 	// a scan of the entire save table even for a three-result suggestion.
 	rows, err := m.pool.Query(ctx, `
 		WITH matched AS (
-			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at
+			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at, c.cover_saves
 			FROM collection c
 			WHERE c.cid IS NOT NULL
 		  AND c.author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2)
@@ -811,7 +812,7 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 			(SELECT max(s.created_at) FROM page_scope sc JOIN save s ON s.collection_uri = sc.curi
 			 WHERE sc.root = p.uri) AS last_saved_at,
 			p.save_count,
-			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs,
+			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs, p.cover_saves,
 			(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = p.uri)::int AS favourite_count,
 			fc.uri AS favourite_uri
 		FROM page p
@@ -828,7 +829,7 @@ func (m *PgStore) SearchCollections(ctx context.Context, q, viewerDID string, li
 	var result []CollectionRow
 	for rows.Next() {
 		var row CollectionRow
-		if err := rows.Scan(&row.URI, &row.CID, &row.AuthorDID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.PreviewBlobs, &row.FavouriteCount, &row.FavouriteURI); err != nil {
+		if err := rows.Scan(&row.URI, &row.CID, &row.AuthorDID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.PreviewBlobs, &row.CoverSaves, &row.FavouriteCount, &row.FavouriteURI); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -851,7 +852,7 @@ func (m *PgStore) GetImageCollectionsPage(ctx context.Context, saveURI, viewerDI
 			SELECT pds_blob_cid FROM save WHERE uri = $1 AND author_did NOT IN (SELECT actor FROM blocked_pair WHERE viewer = $2) LIMIT 1
 		),
 		page AS (
-			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at,
+			SELECT c.uri, c.cid, c.author_did, c.name, c.description, c.parent_uri, c.created_at, c.cover_saves,
 				(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = c.uri)::int AS favourite_count
 			FROM collection c
 			WHERE c.cid IS NOT NULL
@@ -901,7 +902,7 @@ func (m *PgStore) GetImageCollectionsPage(ctx context.Context, saveURI, viewerDI
 			p.created_at,
 			ss.last_saved AS last_saved_at,
 			COALESCE(ss.cnt, 0) AS save_count,
-			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs,
+			COALESCE(pa.blobs, ARRAY[]::text[]) AS preview_blobs, p.cover_saves,
 			p.favourite_count,
 			fc.uri AS favourite_uri
 		FROM page p
@@ -919,7 +920,7 @@ func (m *PgStore) GetImageCollectionsPage(ctx context.Context, saveURI, viewerDI
 	var result []CollectionRow
 	for rows.Next() {
 		var row CollectionRow
-		if err := rows.Scan(&row.URI, &row.CID, &row.AuthorDID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.PreviewBlobs, &row.FavouriteCount, &row.FavouriteURI); err != nil {
+		if err := rows.Scan(&row.URI, &row.CID, &row.AuthorDID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.LastSavedAt, &row.SaveCount, &row.PreviewBlobs, &row.CoverSaves, &row.FavouriteCount, &row.FavouriteURI); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -1506,7 +1507,7 @@ func (m *PgStore) GetCollectionByURI(ctx context.Context, collectionURI, viewerD
 				  AND NOT EXISTS (SELECT 1 FROM blob_moderation_state b WHERE b.blob_cid = s2.pds_blob_cid AND b.harm_state = 'blocked')
 				ORDER BY (s2.collection_uri = c.uri) DESC, s2.quality_score DESC NULLS LAST, s2.uri ASC
 				LIMIT 4
-			) AS preview_blobs,
+			) AS preview_blobs, c.cover_saves,
 			(SELECT COUNT(*) FROM favourite_collection WHERE collection_uri = c.uri)::int AS favourite_count,
 			fc.uri AS favourite_uri
 		FROM collection c
@@ -1518,7 +1519,7 @@ func (m *PgStore) GetCollectionByURI(ctx context.Context, collectionURI, viewerD
 	`
 	var row CollectionRow
 	err := m.pool.QueryRow(ctx, query, collectionURI, viewerDID).
-		Scan(&row.URI, &row.CID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.SaveCount, &row.PreviewBlobs, &row.FavouriteCount, &row.FavouriteURI)
+		Scan(&row.URI, &row.CID, &row.Name, &row.Description, &row.ParentURI, &row.CreatedAt, &row.SaveCount, &row.PreviewBlobs, &row.CoverSaves, &row.FavouriteCount, &row.FavouriteURI)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

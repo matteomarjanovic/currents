@@ -94,13 +94,6 @@
 		);
 	}
 
-	function onSaved(update: { name: string; description: string }) {
-		updateCollection(collection.uri, {
-			name: update.name,
-			description: update.description || undefined
-		});
-	}
-
 	function onSectionCreated(section: CollectionView) {
 		addCollection(section);
 	}
@@ -231,7 +224,7 @@
 	</DropdownMenu.Root>
 {/if}
 
-<CollectionEditDialog bind:open={editOpen} {collection} {onSaved} />
+<CollectionEditDialog bind:open={editOpen} {collection} />
 
 {#if !isSection}
 	<CollectionCreateDialog

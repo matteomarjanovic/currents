@@ -4,6 +4,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { apiFetch } from '$lib/api';
+	import { previewVisibility } from '$lib/stores/moderation-prefs.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { removeCollection } from '$lib/stores/collections.svelte';
 	import { onSaveRemoved } from '$lib/stores/save-events.svelte';
@@ -118,9 +119,9 @@
 		deleteOpen = true;
 	}
 
-	function onSaved(update: { name: string; description: string }) {
+	function onSaved(update: Partial<CollectionView>) {
 		if (collection) {
-			collection = { ...collection, name: update.name, description: update.description };
+			collection = { ...collection, ...update };
 		}
 	}
 
@@ -175,11 +176,10 @@
 			`${collection?.saveCount ?? 0} saves curated by @${collection?.author?.handle ?? data.collectionUri.split('/')[2]}.`
 		).slice(0, 200)
 	);
-	const ogImage = $derived(
-		collection?.previews?.[0]?.url
-			? bunnyImageUrl(collection.previews[0].url, { width: 1200, quality: 85 })
-			: ''
-	);
+	const ogImage = $derived.by(() => {
+		const image = collection?.previews?.find((p) => previewVisibility(p) === 'show');
+		return image ? bunnyImageUrl(image.url, { width: 1200, quality: 85 }) : '';
+	});
 	const canonical = $derived(page.url.origin + page.url.pathname);
 </script>
 

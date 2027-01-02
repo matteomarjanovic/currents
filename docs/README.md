@@ -4,6 +4,7 @@
 
 - [Ranking, search and personalization](ML.md)
 - [Color and hybrid search](COLOR_SEARCH.md)
+- [Collection covers](COLLECTION_COVERS.md)
 - [Moderation](MODERATION.md)
 - [AT Protocol save provenance](ORIGIN_ATPROTO_REF.md)
 - [Pinterest import and repair](PINTEREST_IMPORT.md)

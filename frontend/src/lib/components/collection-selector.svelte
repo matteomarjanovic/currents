@@ -42,9 +42,9 @@
 	interface Props {
 		item?: SaveView;
 		feedPicker?: boolean;
-		// `inline` renders only the collection list (no trigger/wrapper) — for embedding
-		// in a context-menu submenu or a custom drawer.
-		variant?: 'popover' | 'drawer' | 'inline' | 'quick';
+		// Embedded lists use the host's scroller inline. In menus only the results
+		// scroll, leaving the search controls on the panel's frosted background.
+		variant?: 'popover' | 'drawer' | 'inline' | 'menu' | 'quick';
 		// Style of the popover trigger button. Defaults to the translucent `glass`
 		// (good over imagery, e.g. card tiles); pass a solid variant on plain
 		// backgrounds where glass would blend in (e.g. the save-detail sidebar).
@@ -205,7 +205,7 @@
 	}
 
 	function openParent(parent: CollectionView | null) {
-		// Inline pickers borrow their host's scroller (upload, menus and quick actions).
+		// Inline pickers borrow their host's scroller (upload and custom drawers).
 		const scroller = variant === 'inline' ? commandRoot!.parentElement! : results!;
 		if (parent) {
 			rootSearch = searchText;
@@ -390,9 +390,11 @@
 	<Command.Root
 		bind:ref={commandRoot}
 		class="h-auto min-h-0 flex-1 gap-2 overflow-visible rounded-none bg-transparent {variant ===
-			'drawer' && !feedPicker
-			? 'max-h-[60vh] p-1.5'
-			: 'p-0'}"
+		'menu'
+			? 'max-h-[50vh] p-1.5'
+			: variant === 'drawer' && !feedPicker
+				? 'max-h-[60vh] p-1.5'
+				: 'p-0'}"
 		disableInitialScroll
 		shouldFilter={false}
 	>
@@ -597,7 +599,7 @@
 			</span>
 		</span>
 	</Toggle>
-{:else if variant === 'inline'}
+{:else if variant === 'inline' || variant === 'menu'}
 	{@render collectionList()}
 {:else}
 	<Drawer.Root bind:open>

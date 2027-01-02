@@ -25,6 +25,16 @@
             "maxGraphemes": 1000,
             "maxLength": 10000
           },
+          "coverSaves": {
+            "type": "array",
+            "description": "Ordered image saves from this account in this collection or its direct sections. The first is primary. Each CID identifies the save version when selected. Resolve current membership and media by URI. Omit for automatic previews.",
+            "minLength": 1,
+            "maxLength": 4,
+            "items": {
+              "type": "ref",
+              "ref": "com.atproto.repo.strongRef"
+            }
+          },
           "parent": {
             "type": "ref",
             "ref": "com.atproto.repo.strongRef",

@@ -1,6 +1,8 @@
 // One collection-preview image plus the active label values on its blob, so the
 // card can apply the viewer's blur/hide preferences (same logic as save tiles).
 export interface PreviewItem {
+	saveUri?: string;
+	blobCid?: string;
 	suspectedCategories?: string[];
 	url: string;
 	labels?: string[];
@@ -24,6 +26,8 @@ export interface CollectionView {
 	sectionCount?: number;
 	favouriteCount?: number;
 	previews?: PreviewItem[];
+	customCover?: boolean;
+	unavailableCoverCount?: number;
 	createdAt?: string;
 	lastSavedAt?: string;
 	// `favourite` is the AT-URI of the viewer's favourite record (present iff favourited).
