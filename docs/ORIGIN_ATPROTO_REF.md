@@ -174,10 +174,13 @@ The endpoint edits only the viewer's record, including resaves, and returns
 `{"uri":"at://…/is.currents.feed.save/…","originAtprotoRef":…}` (null on removal).
 It preserves other fields and uses `swapRecord` to reject concurrent changes.
 
-The frontend displays this field only in Organize's image details sidebar.
-Owners can add, edit, or remove it; another author's reference is read-only.
+Organize shows the same image source preview as Explore just below the image
+actions. Expand **Details** to inspect the URL, record URI and CID. Owners can
+edit or remove either source independently. Another author's reference is
+read-only. When there is no AT reference, owners can add one in the source
+section below the notes.
 
-The separate Source card edits the clickable web address with authenticated
+The Source URL field edits the clickable web address with authenticated
 `PUT /api/save/{rkey}/origin-url`. Send `{"originUrl":"https://example.com/page"}`
 to add or replace the URL, or `{"originUrl":null}` to clear it. A missing field
 or an invalid HTTP(S) URL returns HTTP 400. The URL is limited to 2,000 bytes.
@@ -197,3 +200,41 @@ the index asynchronously, as with other save metadata. Existing saves have no
 reference and need no backfill. Alt, attribution, label, and collection edits
 preserve it. Currents resaves inherit it, which also preserves it through moves
 and copies that use the resave flow. Deleting the source never deletes a save.
+
+## Source cards in save detail
+
+The active detail loads `GET /api/save-source?uri=<Currents save URI>` when
+the save has a source reference and its moderation preferences allow display.
+The web source remains a plain link on saves without a reference. Image
+credit, licensing and the saver’s note stay separate.
+
+The appview checks the indexed save, blob takedowns and viewer blocks on each
+request. It uses public requests without credentials to the compatible post
+AppView or the source DID’s PDS. It never fetches the user-provided web URL.
+The public metadata cache holds up to 1,024 entries for two minutes, keyed by
+source URI, saved record CID and web URL. Network failures are not cached.
+The source is descriptive provenance and can be edited by the saver. A CID
+match identifies a record version but does not establish image authorship.
+
+The **Image source** card only links out through its **Open in** control.
+The menu starts with **View in PDSls** and **Copy AT URI**, followed by
+compatible apps and any separate website. The save actions menu sits opposite
+Back. Explore displays existing attribution, with attribution and label
+editing in Organize.
+
+- Post previews include a byline and a short excerpt. Before a viewer chooses
+  an app, use the original compatible client, falling back to Bluesky.
+  Choosing an app in the menu opens it and remembers it for future
+  `app.bsky.feed.post` links. Signed-in viewers sync this choice via
+  `postLinkApp` (migration 078). Signed-out viewers remember it locally.
+  Record inspection and copying leave the choice unchanged.
+- Articles lead with the document title and a byline. Grain uses the saved
+  photo version and the linked gallery's current title when available.
+  Both keep the original web destination. Other record types can still open
+  the saved website or PDSls.
+- If the record CID changed, the card marks the change and omits the excerpt.
+  Lookup failures keep a link. Restricted previews and blocked accounts do
+  not show a card.
+- The active detail exposes [AT Tags](https://tangled.org/chrisshank.me/at-tags).
+  `at:canonical` identifies the Currents save, `at:author` identifies its saver,
+  and `at:alternate` identifies the referenced source when present.

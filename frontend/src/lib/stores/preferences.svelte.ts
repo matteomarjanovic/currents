@@ -9,6 +9,7 @@ export type LastSaveRemovalPreference = 'ask' | LastSaveRemovalAction;
 // follow the user across browsers and devices (web + mobile). Distinct from
 // moderation-prefs, which gate content visibility.
 interface Prefs {
+	postLinkApp: string;
 	// Autoplay animated GIFs. When false, GIFs render frozen at their first frame
 	// and play on hover (see save-image.svelte).
 	gifAutoplay: boolean;
@@ -20,6 +21,7 @@ interface Prefs {
 
 // Defaults mirror the appview DB column defaults (migrations 042, 048, 050, 052, and 053).
 const DEFAULTS: Prefs = {
+	postLinkApp: '',
 	gifAutoplay: true,
 	organizeCollectionSort: 'name',
 	organizeSidebarAutoClose: false,
@@ -56,6 +58,7 @@ export async function loadPreferences() {
 		) {
 			preferences.lastSaveRemovalAction = data.lastSaveRemovalAction;
 		}
+		preferences.postLinkApp = data.postLinkApp ?? '';
 		preferencesLoaded.value = true;
 	} catch {
 		// best-effort; the defaults remain in effect until a later load
@@ -103,4 +106,21 @@ export function setSaveSuggestionMode(val: SaveSuggestionMode) {
 export function setLastSaveRemovalAction(val: LastSaveRemovalPreference) {
 	preferences.lastSaveRemovalAction = val; // optimistic
 	void persist();
+}
+
+export async function setPostLinkApp(postLinkApp: string) {
+	const previous = preferences.postLinkApp;
+	preferences.postLinkApp = postLinkApp;
+	try {
+		const res = await apiFetch('/api/preferences', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ postLinkApp })
+		});
+		if (!res.ok) throw new Error();
+		return true;
+	} catch {
+		preferences.postLinkApp = previous;
+		return false;
+	}
 }

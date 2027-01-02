@@ -922,6 +922,7 @@ func runServer(cctx *cli.Context) error {
 	http.HandleFunc("PUT /api/collections/pinned", srv.APISetCollectionPinned)
 	http.HandleFunc("GET /api/moderation/prefs", srv.APIGetModerationPrefs)
 	http.HandleFunc("PUT /api/moderation/prefs", srv.APIPutModerationPrefs)
+	http.HandleFunc("GET /api/save-source", srv.APISaveSource)
 	http.HandleFunc("GET /api/preferences", srv.APIGetPreferences)
 	http.HandleFunc("PUT /api/preferences", srv.APIPutPreferences)
 	http.HandleFunc("POST /api/save-suggestions", srv.APIGetSaveSuggestions)

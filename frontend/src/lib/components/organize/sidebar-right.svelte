@@ -12,6 +12,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { cn } from '$lib/utils.js';
 	import LabeledMedia from '$lib/components/labeled-media.svelte';
+	import SaveSourceCard from '$lib/components/save-source-card.svelte';
 	import SaveImage from '$lib/components/save-image.svelte';
 	import SimilarPanel from '$lib/components/organize/similar-panel.svelte';
 	import ImageSwipeStage from './image-swipe-stage.svelte';
@@ -43,7 +44,7 @@
 	import { copyLink, copyImage, downloadImage, shareLink } from '$lib/save-actions';
 	import { isNative } from '$lib/platform';
 	import { neighbourOf } from '$lib/save-sequence';
-	import { shouldHide } from '$lib/stores/moderation-prefs.svelte';
+	import { effectiveVisibility, shouldHide } from '$lib/stores/moderation-prefs.svelte';
 	import X from '@lucide/svelte/icons/x';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -238,12 +239,8 @@
 	});
 
 	// ── Detail editing ───────────────────────────────────────────────────────
-	// Organize mode is where saved images get annotated, so the three editors
-	// live here as well as in the explore detail panel. Gating matches
-	// save-detail.svelte: labels are owner-only and refused on resaves by the
-	// server; alt and attribution are edits to the viewer's own record, so a
-	// resave can carry its own. Edits are applied to a local overlay because the
-	// panel's `save` comes from the page's selection, which nothing refetches.
+	// Labels are owner-only and refused on resaves. Alt text and attribution
+	// belong to the viewer's own record, including their copy of a resave.
 	let isOwnSave = $derived(auth.user?.did === save.author.did);
 	let isResave = $derived(!!save.resaveOf);
 	let canEditAlt = $derived(isOwnSave && !!image);
@@ -332,6 +329,10 @@
 	);
 	let hasAttribution = $derived(
 		!!attribution && (!!attribution.credit || !!attribution.license || !!attribution.url)
+	);
+	const showAtmosphereSource = $derived(
+		!!save.originAtprotoRef &&
+			effectiveVisibility(save.labels, save.viewer?.suspectedCategories) === 'show'
 	);
 	let labelVals = $derived([...(save.labels ?? []).map((l) => l.val), ...addedLabels]);
 
@@ -442,6 +443,117 @@
 		};
 	};
 </script>
+
+{#snippet sourceFields()}
+	{#if sourceLink || isOwnSave}
+		<section class="flex min-w-0 flex-col gap-1.5">
+			<div class="flex items-center justify-between gap-2">
+				<h3 class="flex items-center gap-2 text-sm font-medium">
+					<LinkIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					Source URL
+				</h3>
+				{#if isOwnSave && sourceDraft === null}
+					<Button
+						variant="ghost"
+						size="sm"
+						class="-mr-2 h-7 text-xs"
+						aria-label={sourceLink ? 'Edit source URL' : 'Add source URL'}
+						onclick={editSource}
+					>
+						{sourceLink ? 'Edit' : 'Add'}
+					</Button>
+				{/if}
+			</div>
+			{#if isOwnSave && sourceDraft !== null}
+				<form aria-label="Edit source URL" class="space-y-2" onsubmit={submitSource}>
+					<Input
+						type="url"
+						aria-label="Source URL"
+						placeholder="https://example.com"
+						maxlength={2000}
+						bind:ref={sourceInput}
+						bind:value={sourceDraft}
+						disabled={savingSource}
+						onkeydown={(e) => {
+							if (e.key === 'Escape') {
+								e.stopPropagation();
+								sourceDraft = null;
+							}
+						}}
+					/>
+					{#if sourceError}
+						<p role="alert" class="text-xs text-destructive">{sourceError}</p>
+					{:else}
+						<p class="text-xs text-muted-foreground">
+							Applies only to this save.{sourceLink ? ' Leave blank to remove the link.' : ''}
+						</p>
+					{/if}
+					<div class="flex justify-end gap-2">
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={savingSource}
+							onclick={() => (sourceDraft = null)}>Cancel</Button
+						>
+						<Button
+							type="submit"
+							size="sm"
+							disabled={savingSource || sourceDraft.trim() === (save.originUrl ?? '')}
+						>
+							{savingSource ? 'Saving…' : sourceLink && !sourceDraft.trim() ? 'Remove' : 'Save'}
+						</Button>
+					</div>
+				</form>
+			{:else if sourceLink}
+				<a
+					href={sourceLink.href}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+				>
+					<span class="truncate">{sourceLink.hostname}</span>
+					<ExternalLink class="size-3.5 shrink-0" />
+				</a>
+			{:else}
+				<p class="text-sm text-muted-foreground">No source URL recorded.</p>
+			{/if}
+		</section>
+	{/if}
+
+	{#if save.originAtprotoRef || isOwnSave}
+		<section class="flex min-w-0 flex-col gap-1.5">
+			<div class="flex items-center justify-between gap-2">
+				<h3 class="flex items-center gap-2 text-sm font-medium">
+					<Network class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					AT Protocol source
+				</h3>
+				{#if isOwnSave}
+					<Button
+						variant="ghost"
+						size="sm"
+						class="-mr-2 h-7 text-xs"
+						aria-label={save.originAtprotoRef
+							? 'Edit AT Protocol source'
+							: 'Add AT Protocol source'}
+						onclick={() => (originRefDialogOpen = true)}
+					>
+						{save.originAtprotoRef ? 'Edit' : 'Add'}
+					</Button>
+				{/if}
+			</div>
+			{#if save.originAtprotoRef}
+				<dl class="space-y-1 text-xs text-muted-foreground [&_dd]:font-mono [&_dt]:font-medium">
+					<dt>Record URI</dt>
+					<dd class="break-all select-text">{save.originAtprotoRef.uri}</dd>
+					<dt>Record CID</dt>
+					<dd class="break-all select-text">{save.originAtprotoRef.cid}</dd>
+				</dl>
+			{:else}
+				<p class="text-sm text-muted-foreground">No AT Protocol source recorded.</p>
+			{/if}
+		</section>
+	{/if}
+{/snippet}
 
 <svelte:window onkeydown={onKeydown} />
 
@@ -606,6 +718,18 @@
 					{/if}
 				</div>
 
+				{#if showAtmosphereSource && save.originAtprotoRef}
+					{#key save.uri + '|' + save.originAtprotoRef.uri + '|' + save.originAtprotoRef.cid}
+						<SaveSourceCard
+							saveUri={save.uri}
+							ref={save.originAtprotoRef}
+							web={sourceLink}
+							active={tab === 'details'}
+							details={sourceFields}
+						/>
+					{/key}
+				{/if}
+
 				{#if palette.length > 0}
 					<section
 						class="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5 text-card-foreground"
@@ -758,123 +882,13 @@
 					</section>
 				{/if}
 
-				{#if sourceLink || isOwnSave}
+				{#if !showAtmosphereSource && (sourceLink || isOwnSave)}
 					<section
-						class="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5 text-card-foreground"
+						class="flex shrink-0 flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5 text-card-foreground"
 					>
-						<div class="flex items-center justify-between gap-2">
-							<h3 class="flex items-center gap-2 text-sm font-medium">
-								<LinkIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-								Source
-							</h3>
-							{#if isOwnSave && sourceDraft === null}
-								<Button
-									variant="ghost"
-									size="sm"
-									class="-mr-2 h-7 text-xs"
-									aria-label={sourceLink ? 'Edit source URL' : 'Add source URL'}
-									onclick={editSource}
-								>
-									{sourceLink ? 'Edit' : 'Add'}
-								</Button>
-							{/if}
-						</div>
-						{#if isOwnSave && sourceDraft !== null}
-							<form aria-label="Edit source URL" class="space-y-2" onsubmit={submitSource}>
-								<Input
-									type="url"
-									aria-label="Source URL"
-									placeholder="https://example.com"
-									maxlength={2000}
-									bind:ref={sourceInput}
-									bind:value={sourceDraft}
-									disabled={savingSource}
-									onkeydown={(e) => {
-										if (e.key === 'Escape') {
-											e.stopPropagation();
-											sourceDraft = null;
-										}
-									}}
-								/>
-								{#if sourceError}
-									<p role="alert" class="text-xs text-destructive">{sourceError}</p>
-								{:else}
-									<p class="text-xs text-muted-foreground">
-										Applies only to this save.{sourceLink ? ' Leave blank to remove the link.' : ''}
-									</p>
-								{/if}
-								<div class="flex justify-end gap-2">
-									<Button
-										variant="ghost"
-										size="sm"
-										disabled={savingSource}
-										onclick={() => (sourceDraft = null)}>Cancel</Button
-									>
-									<Button
-										type="submit"
-										size="sm"
-										disabled={savingSource || sourceDraft.trim() === (save.originUrl ?? '')}
-									>
-										{savingSource
-											? 'Saving…'
-											: sourceLink && !sourceDraft.trim()
-												? 'Remove'
-												: 'Save'}
-									</Button>
-								</div>
-							</form>
-						{:else if sourceLink}
-							<a
-								href={sourceLink.href}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-							>
-								<span class="truncate">{sourceLink.hostname}</span>
-								<ExternalLink class="size-3.5 shrink-0" />
-							</a>
-						{:else}
-							<p class="text-sm text-muted-foreground">No source URL recorded.</p>
-						{/if}
+						{@render sourceFields()}
 					</section>
 				{/if}
-
-				{#if save.originAtprotoRef || isOwnSave}
-					<section
-						class="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5 text-card-foreground"
-					>
-						<div class="flex items-center justify-between gap-2">
-							<h3 class="flex items-center gap-2 text-sm font-medium">
-								<Network class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-								AT Protocol source
-							</h3>
-							{#if isOwnSave}
-								<Button
-									variant="ghost"
-									size="sm"
-									class="-mr-2 h-7 text-xs"
-									aria-label={save.originAtprotoRef
-										? 'Edit AT Protocol source'
-										: 'Add AT Protocol source'}
-									onclick={() => (originRefDialogOpen = true)}
-								>
-									{save.originAtprotoRef ? 'Edit' : 'Add'}
-								</Button>
-							{/if}
-						</div>
-						{#if save.originAtprotoRef}
-							<dl class="space-y-1 text-sm text-muted-foreground">
-								<dt>Record URI</dt>
-								<dd class="break-all select-text">{save.originAtprotoRef.uri}</dd>
-								<dt>Record CID</dt>
-								<dd class="break-all select-text">{save.originAtprotoRef.cid}</dd>
-							</dl>
-						{:else}
-							<p class="text-sm text-muted-foreground">No AT Protocol source recorded.</p>
-						{/if}
-					</section>
-				{/if}
-
 				{#if hasAttribution || canAttribute}
 					<section
 						class="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5 text-card-foreground"

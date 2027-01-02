@@ -27,15 +27,18 @@
 	import { promptLogin } from '$lib/stores/login-prompt.svelte';
 	import CollectionSelector from '$lib/components/collection-selector.svelte';
 	import LabeledMedia from '$lib/components/labeled-media.svelte';
+	import SaveSourceCard from './save-source-card.svelte';
 	import SaveImage from '$lib/components/save-image.svelte';
 	import ImageFocusDialog from '$lib/components/image-focus-dialog.svelte';
 	import ImageActionGrid from '$lib/components/image-action-grid.svelte';
 	import ImageActionMenu from '$lib/components/image-action-menu.svelte';
 	import MasonryGrid from '$lib/components/masonry-grid.svelte';
 	import ReportDialog from '$lib/components/report-dialog.svelte';
-	import SaveAttributionDialog from '$lib/components/save-attribution-dialog.svelte';
-	import ContentLabelDialog from '$lib/components/content-label-dialog.svelte';
-	import { shouldHide, previewVisibility } from '$lib/stores/moderation-prefs.svelte';
+	import {
+		shouldHide,
+		previewVisibility,
+		effectiveVisibility
+	} from '$lib/stores/moderation-prefs.svelte';
 	import { openSettings } from '$lib/stores/settings.svelte';
 	import { useInfiniteScroll } from '$lib/hooks/use-infinite-scroll.svelte';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
@@ -50,7 +53,6 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
-	import Tag from '@lucide/svelte/icons/tag';
 	import Star from '@lucide/svelte/icons/star';
 	import {
 		getImageContent,
@@ -110,7 +112,6 @@
 			return null;
 		}
 	});
-	let attributionDialogOpen = $state(false);
 	let reportDialogOpen = $state(false);
 	let imageFocusOpen = $state(false);
 	let actionDrawerOpen = $state(false);
@@ -142,7 +143,6 @@
 	let viewerAttr = $derived(currentSave.viewer?.attribution);
 	let originalAttr = $derived(image?.attribution);
 	let anySaved = $derived((currentSave.viewer?.saves?.length ?? 0) > 0);
-	let canAttribute = $derived(!!auth.user && anySaved);
 	let isOwnSave = $derived(auth.user?.did === currentSave.author.did);
 	let hasViewerAttr = $derived(
 		!!viewerAttr && (!!viewerAttr.credit || !!viewerAttr.license || !!viewerAttr.url)
@@ -186,7 +186,7 @@
 
 	// When the save arrived here mid-resave (an "optimistic" placeholder created
 	// elsewhere, e.g. saving from the masonry grid), poll until the real save
-	// record is indexed so the attribution dialog can stop "Waiting for save…".
+	// record is indexed so the collection selector can act on its real URI.
 	$effect(() => {
 		const uri = save.uri;
 		const pending = currentSave.viewer?.saves?.some((s) => s.saveUri === 'optimistic') ?? false;
@@ -665,17 +665,18 @@
 			viewer: { ...(base.viewer ?? {}), saves }
 		};
 	}
-
-	// ── Owner self-label editor (add-only) ───────────────────────────────────
-	// Lets the originator add content-warning / AI labels to an already-uploaded
-	// save via <ContentLabelDialog>. Owner + non-resave gated; the dialog PUTs the
-	// record's `labels` and TAP propagates the change to every copy.
-	let isResave = $derived(!!currentSave.resaveOf);
-	let canEditLabels = $derived(isOwnSave && !isResave && !!image);
-	let labelDialogOpen = $state(false);
 </script>
 
 <svelte:window onkeydown={active ? onKeydown : undefined} />
+<svelte:head>
+	{#if active && rendered && !hiddenByPrefs}
+		<meta name="at:canonical" content={currentUri} />
+		<meta name="at:author" content={'at://' + currentSave.author.did} />
+		{#if currentSave.originAtprotoRef}
+			<meta name="at:alternate" content={currentSave.originAtprotoRef.uri} />
+		{/if}
+	{/if}
+</svelte:head>
 
 {#if rendered}
 	{#snippet attributionFields(attr: SaveAttribution)}
@@ -698,46 +699,36 @@
 		{/if}
 	{/snippet}
 
-	{#snippet info()}
+	{#snippet info(mobile: boolean)}
 		{#if currentSave.text}
 			<p class="text-sm whitespace-pre-wrap">{currentSave.text}</p>
 		{/if}
 
-		<div class="flex min-w-0 items-center justify-between gap-3 text-sm text-muted-foreground">
-			{#if sourceLink}
-				<div class="inline-flex min-w-0 items-center gap-1">
-					<span>Source:</span>
-					<a
-						href={sourceLink.href}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="inline-flex min-w-0 items-center gap-1 hover:text-foreground"
-					>
-						<span class="truncate">{sourceLink.hostname}</span>
-						<ExternalLink class="size-3.5 shrink-0" />
-					</a>
-				</div>
-			{/if}
-			{#if isMobile.current}
-				<Button
-					variant="outline"
-					size="icon-sm"
-					class="ml-auto shrink-0"
-					onclick={() => (actionDrawerOpen = true)}
-					aria-label="Image actions"
-				>
-					<EllipsisVertical class="size-4" />
-				</Button>
-			{:else}
-				<div class="ml-auto">
-					<ImageActionMenu
-						item={currentSave}
-						variant="dropdown"
-						onReport={() => (reportDialogOpen = true)}
+		{#if currentSave.originAtprotoRef && effectiveVisibility(currentSave.labels, currentSave.viewer?.suspectedCategories) === 'show'}
+			{#if mobile === isMobile.current}
+				{#key currentUri + '|' + currentSave.originAtprotoRef.uri + '|' + currentSave.originAtprotoRef.cid}
+					<SaveSourceCard
+						saveUri={currentUri}
+						ref={currentSave.originAtprotoRef}
+						web={sourceLink}
+						{active}
 					/>
-				</div>
+				{/key}
 			{/if}
-		</div>
+		{:else if sourceLink}
+			<div class="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+				<span>Source:</span>
+				<a
+					href={sourceLink.href}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="inline-flex min-w-0 items-center gap-1 hover:text-foreground"
+				>
+					<span class="truncate">{sourceLink.hostname}</span>
+					<ExternalLink class="size-3.5 shrink-0" />
+				</a>
+			</div>
+		{/if}
 
 		{#if showDual}
 			<div class="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -756,29 +747,6 @@
 			<div class="flex flex-col gap-1 text-xs text-muted-foreground">
 				{@render attributionFields(originalAttr!)}
 			</div>
-		{/if}
-
-		{#if canAttribute}
-			<Button
-				variant="link"
-				size="sm"
-				class="self-start px-0 text-xs text-muted-foreground hover:text-foreground"
-				onclick={() => (attributionDialogOpen = true)}
-			>
-				{hasViewerAttr ? 'Edit attribution' : '+ Add attribution'}
-			</Button>
-		{/if}
-
-		{#if canEditLabels}
-			<Button
-				variant="link"
-				size="sm"
-				class="gap-1 self-start px-0 text-xs text-muted-foreground hover:text-foreground"
-				onclick={() => (labelDialogOpen = true)}
-			>
-				<Tag class="size-3" />
-				Add content labels
-			</Button>
 		{/if}
 	{/snippet}
 
@@ -1013,18 +981,25 @@
 		<div
 			class="flex w-1/3 max-w-[400px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-border p-4 pt-20"
 		>
-			<Button
-				variant="outline"
-				size="sm"
-				class="w-fit rounded-full"
-				onclick={goBack}
-				aria-label="Go back"
-			>
-				<ArrowLeft class="size-4" />
-				Back
-			</Button>
+			<div class="flex items-center justify-between">
+				<Button
+					variant="outline"
+					size="sm"
+					class="w-fit rounded-full"
+					onclick={goBack}
+					aria-label="Go back"
+				>
+					<ArrowLeft class="size-4" />
+					Back
+				</Button>
+				<ImageActionMenu
+					item={currentSave}
+					variant="dropdown"
+					onReport={() => (reportDialogOpen = true)}
+				/>
+			</div>
 			{@render saveControl()}
-			{@render info()}
+			{@render info(false)}
 			{@render imageCollectionsSection(true)}
 			<div
 				class="text-md mt-auto flex flex-col items-center gap-2 text-center text-muted-foreground"
@@ -1118,9 +1093,17 @@
 			class="flex min-h-dvh flex-col gap-4 p-2"
 			style="padding-top: calc(env(safe-area-inset-top) + 1rem)"
 		>
-			<div bind:this={topControls} class="flex items-center gap-2">
+			<div bind:this={topControls} class="flex items-center justify-between">
 				<Button variant="glass" size="icon-sm" onclick={goBack} aria-label="Go back">
 					<ArrowLeft class="size-4" />
+				</Button>
+				<Button
+					variant="glass"
+					size="icon-sm"
+					onclick={() => (actionDrawerOpen = true)}
+					aria-label="Image actions"
+				>
+					<EllipsisVertical class="size-4" />
 				</Button>
 			</div>
 			<!-- The image stage is also the swipe surface: dragging it sideways moves to the
@@ -1162,7 +1145,7 @@
 				{/each}
 			</div>
 			<div class="flex flex-col gap-4">
-				{@render info()}
+				{@render info(true)}
 				{@render imageCollectionsSection(false)}
 			</div>
 			<!-- Pinned to the bottom of the stage — the bottom of the viewport until the
@@ -1310,35 +1293,6 @@
 				<div bind:this={sentinel} class="h-1"></div>
 			{/if}
 		</section>
-	{/if}
-
-	{#if canAttribute}
-		<SaveAttributionDialog
-			bind:open={attributionDialogOpen}
-			save={currentSave}
-			onSaved={(attr) => {
-				const base = currentSave;
-				hydratedSave = {
-					...base,
-					viewer: { ...(base.viewer ?? {}), attribution: attr }
-				};
-			}}
-		/>
-	{/if}
-
-	{#if canEditLabels}
-		<ContentLabelDialog
-			bind:open={labelDialogOpen}
-			save={currentSave}
-			onSaved={(added) => {
-				const base = currentSave;
-				const now = new Date().toISOString();
-				hydratedSave = {
-					...base,
-					labels: [...(base.labels ?? []), ...added.map((v) => ({ src: '', val: v, cts: now }))]
-				};
-			}}
-		/>
 	{/if}
 
 	{#if safetyAction}

@@ -12,6 +12,7 @@ import (
 
 // UserPrefs mirrors the JSON shape consumed by the web client.
 type UserPrefs struct {
+	PostLinkApp              string `json:"postLinkApp"`
 	GifAutoplay              bool   `json:"gifAutoplay"`
 	OrganizeCollectionSort   string `json:"organizeCollectionSort"`
 	OrganizeSidebarAutoClose bool   `json:"organizeSidebarAutoClose"`
@@ -60,6 +61,7 @@ func (s *Server) APIPutPreferences(w http.ResponseWriter, r *http.Request) {
 	// Treat PUT as a field-wise update so older mobile clients that only know
 	// gifAutoplay do not reset newer preferences.
 	var patch struct {
+		PostLinkApp              *string `json:"postLinkApp"`
 		GifAutoplay              *bool   `json:"gifAutoplay"`
 		OrganizeCollectionSort   *string `json:"organizeCollectionSort"`
 		OrganizeSidebarAutoClose *bool   `json:"organizeSidebarAutoClose"`
@@ -74,6 +76,15 @@ func (s *Server) APIPutPreferences(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, fmt.Sprintf("loading preferences: %s", err), http.StatusInternalServerError)
 		return
+	}
+	if patch.PostLinkApp != nil {
+		switch *patch.PostLinkApp {
+		case "", "bsky.app", "mu.social", "witchsky.app", "northsky.app", "blacksky.community", "anisota.net", "tokimeki.blue":
+			prefs.PostLinkApp = *patch.PostLinkApp
+		default:
+			http.Error(w, "invalid postLinkApp", http.StatusBadRequest)
+			return
+		}
 	}
 	if patch.GifAutoplay != nil {
 		prefs.GifAutoplay = *patch.GifAutoplay

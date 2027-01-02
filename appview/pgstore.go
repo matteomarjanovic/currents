@@ -1369,9 +1369,9 @@ func (m *PgStore) SetModerationPrefs(ctx context.Context, viewerDID string, p Mo
 func (m *PgStore) GetUserPrefs(ctx context.Context, viewerDID string) (UserPrefs, error) {
 	p := defaultUserPrefs
 	err := m.pool.QueryRow(ctx,
-		`SELECT gif_autoplay, organize_collection_sort, organize_sidebar_auto_close, save_suggestion_mode, last_save_removal_action
+		`SELECT gif_autoplay, organize_collection_sort, organize_sidebar_auto_close, save_suggestion_mode, last_save_removal_action, post_link_app
 		 FROM user_pref WHERE viewer_did = $1`,
-		viewerDID).Scan(&p.GifAutoplay, &p.OrganizeCollectionSort, &p.OrganizeSidebarAutoClose, &p.SaveSuggestionMode, &p.LastSaveRemovalAction)
+		viewerDID).Scan(&p.GifAutoplay, &p.OrganizeCollectionSort, &p.OrganizeSidebarAutoClose, &p.SaveSuggestionMode, &p.LastSaveRemovalAction, &p.PostLinkApp)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return defaultUserPrefs, nil
 	}
@@ -1392,16 +1392,17 @@ func (m *PgStore) SetUserPrefs(ctx context.Context, viewerDID string, p UserPref
 		p.LastSaveRemovalAction = defaultUserPrefs.LastSaveRemovalAction
 	}
 	_, err := m.pool.Exec(ctx,
-		`INSERT INTO user_pref (viewer_did, gif_autoplay, organize_collection_sort, organize_sidebar_auto_close, save_suggestion_mode, last_save_removal_action, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, now())
+		`INSERT INTO user_pref (viewer_did, gif_autoplay, organize_collection_sort, organize_sidebar_auto_close, save_suggestion_mode, last_save_removal_action, post_link_app, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, now())
 		 ON CONFLICT (viewer_did) DO UPDATE SET
 		     gif_autoplay = EXCLUDED.gif_autoplay,
 		     organize_collection_sort = EXCLUDED.organize_collection_sort,
 		     organize_sidebar_auto_close = EXCLUDED.organize_sidebar_auto_close,
 		     save_suggestion_mode = EXCLUDED.save_suggestion_mode,
 		     last_save_removal_action = EXCLUDED.last_save_removal_action,
+		     post_link_app = EXCLUDED.post_link_app,
 		     updated_at = now()`,
-		viewerDID, p.GifAutoplay, p.OrganizeCollectionSort, p.OrganizeSidebarAutoClose, p.SaveSuggestionMode, p.LastSaveRemovalAction)
+		viewerDID, p.GifAutoplay, p.OrganizeCollectionSort, p.OrganizeSidebarAutoClose, p.SaveSuggestionMode, p.LastSaveRemovalAction, p.PostLinkApp)
 	return err
 }
 

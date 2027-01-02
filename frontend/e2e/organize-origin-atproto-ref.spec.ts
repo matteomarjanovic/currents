@@ -55,6 +55,16 @@ async function mockApi(
 			save.originAtprotoRef = body.originAtprotoRef ?? undefined;
 			return json({ uri: saveUri, ...body });
 		}
+		if (url.includes('/api/save-source?')) {
+			expect(new URL(url).searchParams.get('uri')).toBe(saveUri);
+			return json({
+				...save.originAtprotoRef,
+				status: 'ok',
+				handle: 'elena.example',
+				displayName: 'Elena Mori',
+				text: 'The last swim of the season.'
+			});
+		}
 		if (url.includes('/api/me/role')) return json({ role: 'user' });
 		if (url.includes('/api/me')) return json(me);
 		if (url.includes('/api/supporter/status')) return json({ active: true, subscribed: true });
@@ -70,7 +80,38 @@ async function mockApi(
 	return writes;
 }
 
+const sourceDetails = (page: Page) => page.getByRole('button', { name: 'Source details' });
+
 for (const width of [1280, 393]) {
+	test(`Organize shows an editable source card at width ${width}`, async ({ page }, testInfo) => {
+		await mockApi(page, true, origin, 'https://bsky.app/profile/did:plc:source/post/one');
+		await page.setViewportSize({ width, height: 850 });
+		await page.emulateMedia({ colorScheme: width === 393 ? 'dark' : 'light' });
+		await page.goto('/organize');
+		await page.locator('[data-uri]').first().click();
+		const card = page.getByRole('region', { name: 'Image source' });
+		await expect(card).toContainText('The last swim of the season.');
+		await expect(card).toContainText('Bluesky post');
+		await expect(card.getByRole('link', { name: 'Open in Bluesky' })).toHaveAttribute(
+			'href',
+			'https://bsky.app/profile/did:plc:source/post/one'
+		);
+		await expect(page.getByText(origin.uri, { exact: true })).toBeHidden();
+		await card.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: testInfo.outputPath('sidebar.png'), scale: 'css' });
+		await card.getByRole('button', { name: 'Source options' }).click();
+		await expect(page.getByRole('menuitem', { name: 'Copy AT URI' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await sourceDetails(page).click();
+		await expect(card.getByText(origin.cid, { exact: true })).toBeVisible();
+		await expect(card.getByRole('button', { name: 'Edit AT Protocol source' })).toBeVisible();
+		await expect(card.getByRole('button', { name: 'Edit source URL' })).toBeVisible();
+		expect(await card.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+		await card.screenshot({ path: testInfo.outputPath('expanded.png'), scale: 'css' });
+		await sourceDetails(page).click();
+		await expect(card.getByText(origin.cid, { exact: true })).toBeHidden();
+	});
+
 	test(`owner can update a resave's source URL independently at width ${width}`, async ({
 		page
 	}) => {
@@ -82,6 +123,7 @@ for (const width of [1280, 393]) {
 		await page.setViewportSize({ width, height: 850 });
 		await page.goto('/organize');
 		await page.locator('[data-uri]').first().click();
+		await sourceDetails(page).click();
 		const add = page.getByRole('button', { name: 'Add source URL' });
 		const edit = page.getByRole('button', { name: 'Edit source URL' });
 		const form = page.getByRole('form', { name: 'Edit source URL' });
@@ -108,6 +150,7 @@ for (const width of [1280, 393]) {
 		await expect(page.getByRole('link', { name: 'archive.example' })).toHaveAttribute('href', next);
 		await page.reload();
 		await page.locator('[data-uri]').first().click();
+		await sourceDetails(page).click();
 		await edit.click();
 		await expect(input).toHaveValue(next);
 		await input.fill('');
@@ -134,6 +177,7 @@ for (const width of [1280, 393]) {
 		await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(dialog).toBeHidden();
 		expect(writes[0]).toEqual({ originAtprotoRef: origin });
+		await sourceDetails(page).click();
 		await expect(page.getByText(origin.uri, { exact: true })).toBeVisible();
 
 		await page.getByRole('button', { name: 'Edit AT Protocol source' }).click();
@@ -142,6 +186,7 @@ for (const width of [1280, 393]) {
 		await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(dialog).toBeHidden();
 		expect(writes[1]).toEqual({ originAtprotoRef: { ...origin, uri: origin.uri + 'edited' } });
+		await sourceDetails(page).click();
 
 		await page.getByRole('button', { name: 'Edit AT Protocol source' }).click();
 		await dialog.getByLabel('Record URI').fill('');
@@ -161,6 +206,7 @@ test('another author’s provenance is visible but read-only in Organize', async
 	await page.setViewportSize({ width: 1280, height: 850 });
 	await page.goto('/organize');
 	await page.locator('[data-uri]').first().click();
+	await sourceDetails(page).click();
 	await expect(page.getByText(origin.uri, { exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'other.example' })).toHaveAttribute(
 		'href',
